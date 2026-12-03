@@ -96,7 +96,7 @@ export class JsonlPeer implements JsonlPeerLike {
     });
 
     this.rl.on('close', () => {
-      this.rejectPending(new Error('JsonlPeer stream closed'));
+      this.teardown(new Error('JsonlPeer stream closed'));
     });
 
     this.input.on('error', this.handleStreamError);
@@ -139,7 +139,7 @@ export class JsonlPeer implements JsonlPeerLike {
       method,
       ...(params !== undefined ? { params } : {}),
     });
-    this.writePayload(payload);
+    this.safeWritePayload(payload);
   }
 
   onNotification(handler: NotificationHandler): () => void {
@@ -159,6 +159,10 @@ export class JsonlPeer implements JsonlPeerLike {
   }
 
   close(): void {
+    this.teardown(new Error('JsonlPeer closed'));
+  }
+
+  private teardown(reason: Error): void {
     if (this.closed) {
       return;
     }
@@ -166,7 +170,7 @@ export class JsonlPeer implements JsonlPeerLike {
     this.input.off('error', this.handleStreamError);
     this.output.off('error', this.handleStreamError);
     this.rl.close();
-    this.rejectPending(new Error('JsonlPeer closed'));
+    this.rejectPending(reason);
   }
 
   private withHeader<T extends Record<string, unknown>>(payload: T): Record<string, unknown> {
@@ -183,6 +187,17 @@ export class JsonlPeer implements JsonlPeerLike {
     const line = JSON.stringify(payload);
     this.onLine?.('out', line);
     this.output.write(`${line}\n`);
+  }
+
+  private safeWritePayload(payload: Record<string, unknown>): void {
+    if (this.closed || this.output.destroyed || this.output.writableEnded) {
+      return;
+    }
+    try {
+      this.writePayload(payload);
+    } catch (err) {
+      this.reportError(toError(err));
+    }
   }
 
   private reportError(error: Error, rawLine?: string): void {
@@ -271,7 +286,7 @@ export class JsonlPeer implements JsonlPeerLike {
     id: JsonRpcWireId,
   ): Promise<void> {
     if (!this.serverRequestHandler) {
-      this.writePayload(
+      this.safeWritePayload(
         this.withHeader({
           id,
           error: { code: -32601, message: `Method not found: ${method}` },
@@ -280,28 +295,27 @@ export class JsonlPeer implements JsonlPeerLike {
       return;
     }
 
+    let responsePayload: Record<string, unknown>;
     try {
       const result = await this.serverRequestHandler(method, params, id);
-      this.writePayload(
-        this.withHeader({
-          id,
-          result: result === undefined ? null : result,
-        }),
-      );
+      responsePayload = this.withHeader({
+        id,
+        result: result === undefined ? null : result,
+      });
     } catch (err) {
       const errorObj = toError(err);
       const maybeCode = (err as { code?: unknown }).code;
       const maybeData = (err as { data?: unknown }).data;
-      this.writePayload(
-        this.withHeader({
-          id,
-          error: {
-            code: typeof maybeCode === 'number' ? maybeCode : -32603,
-            message: errorObj.message,
-            ...(maybeData !== undefined ? { data: maybeData } : {}),
-          },
-        }),
-      );
+      responsePayload = this.withHeader({
+        id,
+        error: {
+          code: typeof maybeCode === 'number' ? maybeCode : -32603,
+          message: errorObj.message,
+          ...(maybeData !== undefined ? { data: maybeData } : {}),
+        },
+      });
     }
+
+    this.safeWritePayload(responsePayload);
   }
 }

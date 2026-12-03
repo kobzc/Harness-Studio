@@ -193,4 +193,74 @@ describe('spawnSafe', () => {
     );
     await expect(missing.result).rejects.toThrow();
   });
+
+  test('validates unsafe chars in cmd.file and safely quotes NTFS metacharacters like & and ()', async () => {
+    const dir = createTempDir();
+    const env = buildChildEnv(process.env);
+
+    for (const badFile of [
+      join(dir, 'bad"quote.cmd'),
+      join(dir, '%TEMP%.cmd'),
+      join(dir, '!VAR!.cmd'),
+      join(dir, 'line\nbreak.cmd'),
+      join(dir, 'cr\rbreak.cmd'),
+    ]) {
+      expect(() =>
+        spawnSafe({ file: badFile, prefixArgs: [], via: 'cmd' }, [], { cwd: dir, env }),
+      ).toThrow(UnsafeArgumentError);
+    }
+
+    if (process.platform === 'win32') {
+      const parenDir = join(dir, 'app(1)');
+      mkdirSync(parenDir, { recursive: true });
+      const parenCmd = join(parenDir, 'tool.cmd');
+      writeFileSync(parenCmd, '@echo off\r\necho PAREN_OK %*\r\n', 'utf8');
+
+      const ampCmd = join(dir, 'a&echo_injected.cmd');
+      writeFileSync(ampCmd, '@echo off\r\necho AMP_OK %*\r\n', 'utf8');
+
+      const parenRes = await spawnSafe({ file: parenCmd, prefixArgs: [], via: 'cmd' }, ['--ok'], {
+        cwd: dir,
+        env,
+      }).result;
+      expect(parenRes.code).toBe(0);
+      expect(parenRes.stdout).toContain('PAREN_OK --ok');
+
+      const ampRes = await spawnSafe({ file: ampCmd, prefixArgs: [], via: 'cmd' }, ['--safe'], {
+        cwd: dir,
+        env,
+      }).result;
+      expect(ampRes.code).toBe(0);
+      expect(ampRes.stdout).toContain('AMP_OK --safe');
+    }
+  });
+
+  test('stdout truncation trims incomplete trailing multi-byte UTF-8 sequences without exceeding maxStdoutBytes', async () => {
+    const dir = createTempDir();
+    const env = buildChildEnv(process.env);
+
+    const twoByteChild = spawnSafe(
+      { file: process.execPath, prefixArgs: [], via: 'exe' },
+      ['-e', 'process.stdout.write("ã".repeat(600))'],
+      { cwd: dir, env, maxStdoutBytes: 1025 },
+    );
+    const twoByteRes = await twoByteChild.result;
+    expect(twoByteRes.code).toBe(0);
+    expect(twoByteRes.truncated).toBe(true);
+    expect(twoByteRes.stdout).not.toContain('\uFFFD');
+    expect(Buffer.byteLength(twoByteRes.stdout, 'utf8')).toBeLessThanOrEqual(1025);
+    expect(Buffer.byteLength(twoByteRes.stdout, 'utf8')).toBe(1024);
+
+    const fourByteChild = spawnSafe(
+      { file: process.execPath, prefixArgs: [], via: 'exe' },
+      ['-e', 'process.stdout.write("😀".repeat(300))'],
+      { cwd: dir, env, maxStdoutBytes: 1025 },
+    );
+    const fourByteRes = await fourByteChild.result;
+    expect(fourByteRes.code).toBe(0);
+    expect(fourByteRes.truncated).toBe(true);
+    expect(fourByteRes.stdout).not.toContain('\uFFFD');
+    expect(Buffer.byteLength(fourByteRes.stdout, 'utf8')).toBeLessThanOrEqual(1025);
+    expect(Buffer.byteLength(fourByteRes.stdout, 'utf8')).toBe(1024);
+  });
 });

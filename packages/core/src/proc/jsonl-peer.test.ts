@@ -219,4 +219,63 @@ describe('JsonlPeer', () => {
       expect(entry.line).not.toContain('sk-ant-api03-live123');
     }
   });
+
+  test('does not produce unhandled rejections when output closes or response is non-serializable during server request', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      const { incoming, outgoing } = createDuplex();
+      const errors: Error[] = [];
+      const peer = new JsonlPeer({
+        input: incoming,
+        output: outgoing,
+        onError: (err) => errors.push(err),
+      });
+
+      peer.onServerRequest(async (method) => {
+        if (method === 'slow') {
+          await new Promise((r) => setTimeout(r, 30));
+          return { ok: true };
+        }
+        return { bad: 1n };
+      });
+
+      // Trigger non-serializable response error -> routed to onError, no unhandled rejection
+      incoming.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'bigint' })}\n`);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(errors.length).toBeGreaterThanOrEqual(1);
+
+      // Trigger slow server request then end/destroy output before it resolves
+      incoming.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'slow' })}\n`);
+      outgoing.destroy();
+      await new Promise((r) => setTimeout(r, 60));
+
+      expect(unhandled).toEqual([]);
+      peer.close();
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  test('transitions to closed and detaches listeners when input closes unexpectedly', async () => {
+    const { incoming, outgoing } = createDuplex();
+    const peer = new JsonlPeer({ input: incoming, output: outgoing });
+
+    const pending = peer.request('hang');
+    expect(incoming.listenerCount('error')).toBeGreaterThan(0);
+    expect(outgoing.listenerCount('error')).toBeGreaterThan(0);
+
+    incoming.end();
+
+    await expect(pending).rejects.toThrow();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(incoming.listenerCount('error')).toBe(0);
+    expect(outgoing.listenerCount('error')).toBe(0);
+    await expect(peer.request('afterUnexpectedClose')).rejects.toThrow(/closed/i);
+  });
 });

@@ -5,6 +5,7 @@ import { killTree } from './kill-tree.js';
 import type { ResolvedCommand } from './resolve-command.js';
 
 const SAFE_CMD_ARG_REGEX = /^[A-Za-z0-9_\-./:=@,+\\ ]*$/;
+const UNSAFE_CMD_FILE_REGEX = /["%\r\n!]/;
 const MAX_STDERR_BYTES = 16 * 1024 * 1024;
 
 /** Thrown when an argument passed to a `.cmd`/`.bat` wrapper contains disallowed shell characters. */
@@ -49,13 +50,53 @@ function quoteCmdToken(token: string): string {
   return token === '' || /[ \t]/.test(token) ? `"${token}"` : token;
 }
 
+function trimTrailingIncompleteUtf8(buf: Buffer): Buffer {
+  if (buf.length === 0) {
+    return buf;
+  }
+  const last = buf[buf.length - 1];
+  if (last === undefined || (last & 0x80) === 0) {
+    return buf;
+  }
+
+  let idx = buf.length - 1;
+  let continuations = 0;
+  while (idx > 0 && continuations < 3) {
+    const byte = buf[idx];
+    if (byte === undefined || (byte & 0xc0) !== 0x80) {
+      break;
+    }
+    idx -= 1;
+    continuations += 1;
+  }
+
+  const lead = buf[idx];
+  if (lead === undefined) {
+    return buf;
+  }
+
+  let expectedLen = 0;
+  if ((lead & 0xe0) === 0xc0) {
+    expectedLen = 2;
+  } else if ((lead & 0xf0) === 0xe0) {
+    expectedLen = 3;
+  } else if ((lead & 0xf8) === 0xf0) {
+    expectedLen = 4;
+  } else {
+    return (lead & 0xc0) === 0x80 ? buf.subarray(0, idx) : buf;
+  }
+
+  const actualLen = buf.length - idx;
+  return actualLen < expectedLen ? buf.subarray(0, idx) : buf;
+}
+
 function buildSpawnSpec(
   cmd: ResolvedCommand,
   args: string[],
   env: Record<string, string>,
 ): { file: string; spawnArgs: string[]; windowsVerbatimArguments: boolean } {
   if (cmd.via === 'cmd') {
-    if (cmd.file.includes('"')) {
+    if (UNSAFE_CMD_FILE_REGEX.test(cmd.file)) {
       throw new UnsafeArgumentError(cmd.file);
     }
     const allArgs = [...cmd.prefixArgs, ...args];
@@ -66,7 +107,7 @@ function buildSpawnSpec(
     }
 
     const comSpec = getEnvValue(env, 'ComSpec') ?? getEnvValue(process.env, 'ComSpec') ?? 'cmd.exe';
-    const commandLine = `"${[quoteCmdToken(cmd.file), ...allArgs.map(quoteCmdToken)].join(' ')}"`;
+    const commandLine = `"${[`"${cmd.file}"`, ...allArgs.map(quoteCmdToken)].join(' ')}"`;
     return {
       file: comSpec,
       spawnArgs: ['/d', '/s', '/c', commandLine],
@@ -183,10 +224,12 @@ export function spawnSafe(cmd: ResolvedCommand, args: string[], opts: SpawnSafeO
         return;
       }
       settled = true;
+      const rawStdout = Buffer.concat(stdoutChunks);
+      const stdoutBuf = truncated ? trimTrailingIncompleteUtf8(rawStdout) : rawStdout;
       resolveResult({
         code,
         signal,
-        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+        stdout: stdoutBuf.toString('utf8'),
         stderr: Buffer.concat(stderrChunks).toString('utf8'),
         truncated,
         timedOut,
