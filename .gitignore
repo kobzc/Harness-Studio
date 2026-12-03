@@ -1,0 +1,6 @@
+/Relatórios de planejamento/
+node_modules/
+dist/
+.superpowers/
+*.tsbuildinfo
+.harness-studio/out/
