@@ -1397,7 +1397,139 @@ rl.on('line', (line) => {
   return { dir, serverPath, settingsPath, logPath };
 }
 
-function readMcpInvocations(logPath: string): Array<{ event?: string; method?: string }> {
+export interface McpInvocationRecord {
+  event?: string;
+  method?: string;
+}
+
+/** Evaluates P4/P10 `--conversation <id>` resume and context-recall criteria. */
+export function evaluateConversationResumeOutcome(input: {
+  scenarioId: 'P4' | 'P10';
+  conversationId: string | null;
+  resumedConversationId: string | null;
+  turn1ExitCode: number | null;
+  turn2ExitCode: number | null;
+  turn1Stdout: string;
+  turn2Stdout: string;
+}): {
+  status: 'passed' | 'failed';
+  turn1ContainsAck: boolean;
+  turn2ContainsToken: boolean;
+  echoesOnlyNewTurn: boolean;
+  conversationIdMatched: boolean;
+} {
+  const hasConvId = typeof input.conversationId === 'string' && input.conversationId.length > 0;
+  const turn1ContainsAck = input.turn1Stdout.includes('ACK');
+  const turn2ContainsToken = input.turn2Stdout.includes('HS_M0_ALPHA_42');
+  const echoesOnlyNewTurn = !input.turn2Stdout.includes('ACK') || input.scenarioId === 'P10';
+  const conversationIdMatched =
+    hasConvId &&
+    input.resumedConversationId !== null &&
+    input.resumedConversationId === input.conversationId;
+  const baseExitsOk = hasConvId && input.turn1ExitCode === 0 && input.turn2ExitCode === 0;
+
+  const passed =
+    input.scenarioId === 'P10'
+      ? baseExitsOk && turn1ContainsAck && turn2ContainsToken && conversationIdMatched
+      : baseExitsOk &&
+        (input.resumedConversationId === null ||
+          input.resumedConversationId === input.conversationId) &&
+        echoesOnlyNewTurn;
+
+  return {
+    status: passed ? 'passed' : 'failed',
+    turn1ContainsAck,
+    turn2ContainsToken,
+    echoesOnlyNewTurn,
+    conversationIdMatched,
+  };
+}
+
+/** Evaluates P12 MCP attachment across ACP `session/new` (`tools/call` + `end_turn`) and headless `--settings`. */
+export function evaluateP12McpAttachOutcome(input: {
+  acp: {
+    sessionId: string | null | undefined;
+    stopReason: string | null | undefined;
+    invocationsAfterAcp: readonly McpInvocationRecord[];
+  };
+  headless: {
+    exitCode: number | null;
+    stderr?: string;
+    stdout?: string;
+    invocations: readonly McpInvocationRecord[];
+  };
+}): {
+  status: 'passed' | 'failed';
+  acpAccepted: boolean;
+  acpStopOk: boolean;
+  toolCalledInAcp: boolean;
+  toolCalledInHeadless: boolean;
+  headlessMcpViaSettingsSupported: boolean;
+  headlessExpectedSettingsRejection: boolean;
+  headlessClassification:
+    | 'supported'
+    | 'unsupported_settings_flag'
+    | 'no_tool_call'
+    | 'unexpected_failure';
+} {
+  const acpAccepted = typeof input.acp.sessionId === 'string' && input.acp.sessionId.length > 0;
+  const acpStopOk = input.acp.stopReason === 'end_turn';
+  const toolCalledInAcp = input.acp.invocationsAfterAcp.some((i) => i.method === 'tools/call');
+  const acpOk = acpAccepted && acpStopOk && toolCalledInAcp;
+
+  const toolCalledInHeadless = input.headless.invocations.some((i) => i.method === 'tools/call');
+  const headlessErrorText = `${input.headless.stderr ?? ''}\n${input.headless.stdout ?? ''}`;
+  const headlessExpectedSettingsRejection =
+    input.headless.exitCode !== 0 &&
+    /unknown setting\s+["']?mcpServers["']?/i.test(headlessErrorText);
+  const headlessSupported = input.headless.exitCode === 0 && toolCalledInHeadless;
+  const headlessClassification = headlessSupported
+    ? 'supported'
+    : headlessExpectedSettingsRejection
+      ? 'unsupported_settings_flag'
+      : input.headless.exitCode === 0
+        ? 'no_tool_call'
+        : 'unexpected_failure';
+
+  return {
+    status: acpOk && (headlessSupported || headlessExpectedSettingsRejection) ? 'passed' : 'failed',
+    acpAccepted,
+    acpStopOk,
+    toolCalledInAcp,
+    toolCalledInHeadless,
+    headlessMcpViaSettingsSupported: headlessSupported,
+    headlessExpectedSettingsRejection,
+    headlessClassification,
+  };
+}
+
+/** Builds the CLI args and stdin payload for N2 (`/usage` inside `--input-format stream-json`). */
+export function buildN2StreamJsonRequest(): { args: string[]; stdinLine: string } {
+  return {
+    args: ['--input-format', 'stream-json', '--output-format', 'stream-json', '-p='],
+    stdinLine: JSON.stringify({
+      event: 'user',
+      message: { role: 'user', content: '/usage' },
+    }),
+  };
+}
+
+/** Evaluates N2 (`/usage` inside `--input-format stream-json`) against agy 1.5.23's stream-json ERROR result and exit code 2. */
+export function evaluateN2UsageStreamOutcome(input: {
+  exitCode: number | null;
+  parsed: ParsedAgyStreamSummary;
+}): {
+  status: 'passed' | 'failed';
+  hasStreamErrorEvent: boolean;
+} {
+  const hasStreamErrorEvent = input.parsed.errorEvents.length > 0;
+  return {
+    status: input.exitCode === 2 && hasStreamErrorEvent ? 'passed' : 'failed',
+    hasStreamErrorEvent,
+  };
+}
+
+function readMcpInvocations(logPath: string): McpInvocationRecord[] {
   if (!existsSync(logPath)) {
     return [];
   }
@@ -1405,7 +1537,7 @@ function readMcpInvocations(logPath: string): Array<{ event?: string; method?: s
     .split(/\r?\n/)
     .filter((l) => l.trim().length > 0)
     .map((l) => tryParseJson(l))
-    .filter((x): x is { event?: string; method?: string } => isRecord(x));
+    .filter((x): x is McpInvocationRecord => isRecord(x));
 }
 
 interface ScenarioContext {
@@ -1632,15 +1764,18 @@ async function runConversationResumeProbe(ctx: ScenarioContext): Promise<Scenari
   });
 
   const t2ConvId = turn2.parsed.conversationIds[0] ?? null;
-  const echoesOnlyNewTurn = !turn2.stdout.includes('ACK') || ctx.scenarioId === 'P10';
-  const ok =
-    turn1.code === 0 &&
-    turn2.code === 0 &&
-    (t2ConvId === null || t2ConvId === convId) &&
-    echoesOnlyNewTurn;
+  const evaluation = evaluateConversationResumeOutcome({
+    scenarioId: ctx.scenarioId === 'P10' ? 'P10' : 'P4',
+    conversationId: convId,
+    resumedConversationId: t2ConvId,
+    turn1ExitCode: turn1.code,
+    turn2ExitCode: turn2.code,
+    turn1Stdout: turn1.stdout,
+    turn2Stdout: turn2.stdout,
+  });
 
   return {
-    status: ok ? 'passed' : 'failed',
+    status: evaluation.status,
     details: {
       conversationId: convId,
       resumedConversationId: t2ConvId,
@@ -1648,8 +1783,9 @@ async function runConversationResumeProbe(ctx: ScenarioContext): Promise<Scenari
       turn2ExitCode: turn2.code,
       turn1Usage: turn1.parsed.results.at(-1)?.usage ?? null,
       turn2Usage: turn2.parsed.results.at(-1)?.usage ?? null,
-      turn2ContainsToken: turn2.stdout.includes('HS_M0_ALPHA_42'),
-      turn1ContainsAck: turn1.stdout.includes('ACK'),
+      turn2ContainsToken: evaluation.turn2ContainsToken,
+      turn1ContainsAck: evaluation.turn1ContainsAck,
+      conversationIdMatched: evaluation.conversationIdMatched,
     },
   };
 }
@@ -1842,7 +1978,11 @@ async function runP12McpAttach(ctx: ScenarioContext): Promise<ScenarioExecutionR
       sandbox: true,
       recorder: ctx.recorder,
     });
-    let acpSummary: Record<string, unknown>;
+    let acpSummary: {
+      sessionId: string | null;
+      stopReason: string | null;
+      invocationsAfterAcp: McpInvocationRecord[];
+    };
     try {
       await acpClient.initialize();
       const session = await acpClient.sessionNew({
@@ -1886,18 +2026,32 @@ async function runP12McpAttach(ctx: ScenarioContext): Promise<ScenarioExecutionR
     });
     const allInvocations = readMcpInvocations(mcp.logPath);
     const headlessInvocations = allInvocations.slice(beforeHeadlessCount);
-
-    const acpAccepted = typeof acpSummary.sessionId === 'string';
-    const headlessOk = headlessTurn.code === 0;
+    const evaluation = evaluateP12McpAttachOutcome({
+      acp: acpSummary,
+      headless: {
+        exitCode: headlessTurn.code,
+        stderr: headlessTurn.stderr,
+        stdout: headlessTurn.stdout,
+        invocations: headlessInvocations,
+      },
+    });
 
     return {
-      status: acpAccepted && headlessOk ? 'passed' : 'failed',
+      status: evaluation.status,
       details: {
-        acp: acpSummary,
+        acp: {
+          ...acpSummary,
+          toolCalledInAcp: evaluation.toolCalledInAcp,
+        },
         headless: {
           exitCode: headlessTurn.code,
           invocations: headlessInvocations,
-          toolCalledInHeadless: headlessInvocations.some((i) => i.method === 'tools/call'),
+          toolCalledInHeadless: evaluation.toolCalledInHeadless,
+          headlessMcpViaSettingsSupported: evaluation.headlessMcpViaSettingsSupported,
+          headlessClassification: evaluation.headlessClassification,
+          ...(headlessTurn.stderr.trim().length > 0
+            ? { stderrPreview: headlessTurn.stderr.trim().slice(0, 500) }
+            : {}),
         },
       },
     };
@@ -1935,30 +2089,28 @@ async function runN1NonexistentModel(ctx: ScenarioContext): Promise<ScenarioExec
 }
 
 async function runN2UsageInStreamJson(ctx: ScenarioContext): Promise<ScenarioExecutionResult> {
-  const stdinLine = JSON.stringify({
-    type: 'user',
-    message: { role: 'user', content: '/usage' },
-  });
+  const { args, stdinLine } = buildN2StreamJsonRequest();
   const res = await runAgyCliCommand({
     cmd: ctx.agyCmd,
     cwd: ctx.args.sandbox,
     env: ctx.env,
-    args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json'],
+    args,
     timeoutMs: ctx.args.timeoutMs,
     recorder: ctx.recorder,
     stdinLines: [stdinLine],
   });
   const parsed = parseAgyStreamJsonLines(res.stdoutLines);
-  const hasErrorMarker =
-    parsed.errorEvents.length > 0 || /\bERROR\b/.test(res.stdout) || /\bERROR\b/i.test(res.stderr);
+  const evaluation = evaluateN2UsageStreamOutcome({ exitCode: res.code, parsed });
 
   return {
-    status: res.code === 2 && hasErrorMarker ? 'passed' : 'failed',
+    status: evaluation.status,
     details: {
       exitCode: res.code,
       expectedExitCode: 2,
-      hasErrorMarker,
+      hasErrorMarker: evaluation.hasStreamErrorEvent,
+      hasStreamErrorEvent: evaluation.hasStreamErrorEvent,
       errorEvents: parsed.errorEvents.map((e) => e.raw),
+      ...(res.stderr.trim().length > 0 ? { stderrPreview: res.stderr.trim().slice(0, 500) } : {}),
     },
   };
 }

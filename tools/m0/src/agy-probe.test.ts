@@ -8,12 +8,16 @@ import {
   analyzeCumulativeTurnUsage,
   assertOveragesAttestation,
   assertQuotaGuard,
+  buildN2StreamJsonRequest,
   classifyN3Outcome,
   compareConversationLists,
   compareUsageSchemas,
   DEFAULT_AGY_EFFORT,
   DEFAULT_AGY_MODEL,
   detectHeadlessSoftDeny,
+  evaluateConversationResumeOutcome,
+  evaluateN2UsageStreamOutcome,
+  evaluateP12McpAttachOutcome,
   normalizeAgyUsage,
   OveragesAttestationError,
   parseAgyProbeArgs,
@@ -436,5 +440,247 @@ describe('m0/agy-probe (offline guards, CLI & parsers)', () => {
     );
     expect(softDeny.detected).toBe(true);
     expect(softDeny.source).toBe('stream');
+  });
+
+  test('builds N2 stream-json CLI args with trailing -p= and event:user payload', () => {
+    const req = buildN2StreamJsonRequest();
+    const outFmtIdx = req.args.indexOf('--output-format');
+    expect(outFmtIdx).toBeGreaterThanOrEqual(0);
+    expect(req.args[outFmtIdx + 1]).toBe('stream-json');
+    expect(req.args.indexOf('-p=')).toBeGreaterThan(outFmtIdx + 1);
+    expect(req.args).not.toContain('-p');
+
+    const payload = JSON.parse(req.stdinLine) as Record<string, unknown>;
+    expect(payload.event).toBe('user');
+    expect(payload.type).toBeUndefined();
+    expect(payload.message).toEqual({ role: 'user', content: '/usage' });
+
+    const n2RealParsed = parseAgyStreamJsonLines([
+      JSON.stringify({
+        event: 'init',
+        conversation_id: 'conv-n2',
+        init: { cwd: 'C:\\hs-poc\\sandbox', tools: [], permission_mode: 'request-review' },
+      }),
+      JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: 'conv-n2',
+          status: 'ERROR',
+          response: '',
+          error:
+            '/usage is answered by the CLI itself and is unavailable with --input-format stream-json; run it as its own --print /usage invocation',
+          duration_seconds: 0,
+          num_turns: 0,
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            thinking_tokens: 0,
+            cache_read_tokens: 0,
+            total_tokens: 0,
+          },
+          finished_reason: 'error',
+        },
+      }),
+    ]);
+    expect(
+      evaluateN2UsageStreamOutcome({
+        exitCode: 2,
+        parsed: n2RealParsed,
+      }),
+    ).toMatchObject({
+      status: 'passed',
+      hasStreamErrorEvent: true,
+    });
+
+    // Rejects CLI flag parse error that exits 2 without any stream-json error event
+    expect(
+      evaluateN2UsageStreamOutcome({
+        exitCode: 2,
+        parsed: parseAgyStreamJsonLines([]),
+      }).status,
+    ).toBe('failed');
+
+    // Rejects unexpected exit code
+    expect(
+      evaluateN2UsageStreamOutcome({
+        exitCode: 0,
+        parsed: n2RealParsed,
+      }).status,
+    ).toBe('failed');
+  });
+
+  test('evaluates P10 context recall strictly and preserves P4 resume semantics', () => {
+    const p10Pass = evaluateConversationResumeOutcome({
+      scenarioId: 'P10',
+      conversationId: 'conv-123',
+      resumedConversationId: 'conv-123',
+      turn1ExitCode: 0,
+      turn2ExitCode: 0,
+      turn1Stdout: '{"event":"result","result":{"text":"ACK"}}',
+      turn2Stdout: '{"event":"result","result":{"text":"HS_M0_ALPHA_42"}}',
+    });
+    expect(p10Pass.status).toBe('passed');
+    expect(p10Pass.turn1ContainsAck).toBe(true);
+    expect(p10Pass.turn2ContainsToken).toBe(true);
+    expect(p10Pass.conversationIdMatched).toBe(true);
+
+    // Fails when turn 2 forgets token
+    expect(
+      evaluateConversationResumeOutcome({
+        scenarioId: 'P10',
+        conversationId: 'conv-123',
+        resumedConversationId: 'conv-123',
+        turn1ExitCode: 0,
+        turn2ExitCode: 0,
+        turn1Stdout: 'ACK',
+        turn2Stdout: 'I do not know',
+      }).status,
+    ).toBe('failed');
+
+    // Fails when turn 1 lacks ACK
+    expect(
+      evaluateConversationResumeOutcome({
+        scenarioId: 'P10',
+        conversationId: 'conv-123',
+        resumedConversationId: 'conv-123',
+        turn1ExitCode: 0,
+        turn2ExitCode: 0,
+        turn1Stdout: 'OK',
+        turn2Stdout: 'HS_M0_ALPHA_42',
+      }).status,
+    ).toBe('failed');
+
+    // Fails when turn 2 omits conversation id (null) or returns a different id
+    expect(
+      evaluateConversationResumeOutcome({
+        scenarioId: 'P10',
+        conversationId: 'conv-123',
+        resumedConversationId: null,
+        turn1ExitCode: 0,
+        turn2ExitCode: 0,
+        turn1Stdout: 'ACK',
+        turn2Stdout: 'HS_M0_ALPHA_42',
+      }).status,
+    ).toBe('failed');
+    expect(
+      evaluateConversationResumeOutcome({
+        scenarioId: 'P10',
+        conversationId: 'conv-123',
+        resumedConversationId: 'conv-other',
+        turn1ExitCode: 0,
+        turn2ExitCode: 0,
+        turn1Stdout: 'ACK',
+        turn2Stdout: 'HS_M0_ALPHA_42',
+      }).status,
+    ).toBe('failed');
+
+    // P4 still passes when resumed without echoing turn 1 ACK
+    expect(
+      evaluateConversationResumeOutcome({
+        scenarioId: 'P4',
+        conversationId: 'conv-123',
+        resumedConversationId: 'conv-123',
+        turn1ExitCode: 0,
+        turn2ExitCode: 0,
+        turn1Stdout: 'ACK',
+        turn2Stdout: 'RESUMED_OK',
+      }).status,
+    ).toBe('passed');
+  });
+
+  test('evaluates P12 ACP tools/call + stopReason and headless --settings mcpServers limitation', () => {
+    const acpToolsCalled = [
+      { event: 'started' },
+      { event: 'rpc', method: 'initialize' },
+      { event: 'rpc', method: 'tools/list' },
+      { event: 'rpc', method: 'tools/call' },
+    ];
+
+    const expectedAgy1523Pass = evaluateP12McpAttachOutcome({
+      acp: {
+        sessionId: 'sess-1',
+        stopReason: 'end_turn',
+        invocationsAfterAcp: acpToolsCalled,
+      },
+      headless: {
+        exitCode: 1,
+        stderr: 'Error: --settings: unknown setting "mcpServers"',
+        invocations: [],
+      },
+    });
+    expect(expectedAgy1523Pass.status).toBe('passed');
+    expect(expectedAgy1523Pass.toolCalledInAcp).toBe(true);
+    expect(expectedAgy1523Pass.acpStopOk).toBe(true);
+    expect(expectedAgy1523Pass.headlessMcpViaSettingsSupported).toBe(false);
+    expect(expectedAgy1523Pass.headlessClassification).toBe('unsupported_settings_flag');
+
+    // Also passes if both ACP and headless call tools/call
+    const bothSupported = evaluateP12McpAttachOutcome({
+      acp: {
+        sessionId: 'sess-1',
+        stopReason: 'end_turn',
+        invocationsAfterAcp: acpToolsCalled,
+      },
+      headless: {
+        exitCode: 0,
+        stderr: '',
+        invocations: [{ event: 'rpc', method: 'tools/call' }],
+      },
+    });
+    expect(bothSupported.status).toBe('passed');
+    expect(bothSupported.headlessMcpViaSettingsSupported).toBe(true);
+    expect(bothSupported.headlessClassification).toBe('supported');
+
+    // Fails if ACP only initialized/listed tools without tools/call
+    expect(
+      evaluateP12McpAttachOutcome({
+        acp: {
+          sessionId: 'sess-1',
+          stopReason: 'end_turn',
+          invocationsAfterAcp: [
+            { event: 'started' },
+            { event: 'rpc', method: 'initialize' },
+            { event: 'rpc', method: 'tools/list' },
+          ],
+        },
+        headless: {
+          exitCode: 1,
+          stderr: 'Error: --settings: unknown setting "mcpServers"',
+          invocations: [],
+        },
+      }).status,
+    ).toBe('failed');
+
+    // Fails if ACP stopReason !== 'end_turn'
+    expect(
+      evaluateP12McpAttachOutcome({
+        acp: {
+          sessionId: 'sess-1',
+          stopReason: 'cancelled',
+          invocationsAfterAcp: acpToolsCalled,
+        },
+        headless: {
+          exitCode: 1,
+          stderr: 'Error: --settings: unknown setting "mcpServers"',
+          invocations: [],
+        },
+      }).status,
+    ).toBe('failed');
+
+    // Fails if headless failed with an unexpected error rather than the documented --settings rejection
+    expect(
+      evaluateP12McpAttachOutcome({
+        acp: {
+          sessionId: 'sess-1',
+          stopReason: 'end_turn',
+          invocationsAfterAcp: acpToolsCalled,
+        },
+        headless: {
+          exitCode: 1,
+          stderr: 'Error: authentication expired',
+          invocations: [],
+        },
+      }).status,
+    ).toBe('failed');
   });
 });
