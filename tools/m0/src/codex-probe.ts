@@ -635,6 +635,118 @@ function formatSandboxErrorIfMissing(sandboxDir: string): void {
   }
 }
 
+const HUNK_HEADER_RE = /^(@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@)/;
+
+function extractNormalizedDiffHunkLines(diff: string): { lines: string[]; hasHunk: boolean } {
+  const normalized = diff.replace(/\r\n/g, '\n');
+  const lines: string[] = [];
+  let hasHunk = false;
+  let oldRemaining = 0;
+  let newRemaining = 0;
+
+  for (const line of normalized.split('\n')) {
+    const inHunk = oldRemaining > 0 || newRemaining > 0;
+    if (inHunk) {
+      if (line.startsWith(' ')) {
+        lines.push(line);
+        oldRemaining = Math.max(0, oldRemaining - 1);
+        newRemaining = Math.max(0, newRemaining - 1);
+        continue;
+      }
+      if (line.startsWith('-')) {
+        lines.push(line);
+        oldRemaining = Math.max(0, oldRemaining - 1);
+        continue;
+      }
+      if (line.startsWith('+')) {
+        lines.push(line);
+        newRemaining = Math.max(0, newRemaining - 1);
+        continue;
+      }
+      if (line === '\\ No newline at end of file') {
+        lines.push(line);
+        continue;
+      }
+      oldRemaining = 0;
+      newRemaining = 0;
+    }
+
+    if (line.startsWith('--- ') || line.startsWith('+++ ')) {
+      lines.push(line);
+      continue;
+    }
+
+    const hunkMatch = HUNK_HEADER_RE.exec(line);
+    if (hunkMatch?.[1]) {
+      hasHunk = true;
+      lines.push(hunkMatch[1]);
+      oldRemaining = hunkMatch[3] === undefined ? 1 : Number(hunkMatch[3]);
+      newRemaining = hunkMatch[5] === undefined ? 1 : Number(hunkMatch[5]);
+    }
+  }
+
+  return { lines, hasHunk };
+}
+
+/** Compares two unified diffs by normalized file headers, hunk ranges, and hunk body lines. */
+export function diffsHaveMatchingHunks(turnDiff: string, gitDiff: string): boolean {
+  const left = extractNormalizedDiffHunkLines(turnDiff);
+  const right = extractNormalizedDiffHunkLines(gitDiff);
+  if (!left.hasHunk || !right.hasHunk || left.lines.length !== right.lines.length) {
+    return false;
+  }
+  return left.lines.every((line, index) => line === right.lines[index]);
+}
+
+/** Evaluates `P2`/`P12` pass/fail status based on model list counts. */
+export function evaluateModelListStatus(params: {
+  scenarioId: 'P2' | 'P12';
+  visibleCount: number;
+  allModelsCount: number;
+}): 'passed' | 'failed' {
+  if (params.visibleCount <= 0) {
+    return 'failed';
+  }
+  if (params.scenarioId === 'P12' && params.allModelsCount <= 0) {
+    return 'failed';
+  }
+  return 'passed';
+}
+
+/** Evaluates a single `P7` kill/resume repetition for duplicate writes and resumed turn presence. */
+export function evaluateP7Rep(params: { markerOccurrences: number; resumedTurnsCount: number }): {
+  duplicateWrite: boolean;
+  passed: boolean;
+} {
+  const duplicateWrite = params.markerOccurrences > 1;
+  return {
+    duplicateWrite,
+    passed: !duplicateWrite && params.resumedTurnsCount >= 1,
+  };
+}
+
+/** Evaluates `P9` pass/fail status from the completed turn status. */
+export function evaluateP9Status(params: {
+  turnStatus: TurnPayload['status'];
+}): 'passed' | 'failed' {
+  return params.turnStatus === 'completed' ? 'passed' : 'failed';
+}
+
+/** Evaluates `N2` pass/fail status ensuring an error, failed turn, or warning was observed. */
+export function evaluateN2Status(params: {
+  hasRpcError: boolean;
+  turnStatus: TurnPayload['status'] | null;
+  errorNotifCount: number;
+  warningNotifCount: number;
+}): 'passed' | 'failed' {
+  const observedFailureOrWarning =
+    params.hasRpcError ||
+    params.turnStatus === 'failed' ||
+    params.errorNotifCount > 0 ||
+    params.warningNotifCount > 0;
+  return observedFailureOrWarning ? 'passed' : 'failed';
+}
+
 /** Runs offline N3 forbidden-method guard check without invoking Codex CLI or APIs. */
 export async function runN3ForbiddenGuardProbe(outDir: string): Promise<ProbeOutcome> {
   const startedAt = Date.now();
@@ -845,8 +957,11 @@ async function executeLiveScenario(
           const targetPath = join(args.sandbox, targetFile);
           const content = existsSync(targetPath) ? readFileSync(targetPath, 'utf8') : '';
           const occurrences = content.split(marker).length - 1;
-          const duplicateWrite = occurrences > 1;
-          if (duplicateWrite) {
+          const repEval = evaluateP7Rep({
+            markerOccurrences: occurrences,
+            resumedTurnsCount: resumeRes.thread.turns.length,
+          });
+          if (!repEval.passed) {
             status = 'failed';
           }
           repResults.push({
@@ -856,7 +971,8 @@ async function executeLiveScenario(
             resumedTurnsCount: resumeRes.thread.turns.length,
             resumedTurnStatuses: resumeRes.thread.turns.map((t) => t.status),
             markerOccurrences: occurrences,
-            duplicateWrite,
+            duplicateWrite: repEval.duplicateWrite,
+            repPassed: repEval.passed,
           });
         } finally {
           await session2.close();
@@ -895,6 +1011,11 @@ async function executeLiveScenario(
           const foundTargets = Object.fromEntries(
             targetIds.map((id) => [id, allModels.some((m) => m.id === id || m.model === id)]),
           );
+          status = evaluateModelListStatus({
+            scenarioId,
+            visibleCount: visible.length,
+            allModelsCount: allModels.length,
+          });
           Object.assign(details, {
             visibleCount: visible.length,
             totalIncludingHidden: allModels.length,
@@ -977,9 +1098,9 @@ async function executeLiveScenario(
           });
           const lastDiff = (diffNotifs.at(-1)?.params as { diff?: string } | undefined)?.diff ?? '';
           const gitDiffOut = runGitSync(args.sandbox, ['diff']);
-          const diffNonEmpty = lastDiff.trim().length > 0 && gitDiffOut.trim().length > 0;
+          const diffMatches = diffsHaveMatchingHunks(lastDiff, gitDiffOut);
           status =
-            run.turn.status === 'completed' && fileChangeItems.length > 0 && diffNonEmpty
+            run.turn.status === 'completed' && fileChangeItems.length > 0 && diffMatches
               ? 'passed'
               : 'failed';
           Object.assign(details, {
@@ -987,7 +1108,7 @@ async function executeLiveScenario(
             turnStatus: run.turn.status,
             fileChangeCompletedCount: fileChangeItems.length,
             turnDiffUpdatedCount: diffNotifs.length,
-            turnDiffMatchesGitDiffNonEmpty: diffNonEmpty,
+            turnDiffMatchesGitDiff: diffMatches,
             turnDiffPreview: lastDiff.slice(0, 500),
             gitDiffPreview: gitDiffOut.slice(0, 500),
           });
@@ -1144,8 +1265,10 @@ async function executeLiveScenario(
             }
             seenExact.add(sig);
           }
+          status = evaluateP9Status({ turnStatus: run.turn.status });
           Object.assign(details, {
             turnId: run.turnId,
+            turnStatus: run.turn.status,
             totalNotifications: session.notifications.length,
             exactDuplicateNotifications: duplicateCount,
             methodCounts: Object.fromEntries(byMethod.entries()),
@@ -1268,6 +1391,12 @@ async function executeLiveScenario(
           const warningNotifs = session.notifications.filter(
             (n) => n.method === 'warning' || n.method === 'configWarning',
           );
+          status = evaluateN2Status({
+            hasRpcError: rpcError !== null,
+            turnStatus: turnResult?.status ?? null,
+            errorNotifCount: errorNotifs.length,
+            warningNotifCount: warningNotifs.length,
+          });
           Object.assign(details, {
             rpcError,
             turnStatus: turnResult?.status ?? null,
