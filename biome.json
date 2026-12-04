@@ -14,7 +14,8 @@
       "!!**/.superpowers",
       "!!**/Relatórios de planejamento",
       "!!docs",
-      "!!fixtures"
+      "!!fixtures",
+      "!!packages/core/src/adapters/codex/generated"
     ]
   },
   "formatter": {
