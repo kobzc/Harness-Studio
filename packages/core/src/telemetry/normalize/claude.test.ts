@@ -266,4 +266,155 @@ describe('telemetry/normalize/claude', () => {
       },
     ]);
   });
+
+  test('scopes init.model strictly by session_id without leaking across sessions', () => {
+    const deltas = normalizeClaudeEvents([
+      {
+        type: 'system',
+        subtype: 'init',
+        session_id: 'sess-a',
+        model: 'claude-haiku-5-5',
+      },
+      {
+        type: 'result',
+        uuid: 't-a',
+        session_id: 'sess-a',
+        modelUsage: {
+          'claude-sonnet-5-5': {
+            inputTokens: 10,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+            outputTokens: 5,
+          },
+        },
+      },
+      // sess-b has NO init event; must NOT inherit sess-a's init.model
+      {
+        type: 'result',
+        uuid: 't-b',
+        session_id: 'sess-b',
+        modelUsage: {
+          'claude-sonnet-5-5': {
+            inputTokens: 20,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+            outputTokens: 10,
+          },
+        },
+      },
+    ]);
+
+    expect(deltas).toHaveLength(2);
+    expect(deltas[0]?.isSubagent).toBe(true);
+    expect(deltas[1]?.isSubagent).toBe(false);
+  });
+
+  test('does not commit invalid negative delta to baseline before validateTokenUsage()', () => {
+    const normalizer = new ClaudeTokenNormalizer();
+    normalizer.push({
+      type: 'system',
+      subtype: 'init',
+      session_id: 'sess-safe',
+      model: 'claude-sonnet-5-5',
+    });
+    normalizer.push({
+      type: 'result',
+      uuid: 'r1',
+      session_id: 'sess-safe',
+      modelUsage: {
+        'claude-sonnet-5-5': {
+          inputTokens: 500,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          outputTokens: 50,
+        },
+      },
+    });
+
+    expect(() =>
+      normalizer.push({
+        type: 'result',
+        uuid: 'r2-bad',
+        session_id: 'sess-safe',
+        modelUsage: {
+          'claude-sonnet-5-5': {
+            inputTokens: 200,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+            outputTokens: 10,
+          },
+        },
+      }),
+    ).toThrow();
+
+    const recovered = normalizer.push({
+      type: 'result',
+      uuid: 'r3-ok',
+      session_id: 'sess-safe',
+      modelUsage: {
+        'claude-sonnet-5-5': {
+          inputTokens: 700,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          outputTokens: 80,
+        },
+      },
+    });
+
+    expect(recovered).toHaveLength(1);
+    expect(recovered[0]).toMatchObject({
+      turnId: 'r3-ok',
+      input: 200,
+      output: 30,
+    });
+    expect(normalizer.getDeltas()).toHaveLength(2);
+  });
+
+  test('carries forward cumulative thinkingTokens baseline when omitted mid-stream', () => {
+    const deltas = normalizeClaudeEvents([
+      {
+        type: 'result',
+        uuid: 't1',
+        session_id: 'sess-think',
+        modelUsage: {
+          'claude-sonnet-5-5': {
+            inputTokens: 100,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+            outputTokens: 80,
+            thinkingTokens: 50,
+          },
+        },
+      },
+      {
+        type: 'result',
+        uuid: 't2',
+        session_id: 'sess-think',
+        modelUsage: {
+          'claude-sonnet-5-5': {
+            inputTokens: 200,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+            outputTokens: 110,
+          },
+        },
+      },
+      {
+        type: 'result',
+        uuid: 't3',
+        session_id: 'sess-think',
+        modelUsage: {
+          'claude-sonnet-5-5': {
+            inputTokens: 300,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+            outputTokens: 150,
+            thinkingTokens: 70,
+          },
+        },
+      },
+    ]);
+
+    expect(deltas.map((d) => d.reasoning)).toEqual([50, null, 20]);
+  });
 });

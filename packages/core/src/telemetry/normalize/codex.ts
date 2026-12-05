@@ -12,6 +12,11 @@ export interface CodexTokenNormalizerOptions {
   defaultModel?: string;
 }
 
+export interface CodexUpsertResult {
+  entry: NormalizedTokenDelta;
+  replaced: boolean;
+}
+
 interface CodexRawBreakdown {
   inputTokens: number;
   cachedInputTokens: number;
@@ -20,9 +25,14 @@ interface CodexRawBreakdown {
   reasoningOutputTokens: number | null;
 }
 
+interface CodexTurnRecord {
+  total: CodexRawBreakdown;
+  effectiveReasoningTotal: number | null;
+}
+
 interface CodexThreadState {
   turnOrder: string[];
-  turnTotals: Map<string, CodexRawBreakdown>;
+  turns: Map<string, CodexTurnRecord>;
 }
 
 const ZERO_BREAKDOWN: CodexRawBreakdown = {
@@ -61,10 +71,29 @@ function areBreakdownsEqual(a: CodexRawBreakdown, b: CodexRawBreakdown): boolean
   );
 }
 
+function isMonotonicSameTurnUpdate(existing: CodexRawBreakdown, next: CodexRawBreakdown): boolean {
+  if (
+    next.inputTokens < existing.inputTokens ||
+    next.cachedInputTokens < existing.cachedInputTokens ||
+    next.cacheWriteInputTokens < existing.cacheWriteInputTokens ||
+    next.outputTokens < existing.outputTokens
+  ) {
+    return false;
+  }
+  if (
+    existing.reasoningOutputTokens !== null &&
+    next.reasoningOutputTokens !== null &&
+    next.reasoningOutputTokens < existing.reasoningOutputTokens
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Normalizes Codex `thread/tokenUsage/updated` notifications into per-turn `TokenUsage` deltas.
- * Idempotent on repeated notifications for the same `(threadId, turnId)` and computes
- * `lastEventOfTurn(t).total - lastEventOfTurn(t-1).total` within each `threadId`.
+ * Idempotent on repeated notifications and monotonic against stale out-of-order updates for the
+ * same `(threadId, turnId)`; computes `lastEventOfTurn(t).total - lastEventOfTurn(t-1).total`.
  */
 export class CodexTokenNormalizer {
   private readonly cliVersion: string;
@@ -81,7 +110,17 @@ export class CodexTokenNormalizer {
     this.rule = resolveArithmeticRule('codex', this.cliVersion, 'thread/tokenUsage/updated');
   }
 
-  push(event: unknown): NormalizedTokenDelta | null {
+  /** Processes an event without returning replaceable turn deltas; read results via `getDeltas()` or `getTurnDelta()`. */
+  push(event: unknown): void {
+    this.upsert(event);
+  }
+
+  /**
+   * Upserts a `thread/tokenUsage/updated` notification for `(threadId, turnId)`.
+   * Returns `{ entry, replaced }` when a turn is created or monotonically advanced,
+   * or `null` for non-usage events, exact duplicates, and stale regressions.
+   */
+  upsert(event: unknown): CodexUpsertResult | null {
     if (!isPlainObject(event)) {
       return null;
     }
@@ -109,35 +148,103 @@ export class CodexTokenNormalizer {
     }
 
     const threadId = readString(event.params.threadId) ?? '__default__';
-    let thread = this.threads.get(threadId);
-    if (!thread) {
-      thread = { turnOrder: [], turnTotals: new Map() };
-      this.threads.set(threadId, thread);
-    }
+    const existingThread = this.threads.get(threadId);
+    const existingRecord = existingThread?.turns.get(turnId);
 
-    const existing = thread.turnTotals.get(turnId);
-    if (existing !== undefined) {
-      if (areBreakdownsEqual(existing, total)) {
+    if (existingThread && existingRecord !== undefined) {
+      if (areBreakdownsEqual(existingRecord.total, total)) {
         return null;
       }
-      thread.turnTotals.set(turnId, total);
-      return this.computeTurnDelta(threadId, thread, turnId);
+      if (!isMonotonicSameTurnUpdate(existingRecord.total, total)) {
+        return null;
+      }
+
+      const turnIdx = existingThread.turnOrder.indexOf(turnId);
+      const prevTurnId = turnIdx > 0 ? existingThread.turnOrder[turnIdx - 1] : undefined;
+      const prevRecord =
+        prevTurnId !== undefined ? existingThread.turns.get(prevTurnId) : undefined;
+
+      const sameTurnTotal: CodexRawBreakdown = {
+        ...total,
+        reasoningOutputTokens:
+          total.reasoningOutputTokens ?? existingRecord.total.reasoningOutputTokens,
+      };
+      const candidateRecord: CodexTurnRecord = {
+        total: sameTurnTotal,
+        effectiveReasoningTotal:
+          sameTurnTotal.reasoningOutputTokens ?? prevRecord?.effectiveReasoningTotal ?? null,
+      };
+
+      const entry = this.computeDeltaFromRecords(threadId, turnId, prevRecord, candidateRecord);
+
+      // If a subsequent turn already exists on this thread, validate it against the updated predecessor too.
+      const nextTurnId = existingThread.turnOrder[turnIdx + 1];
+      if (nextTurnId !== undefined) {
+        const nextRecord = existingThread.turns.get(nextTurnId);
+        if (nextRecord !== undefined) {
+          const nextEffectiveReasoning =
+            nextRecord.total.reasoningOutputTokens ?? candidateRecord.effectiveReasoningTotal;
+          this.computeDeltaFromRecords(threadId, nextTurnId, candidateRecord, {
+            total: nextRecord.total,
+            effectiveReasoningTotal: nextEffectiveReasoning,
+          });
+        }
+      }
+
+      // Commit only after validation succeeds.
+      existingThread.turns.set(turnId, candidateRecord);
+      return { entry, replaced: true };
     }
 
+    const prevTurnId =
+      existingThread && existingThread.turnOrder.length > 0
+        ? existingThread.turnOrder[existingThread.turnOrder.length - 1]
+        : undefined;
+    const prevRecord = prevTurnId !== undefined ? existingThread?.turns.get(prevTurnId) : undefined;
+    const candidateRecord: CodexTurnRecord = {
+      total,
+      effectiveReasoningTotal:
+        total.reasoningOutputTokens ?? prevRecord?.effectiveReasoningTotal ?? null,
+    };
+
+    const entry = this.computeDeltaFromRecords(threadId, turnId, prevRecord, candidateRecord);
+
+    // Commit internal baseline/order only after validation passes.
+    let thread = existingThread;
+    if (!thread) {
+      thread = { turnOrder: [], turns: new Map() };
+      this.threads.set(threadId, thread);
+    }
     thread.turnOrder.push(turnId);
-    thread.turnTotals.set(turnId, total);
+    thread.turns.set(turnId, candidateRecord);
     this.globalTurnOrder.push({ threadId, turnId });
-    return this.computeTurnDelta(threadId, thread, turnId);
+
+    return { entry, replaced: false };
+  }
+
+  /** Returns the current normalized delta for a specific `(threadId, turnId)`, or `null` if unseen. */
+  getTurnDelta(threadId: string, turnId: string): NormalizedTokenDelta | null {
+    const thread = this.threads.get(threadId);
+    if (!thread) {
+      return null;
+    }
+    const currRecord = thread.turns.get(turnId);
+    if (!currRecord) {
+      return null;
+    }
+    const turnIdx = thread.turnOrder.indexOf(turnId);
+    const prevTurnId = turnIdx > 0 ? thread.turnOrder[turnIdx - 1] : undefined;
+    const prevRecord = prevTurnId !== undefined ? thread.turns.get(prevTurnId) : undefined;
+    return this.computeDeltaFromRecords(threadId, turnId, prevRecord, currRecord);
   }
 
   getDeltas(): NormalizedTokenDelta[] {
     const deltas: NormalizedTokenDelta[] = [];
     for (const ref of this.globalTurnOrder) {
-      const thread = this.threads.get(ref.threadId);
-      if (!thread) {
-        continue;
+      const delta = this.getTurnDelta(ref.threadId, ref.turnId);
+      if (delta !== null) {
+        deltas.push(delta);
       }
-      deltas.push(this.computeTurnDelta(ref.threadId, thread, ref.turnId));
     }
     return deltas;
   }
@@ -174,18 +281,15 @@ export class CodexTokenNormalizer {
     }
   }
 
-  private computeTurnDelta(
+  private computeDeltaFromRecords(
     threadId: string,
-    thread: CodexThreadState,
     turnId: string,
+    prevRecord: CodexTurnRecord | undefined,
+    currRecord: CodexTurnRecord,
   ): NormalizedTokenDelta {
-    const turnIdx = thread.turnOrder.indexOf(turnId);
-    const prevTurnId = turnIdx > 0 ? thread.turnOrder[turnIdx - 1] : undefined;
-    const prev =
-      prevTurnId !== undefined
-        ? (thread.turnTotals.get(prevTurnId) ?? ZERO_BREAKDOWN)
-        : ZERO_BREAKDOWN;
-    const curr = thread.turnTotals.get(turnId) ?? ZERO_BREAKDOWN;
+    const prev = prevRecord?.total ?? ZERO_BREAKDOWN;
+    const curr = currRecord.total;
+    const prevReasoning = prevRecord?.effectiveReasoningTotal ?? 0;
 
     const deltaInputTokens = curr.inputTokens - prev.inputTokens;
     const deltaCachedInputTokens = curr.cachedInputTokens - prev.cachedInputTokens;
@@ -195,9 +299,7 @@ export class CodexTokenNormalizer {
     const cacheWrite = curr.cacheWriteInputTokens - prev.cacheWriteInputTokens;
     const output = curr.outputTokens - prev.outputTokens;
     const reasoning =
-      curr.reasoningOutputTokens === null
-        ? null
-        : curr.reasoningOutputTokens - (prev.reasoningOutputTokens ?? 0);
+      curr.reasoningOutputTokens === null ? null : curr.reasoningOutputTokens - prevReasoning;
 
     const validated = validateTokenUsage({
       input,

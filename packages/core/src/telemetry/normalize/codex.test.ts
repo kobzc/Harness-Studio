@@ -42,33 +42,36 @@ describe('telemetry/normalize/codex', () => {
       },
     };
 
-    expect(normalizer.push(threadStarted)).toBeNull();
-    const first = normalizer.push(notification);
-    const second = normalizer.push(structuredClone(notification));
-    const third = normalizer.push(structuredClone(notification));
+    expect(normalizer.upsert(threadStarted)).toBeNull();
+    const first = normalizer.upsert(notification);
+    const second = normalizer.upsert(structuredClone(notification));
+    const third = normalizer.upsert(structuredClone(notification));
 
-    expect(first).not.toBeNull();
+    expect(first).toEqual({
+      entry: {
+        provider: 'codex',
+        cliVersion: '0.173.0',
+        sessionId: 'thread-1',
+        turnId: 'turn-1',
+        model: 'gpt-6-luna',
+        isSubagent: false,
+        arithmetic: 'codex-0.173.0:total-delta',
+        verified: true,
+        sourceEvent: 'thread/tokenUsage/updated',
+        input: 235,
+        cacheRead: 20096,
+        cacheWrite: 0,
+        output: 5,
+        reasoning: 0,
+      },
+      replaced: false,
+    });
     expect(second).toBeNull();
     expect(third).toBeNull();
 
     const deltas = normalizer.getDeltas();
     expect(deltas).toHaveLength(1);
-    expect(deltas[0]).toEqual({
-      provider: 'codex',
-      cliVersion: '0.173.0',
-      sessionId: 'thread-1',
-      turnId: 'turn-1',
-      model: 'gpt-6-luna',
-      isSubagent: false,
-      arithmetic: 'codex-0.173.0:total-delta',
-      verified: true,
-      sourceEvent: 'thread/tokenUsage/updated',
-      input: 235,
-      cacheRead: 20096,
-      cacheWrite: 0,
-      output: 5,
-      reasoning: 0,
-    });
+    expect(normalizer.getTurnDelta('thread-1', 'turn-1')).toEqual(deltas[0]);
     TokenUsageSchema.parse(deltas[0]);
   });
 
@@ -259,7 +262,7 @@ describe('telemetry/normalize/codex', () => {
     expect(deltas[0]?.cacheRead).toBe(40);
   });
 
-  test('rejects corrupted negative turn delta via TokenUsageSchema validation', () => {
+  test('rejects corrupted negative turn delta atomically without poisoning subsequent getDeltas()', () => {
     const normalizer = new CodexTokenNormalizer();
     normalizer.push({
       method: 'thread/tokenUsage/updated',
@@ -284,5 +287,150 @@ describe('telemetry/normalize/codex', () => {
         },
       }),
     ).toThrow();
+
+    // State must remain uncorrupted so getDeltas() works and turn-3 computes from turn-1
+    expect(normalizer.getDeltas()).toHaveLength(1);
+    const turn3 = normalizer.upsert({
+      method: 'thread/tokenUsage/updated',
+      params: {
+        threadId: 'thread-bad',
+        turnId: 'turn-3',
+        tokenUsage: {
+          total: { inputTokens: 750, cachedInputTokens: 150, outputTokens: 35 },
+        },
+      },
+    });
+    expect(turn3).toMatchObject({
+      replaced: false,
+      entry: {
+        turnId: 'turn-3',
+        input: 200, // (750 - 500) - (150 - 100)
+        cacheRead: 50,
+        output: 15,
+      },
+    });
+    expect(normalizer.getDeltas()).toHaveLength(2);
+  });
+
+  test('ignores stale out-of-order regressions for the same turn and marks progressive updates replaced: true', () => {
+    const normalizer = new CodexTokenNormalizer();
+    const step1 = normalizer.upsert({
+      method: 'thread/tokenUsage/updated',
+      params: {
+        threadId: 'thread-mono',
+        turnId: 'turn-1',
+        tokenUsage: {
+          total: {
+            inputTokens: 1000,
+            cachedInputTokens: 400,
+            cacheWriteInputTokens: 0,
+            outputTokens: 50,
+            reasoningOutputTokens: 10,
+          },
+        },
+      },
+    });
+    const step2 = normalizer.upsert({
+      method: 'thread/tokenUsage/updated',
+      params: {
+        threadId: 'thread-mono',
+        turnId: 'turn-1',
+        tokenUsage: {
+          total: {
+            inputTokens: 1500,
+            cachedInputTokens: 600,
+            cacheWriteInputTokens: 20,
+            outputTokens: 80,
+            reasoningOutputTokens: 25,
+          },
+        },
+      },
+    });
+    const staleRegression = normalizer.upsert({
+      method: 'thread/tokenUsage/updated',
+      params: {
+        threadId: 'thread-mono',
+        turnId: 'turn-1',
+        tokenUsage: {
+          total: {
+            inputTokens: 1000,
+            cachedInputTokens: 400,
+            cacheWriteInputTokens: 0,
+            outputTokens: 50,
+            reasoningOutputTokens: 10,
+          },
+        },
+      },
+    });
+
+    expect(step1?.replaced).toBe(false);
+    expect(step2).toMatchObject({
+      replaced: true,
+      entry: {
+        input: 900,
+        cacheRead: 600,
+        cacheWrite: 20,
+        output: 80,
+        reasoning: 25,
+      },
+    });
+    expect(staleRegression).toBeNull();
+    expect(normalizer.getDeltas()).toHaveLength(1);
+    expect(normalizer.getTurnDelta('thread-mono', 'turn-1')).toMatchObject({
+      input: 900,
+      output: 80,
+      reasoning: 25,
+    });
+  });
+
+  test('carries forward cumulative reasoningOutputTokens baseline when omitted mid-stream', () => {
+    const deltas = normalizeCodexEvents([
+      {
+        method: 'thread/tokenUsage/updated',
+        params: {
+          threadId: 'thread-r',
+          turnId: 'turn-1',
+          tokenUsage: {
+            total: {
+              inputTokens: 100,
+              cachedInputTokens: 0,
+              outputTokens: 80,
+              reasoningOutputTokens: 50,
+            },
+          },
+        },
+      },
+      {
+        method: 'thread/tokenUsage/updated',
+        params: {
+          threadId: 'thread-r',
+          turnId: 'turn-2',
+          tokenUsage: {
+            total: {
+              inputTokens: 200,
+              cachedInputTokens: 0,
+              outputTokens: 110,
+            },
+          },
+        },
+      },
+      {
+        method: 'thread/tokenUsage/updated',
+        params: {
+          threadId: 'thread-r',
+          turnId: 'turn-3',
+          tokenUsage: {
+            total: {
+              inputTokens: 300,
+              cachedInputTokens: 0,
+              outputTokens: 150,
+              reasoningOutputTokens: 70,
+            },
+          },
+        },
+      },
+    ]);
+
+    expect(deltas.map((d) => d.reasoning)).toEqual([50, null, 20]);
   });
 });

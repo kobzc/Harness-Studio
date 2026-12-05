@@ -154,6 +154,7 @@ describe('telemetry/normalize/antigravity', () => {
         jsonrpc: '2.0',
         id: 3,
         result: {
+          sessionId: 'acp-sess-1',
           stopReason: 'end_turn',
           usage: {
             inputTokens: 11918,
@@ -194,5 +195,145 @@ describe('telemetry/normalize/antigravity', () => {
     expect(unverified[0]?.arithmetic).toBe('unverified');
     expect(unverified[0]?.verified).toBe(false);
     expect(unverified[0]?.reasoning).toBeNull();
+  });
+
+  test('isolates model and turn counters per conversation/session and treats unkeyed results as standalone', () => {
+    const deltas = normalizeAntigravityEvents([
+      {
+        event: 'init',
+        session_id: 'conv-a',
+        init: { model: 'gemini-4-hydrogen' },
+      },
+      {
+        type: 'result',
+        conversation_id: 'conv-a',
+        usage: { input_tokens: 100, output_tokens: 10, cache_read_tokens: 0 },
+      },
+      // conv-b has NO init; must NOT inherit conv-a's model
+      {
+        type: 'result',
+        conversation_id: 'conv-b',
+        usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 0 },
+      },
+      // ACP session_new for acp-1 must NOT leak into acp-2, and turnIds are scoped per sessionId
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          sessionId: 'acp-1',
+          models: { currentModelId: 'gemini-4-neon' },
+        },
+      },
+      {
+        type: 'acp/prompt_result',
+        result: {
+          sessionId: 'acp-1',
+          stopReason: 'end_turn',
+          usage: { inputTokens: 50, outputTokens: 5, cachedReadTokens: 0 },
+        },
+      },
+      {
+        type: 'acp/prompt_result',
+        result: {
+          sessionId: 'acp-2',
+          stopReason: 'end_turn',
+          usage: { inputTokens: 60, outputTokens: 6, cachedReadTokens: 0 },
+        },
+      },
+      // Two unrelated results with missing/empty conversation_id do NOT share a cumulative baseline
+      {
+        type: 'result',
+        usage: { input_tokens: 100, output_tokens: 10, cache_read_tokens: 0 },
+      },
+      {
+        type: 'result',
+        conversation_id: '',
+        usage: { input_tokens: 80, output_tokens: 8, cache_read_tokens: 0 },
+      },
+    ]);
+
+    expect(deltas).toHaveLength(6);
+    expect(deltas[0]).toMatchObject({
+      sessionId: 'conv-a',
+      turnId: 'turn-1',
+      model: 'gemini-4-hydrogen',
+    });
+    expect(deltas[1]).toMatchObject({
+      sessionId: 'conv-b',
+      turnId: 'turn-1',
+      model: 'unknown',
+    });
+    expect(deltas[2]).toMatchObject({
+      sessionId: 'acp-1',
+      turnId: 'turn-1',
+      model: 'gemini-4-neon',
+    });
+    expect(deltas[3]).toMatchObject({
+      sessionId: 'acp-2',
+      turnId: 'turn-1',
+      model: 'unknown',
+    });
+    expect(deltas[4]).toMatchObject({
+      input: 100,
+      output: 10,
+      turnId: 'turn-1',
+    });
+    expect(deltas[5]).toMatchObject({
+      input: 80,
+      output: 8,
+      turnId: 'turn-1',
+    });
+  });
+
+  test('does not commit invalid negative delta to baseline before validateTokenUsage()', () => {
+    const normalizer = new AntigravityTokenNormalizer();
+    normalizer.push({
+      type: 'result',
+      conversation_id: 'conv-safe',
+      usage: { input_tokens: 500, output_tokens: 50, cache_read_tokens: 0 },
+    });
+
+    expect(() =>
+      normalizer.push({
+        type: 'result',
+        conversation_id: 'conv-safe',
+        usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 0 },
+      }),
+    ).toThrow();
+
+    const recovered = normalizer.push({
+      type: 'result',
+      conversation_id: 'conv-safe',
+      usage: { input_tokens: 700, output_tokens: 80, cache_read_tokens: 0 },
+    });
+
+    expect(recovered).toMatchObject({
+      turnId: 'turn-2',
+      input: 200,
+      output: 30,
+    });
+    expect(normalizer.getDeltas()).toHaveLength(2);
+  });
+
+  test('carries forward cumulative thinking_tokens baseline when omitted mid-stream', () => {
+    const deltas = normalizeAntigravityEvents([
+      {
+        type: 'result',
+        conversation_id: 'conv-think',
+        usage: { input_tokens: 100, output_tokens: 80, cache_read_tokens: 0, thinking_tokens: 50 },
+      },
+      {
+        type: 'result',
+        conversation_id: 'conv-think',
+        usage: { input_tokens: 200, output_tokens: 110, cache_read_tokens: 0 },
+      },
+      {
+        type: 'result',
+        conversation_id: 'conv-think',
+        usage: { input_tokens: 300, output_tokens: 150, cache_read_tokens: 0, thinking_tokens: 70 },
+      },
+    ]);
+
+    expect(deltas.map((d) => d.reasoning)).toEqual([50, null, 20]);
   });
 });

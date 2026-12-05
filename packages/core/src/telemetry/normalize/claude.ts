@@ -81,7 +81,7 @@ function subtractClaudeUsage(
 /**
  * Normalizes Claude Code `stream-json` `result` events into per-model `TokenUsage` deltas.
  * Uses `model_usage_since_last_result` when present (`2.1.334`) or falls back to
- * per-session cumulative delta of `modelUsage`, tracking `init.model` to set `isSubagent`.
+ * per-session cumulative delta of `modelUsage`, tracking `init.model` strictly per `session_id`.
  */
 export class ClaudeTokenNormalizer {
   private readonly cliVersion: string;
@@ -89,7 +89,6 @@ export class ClaudeTokenNormalizer {
   private readonly prevCumulativeBySession = new Map<string, Map<string, ClaudeRawModelUsage>>();
   private readonly turnCounters = new Map<string, number>();
   private readonly deltas: NormalizedTokenDelta[] = [];
-  private lastInitModel: string | null = null;
 
   constructor(options?: ClaudeTokenNormalizerOptions) {
     this.cliVersion = options?.cliVersion ?? '2.1.334';
@@ -105,7 +104,6 @@ export class ClaudeTokenNormalizer {
       const sessionId = readString(event.session_id) ?? '__default__';
       const model = readString(event.model);
       if (model !== null) {
-        this.lastInitModel = model;
         this.initModelBySession.set(sessionId, model);
       }
       return [];
@@ -122,11 +120,7 @@ export class ClaudeTokenNormalizer {
     }
 
     const sessionId = readString(event.session_id) ?? '__default__';
-    let prevSessionMap = this.prevCumulativeBySession.get(sessionId);
-    if (!prevSessionMap) {
-      prevSessionMap = new Map();
-      this.prevCumulativeBySession.set(sessionId, prevSessionMap);
-    }
+    const prevSessionMap = this.prevCumulativeBySession.get(sessionId);
 
     const perModelRawDeltas = new Map<string, ClaudeRawModelUsage>();
     if (sinceLastMap !== null) {
@@ -135,21 +129,15 @@ export class ClaudeTokenNormalizer {
       }
     } else if (cumulativeMap !== null) {
       for (const [model, curr] of cumulativeMap) {
-        perModelRawDeltas.set(model, subtractClaudeUsage(curr, prevSessionMap.get(model)));
-      }
-    }
-
-    // Keep cumulative baseline synced even when `model_usage_since_last_result` was used.
-    if (cumulativeMap !== null) {
-      for (const [model, curr] of cumulativeMap) {
-        prevSessionMap.set(model, curr);
+        perModelRawDeltas.set(model, subtractClaudeUsage(curr, prevSessionMap?.get(model)));
       }
     }
 
     const rule = resolveArithmeticRule('claude', this.cliVersion, 'result');
-    const initModel = this.initModelBySession.get(sessionId) ?? this.lastInitModel;
+    const initModel = this.initModelBySession.get(sessionId) ?? null;
     const candidates: Array<{ model: string; usage: ReturnType<typeof validateTokenUsage> }> = [];
 
+    // Validate all per-model deltas BEFORE committing any state/baseline updates.
     for (const [model, rawDelta] of perModelRawDeltas) {
       const input =
         rule.verified && rule.inputIncludesCacheRead
@@ -165,6 +153,22 @@ export class ClaudeTokenNormalizer {
 
       if (!isZeroTokenUsage(validated)) {
         candidates.push({ model, usage: validated });
+      }
+    }
+
+    // Keep cumulative baseline synced (with carried-forward reasoning) after validation succeeds.
+    if (cumulativeMap !== null && cumulativeMap.size > 0) {
+      let targetSessionMap = prevSessionMap;
+      if (!targetSessionMap) {
+        targetSessionMap = new Map();
+        this.prevCumulativeBySession.set(sessionId, targetSessionMap);
+      }
+      for (const [model, curr] of cumulativeMap) {
+        const prevModel = targetSessionMap.get(model);
+        targetSessionMap.set(model, {
+          ...curr,
+          thinkingTokens: curr.thinkingTokens ?? prevModel?.thinkingTokens ?? null,
+        });
       }
     }
 

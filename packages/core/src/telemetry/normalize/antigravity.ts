@@ -46,7 +46,10 @@ function isAcpPromptResultPayload(
   const eventKind = readString(event.event) ?? readString(event.type);
   if (eventKind === 'acp/prompt_result') {
     const payload = isPlainObject(event.result) ? event.result : event;
-    return { payload, outerSessionId: readString(event.sessionId) };
+    return {
+      payload,
+      outerSessionId: readString(event.sessionId) ?? readString(event.session_id),
+    };
   }
 
   if (
@@ -55,7 +58,10 @@ function isAcpPromptResultPayload(
     isPlainObject(event.result) &&
     typeof event.result.stopReason === 'string'
   ) {
-    return { payload: event.result, outerSessionId: readString(event.sessionId) };
+    return {
+      payload: event.result,
+      outerSessionId: readString(event.sessionId) ?? readString(event.session_id),
+    };
   }
 
   return null;
@@ -73,9 +79,6 @@ export class AntigravityTokenNormalizer {
   private readonly prevUsageByConversation = new Map<string, AgyCumulativeUsage>();
   private readonly turnCounters = new Map<string, number>();
   private readonly deltas: NormalizedTokenDelta[] = [];
-  private lastModel: string | null = null;
-  private lastAcpSessionId: string | null = null;
-  private acpTurnCounter = 0;
 
   constructor(options?: AntigravityTokenNormalizerOptions) {
     this.cliVersion = options?.cliVersion ?? '1.5.23';
@@ -104,7 +107,7 @@ export class AntigravityTokenNormalizer {
       return null;
     }
 
-    if (this.captureAcpSessionNewMetadata(event)) {
+    if (this.captureAcpSessionNewMetadata(event, eventKind)) {
       return null;
     }
 
@@ -125,20 +128,25 @@ export class AntigravityTokenNormalizer {
     return [...this.deltas];
   }
 
-  private captureAcpSessionNewMetadata(event: Record<string, unknown>): boolean {
-    if (!isPlainObject(event.result)) {
+  private captureAcpSessionNewMetadata(
+    event: Record<string, unknown>,
+    eventKind: string | null,
+  ): boolean {
+    if (eventKind !== null || readString(event.method) !== null || !isPlainObject(event.result)) {
       return false;
     }
+    if ('stopReason' in event.result || 'usage' in event.result) {
+      return false;
+    }
+
     const sessionId = readString(event.result.sessionId);
     if (sessionId === null) {
       return false;
     }
 
-    this.lastAcpSessionId = sessionId;
     if (isPlainObject(event.result.models)) {
       const currentModelId = readString(event.result.models.currentModelId);
       if (currentModelId !== null) {
-        this.lastModel = currentModelId;
         this.modelsByConversation.set(sessionId, currentModelId);
       }
     }
@@ -148,12 +156,15 @@ export class AntigravityTokenNormalizer {
   private captureInitMetadata(event: Record<string, unknown>): void {
     const initObj = isPlainObject(event.init) ? event.init : event;
     const model = readString(initObj.model) ?? readString(event.model);
-    const conversationId = readString(event.conversation_id) ?? readString(initObj.conversation_id);
-    if (model !== null) {
-      this.lastModel = model;
-      if (conversationId !== null) {
-        this.modelsByConversation.set(conversationId, model);
-      }
+    const conversationId =
+      readString(event.conversation_id) ??
+      readString(event.session_id) ??
+      readString(event.sessionId) ??
+      readString(initObj.conversation_id) ??
+      readString(initObj.session_id) ??
+      readString(initObj.sessionId);
+    if (model !== null && conversationId !== null) {
+      this.modelsByConversation.set(conversationId, model);
     }
   }
 
@@ -184,22 +195,17 @@ export class AntigravityTokenNormalizer {
 
     const conversationId =
       readString(payload.conversation_id) ??
+      readString(payload.session_id) ??
       readString(outerEvent.conversation_id) ??
-      '__default__';
+      readString(outerEvent.session_id);
 
-    const prev = this.prevUsageByConversation.get(conversationId);
+    const prev =
+      conversationId !== null ? this.prevUsageByConversation.get(conversationId) : undefined;
     const deltaInput = inputTokens - (prev?.inputTokens ?? 0);
     const deltaCacheRead = cacheReadTokens - (prev?.cacheReadTokens ?? 0);
     const deltaOutput = outputTokens - (prev?.outputTokens ?? 0);
     const deltaThinking =
       thinkingTokens === null ? null : thinkingTokens - (prev?.thinkingTokens ?? 0);
-
-    this.prevUsageByConversation.set(conversationId, {
-      inputTokens,
-      cacheReadTokens,
-      outputTokens,
-      thinkingTokens,
-    });
 
     const rule = resolveArithmeticRule('antigravity', this.cliVersion, 'result');
     const validated = validateTokenUsage({
@@ -211,8 +217,7 @@ export class AntigravityTokenNormalizer {
       reasoning: deltaThinking,
     });
 
-    const nextSeq = (this.turnCounters.get(conversationId) ?? 0) + 1;
-    this.turnCounters.set(conversationId, nextSeq);
+    const nextSeq = conversationId !== null ? (this.turnCounters.get(conversationId) ?? 0) + 1 : 1;
     const turnId =
       readString(payload.turnId) ??
       readString(payload.turn_id) ??
@@ -221,14 +226,24 @@ export class AntigravityTokenNormalizer {
     const model =
       readString(payload.model) ??
       readString(outerEvent.model) ??
-      this.modelsByConversation.get(conversationId) ??
-      this.lastModel ??
+      (conversationId !== null ? this.modelsByConversation.get(conversationId) : undefined) ??
       this.defaultModel;
+
+    // Commit cumulative baseline and turn counter only after validation passes.
+    if (conversationId !== null) {
+      this.prevUsageByConversation.set(conversationId, {
+        inputTokens,
+        cacheReadTokens,
+        outputTokens,
+        thinkingTokens: thinkingTokens ?? prev?.thinkingTokens ?? null,
+      });
+      this.turnCounters.set(conversationId, nextSeq);
+    }
 
     const delta: NormalizedTokenDelta = {
       provider: 'antigravity',
       cliVersion: this.cliVersion,
-      sessionId: conversationId,
+      sessionId: conversationId ?? '',
       turnId,
       model,
       isSubagent: false,
@@ -271,22 +286,28 @@ export class AntigravityTokenNormalizer {
       return null;
     }
 
-    this.acpTurnCounter += 1;
     const sessionId =
-      readString(payload.sessionId) ?? outerSessionId ?? this.lastAcpSessionId ?? '__default__';
+      readString(payload.sessionId) ?? readString(payload.session_id) ?? outerSessionId;
+    const nextSeq = sessionId !== null ? (this.turnCounters.get(sessionId) ?? 0) + 1 : 1;
+    if (sessionId !== null) {
+      this.turnCounters.set(sessionId, nextSeq);
+    }
+
     const turnId =
-      readString(payload.turnId) ?? readString(outerEvent.turnId) ?? `turn-${this.acpTurnCounter}`;
+      readString(payload.turnId) ??
+      readString(payload.turn_id) ??
+      readString(outerEvent.turnId) ??
+      `turn-${nextSeq}`;
     const model =
       readString(payload.model) ??
       readString(outerEvent.model) ??
-      this.modelsByConversation.get(sessionId) ??
-      this.lastModel ??
+      (sessionId !== null ? this.modelsByConversation.get(sessionId) : undefined) ??
       this.defaultModel;
 
     const delta: NormalizedTokenDelta = {
       provider: 'antigravity',
       cliVersion: this.cliVersion,
-      sessionId,
+      sessionId: sessionId ?? '',
       turnId,
       model,
       isSubagent: false,
