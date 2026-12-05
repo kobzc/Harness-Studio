@@ -1,6 +1,6 @@
 # ADR-0006 — Guard Central de Cobrança (`allow_additional_billing=false`)
 
-- **Status:** Proposta (aguardando aprovação no Gate M0)
+- **Status:** Aprovada com ressalvas (Gate M0 — 2026-12-04)
 - **Data:** 2026-12-04
 
 ## Contexto
@@ -38,6 +38,10 @@ Adotar defesa em profundidade com `allow_additional_billing=false` como padrão 
 | **Confiar apenas em prompts ou instruções de sistema para não usar `fable` / `Fast`** | Instruções de prompt não impedem seleção via CLI/subagentes nem protegem contra variáveis `*_API_KEY` herdadas no processo filho. |
 | **Passar `process.env` completo para os CLIs filhos** | Qualquer `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` ou `GEMINI_API_KEY` configurada no sistema faria o CLI faturar na API paga sem aviso prévio. |
 | **Permitir despacho quando cobertura for `unknown`** | Viola o princípio `allow_additional_billing=false` e expõe a conta a *usage credits* inesperados. |
+
+## Ressalva do Gate M0 (Condição Obrigatória)
+
+- **Ressalva #2 — Avaliação obrigatória de modelo efetivo e `serviceTier`:** o guard central de cobrança (`T1.3`) e os adaptadores (`T2.4`–`T2.6`) **DEVEM** avaliar o **modelo efetivo** e o **`serviceTier`** (cobrindo tanto a divergência empírica do Claude em `--permission-mode plan`, onde `--model haiku` executou como `claude-sonnet-5-5` em `C-P1`–`C-P3`, quanto `defaultServiceTier: "priority"` em `gpt-6.1-terra` e `gpt-6.2-astra` do Codex em `P2`/`P12`), **proibir fallbacks silenciosos** e **bloquear qualquer despacho cuja cobertura na assinatura não possa ser determinada com segurança** sob `allow_additional_billing=false`.
 
 ## Evidências M0
 

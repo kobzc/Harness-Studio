@@ -1,6 +1,6 @@
 # ADR-0008 — Telemetria de Tokens, Cotas em 3 Estados e Preços Versionados
 
-- **Status:** Proposta (aguardando aprovação no Gate M0)
+- **Status:** Aprovada (Gate M0 — 2026-12-04)
 - **Data:** 2026-12-04
 
 ## Contexto

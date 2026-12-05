@@ -1,6 +1,6 @@
 # ADR-0009 — Persistência Local (`node:sqlite` WAL + Raw NDJSON Redigido)
 
-- **Status:** Proposta (aguardando aprovação no Gate M0)
+- **Status:** Aprovada (Gate M0 — 2026-12-04)
 - **Data:** 2026-12-04
 
 ## Contexto

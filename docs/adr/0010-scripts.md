@@ -1,6 +1,6 @@
 # ADR-0010 — Script Registry Determinístico (Classe N0, Sem Shell, Hash + Quarentena)
 
-- **Status:** Proposta (aguardando aprovação no Gate M0)
+- **Status:** Aprovada (Gate M0 — 2026-12-04)
 - **Data:** 2026-12-04
 
 ## Contexto

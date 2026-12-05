@@ -1,6 +1,6 @@
 # ADR-0012 — Gemini Dock (Janela Encaixada Windows 11 com Auto-Layout DWM)
 
-- **Status:** Proposta (aguardando aprovação no Gate M0)
+- **Status:** Aprovada com ressalvas (Gate M0 — 2026-12-04)
 - **Data:** 2026-12-04
 
 ## Contexto
@@ -37,6 +37,10 @@ Adotar o **Gemini Dock** (v0.2) exclusivamente para o **Gemini Web (`https://gem
 | **`SetParent` Win32 entre processos** | Sem suporte Microsoft; instável em foco, teclado, escala DPI e renderização Chromium. |
 | **Incluir ChatGPT Web / Claude Web ou `hs-companion` no Claude Desktop** | Compartilham cota com os CLIs respectivos (zero ganho de franquia frente ao Prompt Lab nativo read-only). |
 | **Injeção de teclas, leitura de DOM ou `?prompt=` na URL** | Viola termos ("acesso automatizado"), `?prompt=` é ignorado pela SPA e exporia código em histórico/logs. |
+
+## Ressalva do Gate M0 (Condição Obrigatória)
+
+- **Ressalva #3 — Ausência de garantia contratual / SLA na separação de cotas:** não existe garantia contratual nem SLA formal de que o Gemini Web (`gemini.google.com`) opere sempre em pool separado do Google Antigravity (`officialChatSharesQuota: unknown`). A interface (`DockBar`, `GeminiDockPanel` e textos de apoio na `T2.1`) e a documentação **NUNCA** podem apresentar o Gemini Dock como caminho garantido de consumo zero — devendo sempre explicitar que a separação de cota é observada empiricamente/comunitariamente, sem garantia contratual.
 
 ## Evidências M0
 

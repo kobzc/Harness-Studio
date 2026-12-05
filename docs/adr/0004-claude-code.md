@@ -1,6 +1,6 @@
 # ADR-0004 — Adaptador Anthropic Claude Code (`claude -p stream-json`)
 
-- **Status:** Proposta (aguardando aprovação no Gate M0)
+- **Status:** Aprovada com ressalvas (Gate M0 — 2026-12-04)
 - **Data:** 2026-12-04
 
 ## Contexto
@@ -37,6 +37,13 @@ A M0.5 testou `2.1.334 (Claude Code)` e esclareceu pontos cruciais: presença re
 | **`claude setup-token` ou Agent SDK com OAuth de assinatura** | Proibido pela conformidade Anthropic (Spec §2) e omite escopo de perfil/cota (`user:profile`). |
 | **Somar `result.modelUsage` por turno** | Comprovadamente errado em `C-P2` e `C-P3`: `modelUsage` é acumulado por sessão (inclusive após `--resume`), o que multiplicaria a contagem de tokens. |
 | **Apenas `--restricted` sem `--permission-mode plan --tools`** | `--restricted` remove shell/`WebFetch` e settings locais, mas não remove `Edit`/`Write` nem MCPs cloud sem `--strict-mcp-config`. |
+
+## Ressalvas do Gate M0 (Condições Obrigatórias)
+
+- **Ressalva #1 — Cobertura 5/5 de interrupção e retomada:** a retomada `1/1` em modo somente leitura observada em `C-P3` (`--resume`) foi aceita **temporariamente** no Gate M0 e **não** representa cumprimento integral do critério `5/5` por caminho usado.
+  - **Pré-condição para v0.2 (`T2.5`):** executar e aprovar bateria **5/5 de retomada em modo somente leitura** antes de ativar o despacho do Claude Code.
+  - **Pré-condição para v0.3 (`T3.2`):** executar e aprovar bateria **5× `kill mid-turn + resume` em modo escrita sem escrita duplicada** antes de habilitar execução com escrita no Claude Code.
+- **Ressalva #2 — Divergência empírica de modelo em `--permission-mode plan`:** nos ensaios `C-P1`–`C-P3`, a solicitação `--model haiku` (`system/init` reportou `claude-haiku-5-5`) roteou e faturou efetivamente em `claude-sonnet-5-5`. O adaptador (`T2.5`) e o guard central (`T1.3`) **devem** inspecionar o modelo efetivo e o `serviceTier`, rejeitar fallbacks silenciosos e **bloquear qualquer despacho cuja cobertura na assinatura seja indeterminada**.
 
 ## Evidências M0
 

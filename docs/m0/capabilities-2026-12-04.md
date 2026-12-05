@@ -1,5 +1,6 @@
 # Relatório de Capacidades M0, Descobertas Empíricas e Gate M0 (`2026-12-04`)
 
+- **Status do Gate M0:** **APROVADO COM RESSALVAS (2026-12-04)**
 - **Data de referência:** `2026-12-04` (`probedAt: 2026-12-04T22:00:00Z`)
 - **Fonte programática:** [`packages/core/src/capabilities/seed.ts`](../../packages/core/src/capabilities/seed.ts) (`CAPABILITY_SEED`, 72 entradas = 4 runtimes × 18 `CapabilityKey`s)
 - **Relatórios de origem:**
@@ -156,10 +157,10 @@ Legenda de `source`: `probe` (medição/help/schema real do binário na M0) · `
 
 ---
 
-## 4. Checklist do Gate M0 *(Aguardando Aprovação Humana)*
+## 4. Checklist do Gate M0 — **APROVADO COM RESSALVAS (2026-12-04)**
 
 > [!IMPORTANT]
-> **Parada obrigatória no Gate M0:** conforme Step 2 da Task M0.8, os itens técnicos abaixo foram medidos e verificados, e as **ADRs `0001`–`0013` permanecem como *Propostas* aguardando aprovação explícita do usuário** antes da abertura da fase **v0.1**.
+> **Gate M0 — APROVADO COM RESSALVAS (2026-12-04):** o usuário aprovou o encerramento do Gate M0 e a abertura da fase **v0.1** em `2026-12-04`, sujeito às **3 ressalvas formais** registradas na Seção 5 abaixo (cujos critérios são obrigatórios na v0.1, v0.2 e v0.3). As ADRs `0001`–`0013` foram aprovadas nesta data (com ressalvas explícitas nas ADRs `0003`, `0004`, `0006` e `0012`).
 
 | Critério | Limiar | Resultado Medido na M0 | Evidência Principal | Status |
 |---|---|---|---|---|
@@ -167,10 +168,10 @@ Legenda de `source`: `probe` (medição/help/schema real do binário na M0) · `
 | **Codex `tokenUsage` com `turnId`** | ≥ 95% dos turnos | **100% (5/5 turnos completos)** com emissão de tokens (`P3`, `P8`, `P9`, `P10`) correlacionados por `turnId` idêntico; turnos interrompidos antes da chamada LLM (`P6`, `P7`) encerram como `interrupted`. | [`docs/m0/codex-results.md`](./codex-results.md) (`P3`, `P8`, `P9`, `P10`) · `fixtures/codex/0.173.0/` | ✅ PASS |
 | **Leituras de cota (Codex `resetsAt`; agy `/usage` sem criar conversa)** | 100% / 3 de 3, schema estável | **Codex:** `account/rateLimits/read` + push (`P8`) 100% em saturação (`usedPercent: 100`, `resetsAt: 1796350394`) e pós-reset (`usedPercent: 0`, `resetsAt: 1796437304`). **Agy:** `/usage` **3/3 amostras** com schema JSON idêntico (`diffs: []`), `num_turns: 0`, `zeroNewConversations: true` (`beforeCount: 3`, `afterCount: 3`). **Claude:** `C-P6` `/usage` (`num_turns: 0`) + `C-P5` `rate_limit_event` + `C-P7` `statusLine` (3/3 no inbox). | [`docs/m0/codex-results.md`](./codex-results.md) (`P8`) · [`docs/m0/antigravity-results.md`](./antigravity-results.md) (`P1`, `P13`) · [`docs/m0/claude-results.md`](./claude-results.md) (`C-P5`–`C-P7`) | ✅ PASS |
 | **Claude: read-only (`--restricted` + `plan` + `--tools`, ou fallback) e multi-turno** | funcionam, ou contingência registrada | **14/14 flags** confirmadas em `C-P0` com **`--restricted` suportado**; `C-P1` (`--restricted --permission-mode plan --tools "Read,Grep,Glob"`) teve `exitCode: 0`, `sandboxClean: true` (usar `--strict-mcp-config` para isolar MCP cloud); multi-turno (`C-P2`) e `--resume` (`C-P3`) aprovados com `sandboxClean: true`. | [`docs/m0/claude-results.md`](./claude-results.md) (`C-P0`–`C-P3`) · `fixtures/claude/2.1.334/{single-turn,multi-turn,resume}/` | ✅ PASS |
-| **Interrupção < 5 s e retomada sem escrita dupla** | 5 de 5 por caminho usado | **Codex (`codex-appserver`):** `P6` `turn/interrupt` em **107 ms**; `P7` kill mid-turn + `thread/resume` **5/5 repetições** (`duplicateWrite: false`, `markerOccurrences: 0`). **Agy (`agy-acp`/`agy-headless`):** `P7` `session/cancel` em **28 ms**, `N4` `SIGINT` em **25 ms**, `P4`/`P10` `--conversation` (1/1). **Claude (`claude-streamjson`):** `C-P4` `control_request` em **933 ms**, `C-P3` `--resume` (1/1). *(Obs.: testes de 5× kill mid-turn + retomada para escrita via ACP/Claude entram na abertura dos adaptadores de escrita na v0.3.)* | [`docs/m0/codex-results.md`](./codex-results.md) (`P6`, `P7`) · [`docs/m0/antigravity-results.md`](./antigravity-results.md) (`P4`, `P7`, `P10`, `N4`) · [`docs/m0/claude-results.md`](./claude-results.md) (`C-P3`, `C-P4`) | ✅ PASS *(5/5 no caminho Codex; 1/1 em Agy/Claude)* |
+| **Interrupção < 5 s e retomada sem escrita dupla** | 5 de 5 por caminho usado | **Codex (`codex-appserver`):** `P6` `turn/interrupt` em **107 ms**; `P7` kill mid-turn + `thread/resume` **5/5 repetições ok** (`duplicateWrite: false`, `markerOccurrences: 0`). **Agy (`agy-acp`/`agy-headless`):** `P7` `session/cancel` em **28 ms**, `N4` `SIGINT` em **25 ms**, `P4`/`P10` `--conversation` **1/1 em leitura**. **Claude (`claude-streamjson`):** `C-P4` `control_request` em **933 ms**, `C-P3` `--resume` **1/1 em leitura**. **Ressalva #1:** o resultado `1/1` em leitura para Antigravity e Claude **não** representa cumprimento integral do critério `5/5`; exige bateria `5/5` em leitura antes da ativação do despacho na v0.2 (`T2.5`, `T2.6`) e `5× kill+resume` em escrita antes de habilitar escrita na v0.3 (`T3.2`). | [`docs/m0/codex-results.md`](./codex-results.md) (`P6`, `P7`) · [`docs/m0/antigravity-results.md`](./antigravity-results.md) (`P4`, `P7`, `P10`, `N4`) · [`docs/m0/claude-results.md`](./claude-results.md) (`C-P3`, `C-P4`) | ⚠️ **Aprovado com exceção temporária** |
 | **Testes negativos (`N*`, `C-N*`, guard de métodos, env sem chaves)** | 100% | **100% aprovados:** Codex `N1`–`N4` (4/4), Antigravity `N1`–`N4` (4/4, com alerta `--mode plan` documentado em `N3`), Claude `C-N1`–`C-N2` (2/2), `guardedPeer` (`bytesWritten: 0` em `forbidden.test.ts`), `buildChildEnv` sem chaves de API (`env.test.ts`), guards de Fable/atestados (`claude-probe.test.ts`, `agy-probe.test.ts`, `codex-probe.test.ts`). | [`packages/core/src/billing/forbidden.test.ts`](../../packages/core/src/billing/forbidden.test.ts) · [`packages/core/src/proc/env.test.ts`](../../packages/core/src/proc/env.test.ts) · relatórios M0.3–M0.5 | ✅ PASS |
 | **Atestados (`Overages=Never`, `usage credits off`)** | registrados com data | **Registrados com data** em `E0.md` (`2026-12-03` e `2026-12-04`): Codex ChatGPT Team (cota incluída; `hasCredits: false`, `balance: "0"`); Antigravity Google AI Pro (`AI Credit Overages = Never`, `remaining_credits: 0`); Claude Code (`Extra Usage / usage credits` desativado, confirmado em `rate_limit_event.overageStatus: "rejected"`). | `C:\hs-poc\evidence\2026-12-03\E0.md` · `C:\hs-poc\evidence\2026-12-04\E0.md` | ✅ PASS |
-| **ADRs `0001`–`0013`** | aprovadas pelo usuário | **13 ADRs redigidas e versionadas** em [`docs/adr/`](../adr/) com base nas decisões congeladas e achados da M0. | [`docs/adr/0001-processos.md`](../adr/0001-processos.md) .. [`docs/adr/0013-ui.md`](../adr/0013-ui.md) | ⏸️ **Propostas — aguardando aprovação humana no Gate M0** |
+| **ADRs `0001`–`0013`** | aprovadas pelo usuário | **13 ADRs aprovadas em `2026-12-04`:** `0001`, `0002`, `0005`, `0007`–`0011`, `0013` aprovadas integralmente; `0003`, `0004`, `0006` e `0012` aprovadas com ressalvas explícitas do Gate M0. | [`docs/adr/0001-processos.md`](../adr/0001-processos.md) .. [`docs/adr/0013-ui.md`](../adr/0013-ui.md) | ✅ **Aprovadas com ressalvas (2026-12-04)** |
 
 ### Contingências Registradas na M0
 
@@ -179,3 +180,38 @@ Legenda de `source`: `probe` (medição/help/schema real do binário na M0) · `
 - **Claude read-only isolamento completo (`C-P1`):** `--restricted` remove shell/WebFetch e ignora settings locais/usuário, mas manteve o conector cloud `claude.ai Claude Docs`. **Mitigação:** sempre acrescentar `--strict-mcp-config` no adaptador T2.5; manter fallback sem `--restricted` (`--permission-mode plan --tools "Read,Grep,Glob"` ou `--disallowedTools`) apenas para binários Claude `< v2.1.248`.
 - **Claude cota sem turno (`C-P6`) + fallback passivo:** `claude -p "/usage" --output-format json` funciona com `num_turns: 0` (texto estruturado em `result`, sem objeto `usage_report`); caso a Anthropic altere ou limite o texto de `/usage`, manter fonte passiva `rate_limit_event` (`C-P5`) + coletor `statusLine` opt-in (`C-P7`) e estado `unavailable` com `lastValid` até nova leitura válida.
 - **Claude `plan` roteando `haiku` → `sonnet-5-5` (`C-P1`–`C-P3`):** registrar no adaptador/normalizador para não inferir subagente apenas por `model !== init.model` sem checar contexto de modo `plan`, e refletir `claude-sonnet-5-5` no cálculo de equivalente de API.
+
+---
+
+## 5. Ressalvas Formais do Gate M0 (Critérios Obrigatórios das Próximas Fases)
+
+A aprovação do Gate M0 em `2026-12-04` vincula obrigatoriamente as fases **v0.1**, **v0.2** e **v0.3** às três ressalvas abaixo:
+
+| # | Ressalva | Diagnóstico M0 | Obrigação em v0.1 | Obrigação em v0.2 | Obrigação em v0.3 | ADRs vinculadas |
+|---|---|---|---|---|---|---|
+| **1** | **Cobertura 5/5 de interrupção e retomada (`Agy` e `Claude`)** | Codex `P7` atingiu `5/5` com escrita limpa (`duplicateWrite: false`), mas Antigravity (`P4`/`P10`) e Claude (`C-P3`) foram testados apenas `1/1` em modo somente leitura. Aceito como exceção temporária no Gate M0; **não** satisfaz `5/5`. | — | **`T2.5`, `T2.6`:** executar e aprovar bateria **5/5 de retomada em modo somente leitura** antes da ativação do despacho para Claude Code e Antigravity. | **`T3.2`:** executar e aprovar bateria **5× `kill mid-turn + resume` em modo escrita sem escrita duplicada** antes de habilitar execução com escrita nesses provedores. | [`ADR-0003`](../adr/0003-antigravity.md), [`ADR-0004`](../adr/0004-claude-code.md) |
+| **2** | **Modelo efetivo, `serviceTier` e bloqueio de cobertura indeterminada** | Em `C-P1`–`C-P3` (`--permission-mode plan`), Claude solicitou `haiku` e executou/faturou `claude-sonnet-5-5`. Em `P2`/`P12`, Codex expôs `defaultServiceTier: "priority"` para `gpt-6.1-terra` e `gpt-6.2-astra`. | **`T1.3`:** o guard central de cobrança (`checkCoverage` / `checkDispatch`) deve avaliar modelo efetivo e `serviceTier`, proibir fallback silencioso e bloquear qualquer despacho com cobertura indeterminada sob `allow_additional_billing=false`. | **`T2.4`, `T2.5`, `T2.6`:** cada adaptador deve inspecionar modelo efetivo e `serviceTier`, forçar tier padrão salvo confirmação explícita (`Fast`/`Ultrafast`), rejeitar fallbacks silenciosos e propagar divergências ao guard/normalizador. | Aplicação contínua na abertura de escrita (`T3.2`) e orquestrador (`T3.4`). | [`ADR-0004`](../adr/0004-claude-code.md), [`ADR-0006`](../adr/0006-cobranca.md) |
+| **3** | **Ausência de garantia contratual / SLA no Gemini Dock** | `officialChatSharesQuota: unknown` no Antigravity: a separação entre `gemini.google.com` e Antigravity vem de relatos no fórum oficial, sem SLA ou garantia contratual. | — | **`T2.1`:** UI (`DockBar`, `GeminiDockPanel`) e documentação **NUNCA** podem apresentar o Gemini Dock como caminho garantido de consumo zero; exibir sempre aviso de separação observada sem garantia contratual. | Manter aviso e transparência em atualizações de UI e docs (`T3.8`). | [`ADR-0012`](../adr/0012-gemini-dock.md) |
+
+---
+
+## 6. Reestimativa de Esforço Pós-Gate M0 (Plano v2 regra 7)
+
+Conforme a Regra 7 do [Plano de Implementação v2](../plans/Harness-Studio-Plano-de-Implementacao-v2.md) (*tamanhos exploratórios a refazer após o Gate M0*), as estimativas originais (`P ≤ 3 h`, `M 3–8 h`, `G 8–16 h`) foram recalibradas com base na velocidade real observada durante a Fase 0 + M0.
+
+### Dados Reais Observados na Fase 0 + M0 (`Task 0.1` + `M0.1`–`M0.8`)
+
+- **Tempo ativo de execução (parede):** **~4,5 h** no total (`2026-12-03` + `2026-12-04`) operando com fluxo SDD (subagentes implementadores + TDD estrito + rodadas de revisão técnica).
+- **Volume entregue e qualidade verificada:**
+  - **13 commits** até o Gate M0 (12 de código/probes/fixtures + 1 de relatório/ADRs);
+  - **158 testes passando em 30 arquivos** (`pnpm test`), incluindo replay exato de **15/15 fixtures** reais anonimizadas;
+  - **4 rodadas de correção pós-revisão** (`41ed1a8`, `c0e1c0b`, `aa04986`, `de6b0e2`) que interceptaram bugs reais cedo (quoting no `cmd.file`, truncamento UTF-8, teardown de `JsonlPeer`, paridade `git diff` em `P4`, formato `stream-json` de `N2`, isolamento de estado por sessão no normalizador e monotonicidade do Codex).
+
+### Estimativas Recalibradas por Fase (Execução SDD Ativa)
+
+| Fase | Escopo (Tarefas) | Estimativa Exploratória Original (soma manual) | Estimativa Recalibrada Pós-M0 (SDD ativa) | Concentração de Complexidade e Pontos de Atenção |
+|---|---|---|---|---|
+| **v0.1** | **17 tarefas** (`T1.1`–`T1.17`) | ~70–130 h | **~12–18 h** | **`T1.6`** (shell Tauri v2 + supervisor do daemon + navegação/configs), **`T1.10`** (Explorador Agent-Aware + CodeMirror 6 + `@codemirror/merge`), **`T1.14`** (`report.build` + visão "Tarefas & Relatórios"), além do endurecimento de **`T1.3`** pela Ressalva #2. |
+| **v0.2** | **11 tarefas** (`T2.1`–`T2.11`) | ~60–115 h | **~14–22 h** | **`T2.1`** (Gemini Dock Win32/DWM + detecção de HWND + Docked Compact Mode + aviso da Ressalva #3), **`T2.4`–`T2.6`** (3 adaptadores ao vivo + baterias **5/5 leitura** da Ressalva #1 + guards da Ressalva #2) e **`T2.10`** (`harness-bridge` MCP + Handoff Capsule + revisão cruzada). |
+| **v0.3** | **8 tarefas** (`T3.1`–`T3.8`) | ~45–85 h | **~12–18 h** | **`T3.1`–`T3.2`** (worktrees `single-writer` + cartões de aprovação unificados nos 3 provedores + baterias **5× kill+resume escrita** da Ressalva #1), **`T3.4`** (Orquestrador configurável), **`T3.6`** (radar de cache + experimento pareado ≥ 10 pares) e **`T3.7`** (Cockpit PTY). |
+| **Total v0.1–v0.3** | **36 tarefas** | ~175–330 h | **~38–58 h** | Execução sequencial por gates (`Gate v0.1` → `Gate v0.2` → `Gate v0.3`), reservando margem para verificação ao vivo com os 3 CLIs e QA manual no Windows 11. |

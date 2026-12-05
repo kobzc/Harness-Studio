@@ -1,6 +1,6 @@
 # ADR-0011 — Distribuição Open Source, Modelo BYO-CLI, Leveza e Propriedade Intelectual
 
-- **Status:** Proposta (aguardando aprovação no Gate M0)
+- **Status:** Aprovada (Gate M0 — 2026-12-04)
 - **Data:** 2026-12-04
 
 ## Contexto

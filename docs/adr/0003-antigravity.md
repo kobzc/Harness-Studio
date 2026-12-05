@@ -1,6 +1,6 @@
 # ADR-0003 — Adaptador Google Antigravity (`agy acp` + `agy -p` Headless)
 
-- **Status:** Proposta (aguardando aprovação no Gate M0)
+- **Status:** Aprovada com ressalvas (Gate M0 — 2026-12-04)
 - **Data:** 2026-12-04
 
 ## Contexto
@@ -35,6 +35,12 @@ Antes da M0.4, havia duas incertezas críticas: (a) se `agy acp` emitia telemetr
 | **SDK Python do Antigravity com assinatura** | Proibido pela matriz de conformidade (Spec §2) e incompatível com o daemon Node/TS. |
 | **Apenas `agy -p` headless para tudo (incluindo escrita e MCP)** | Headless não possui aprovação interativa (`interactiveApprovals: unsupported`), falhou ao anexar `mcpServers` via `--settings` (`P12`) e exige `--mode plan` para bloquear `write_file` (`N3`). |
 | **Chamar `/usage` dentro de `--input-format stream-json`** | Rejeitado nativamente pelo CLI com `exitCode: 2` (`N2`). |
+
+## Ressalvas do Gate M0 (Condições Obrigatórias)
+
+- **Ressalva #1 — Cobertura 5/5 de interrupção e retomada:** a retomada `1/1` em modo somente leitura observada em `P4`/`P10` (`--conversation`) foi aceita **temporariamente** no Gate M0 e **não** representa cumprimento integral do critério `5/5` por caminho usado.
+  - **Pré-condição para v0.2 (`T2.6`):** executar e aprovar bateria **5/5 de retomada em modo somente leitura** antes de ativar o despacho do Antigravity.
+  - **Pré-condição para v0.3 (`T3.2`):** executar e aprovar bateria **5× `kill mid-turn + resume` em modo escrita sem escrita duplicada** antes de habilitar execução com escrita no Antigravity.
 
 ## Evidências M0
 

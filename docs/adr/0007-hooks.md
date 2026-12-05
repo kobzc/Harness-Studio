@@ -1,6 +1,6 @@
 # ADR-0007 — Papel dos Hooks Nativos (Apenas Observação Fail-Open; Gates no Core)
 
-- **Status:** Proposta (aguardando aprovação no Gate M0)
+- **Status:** Aprovada (Gate M0 — 2026-12-04)
 - **Data:** 2026-12-04
 
 ## Contexto
