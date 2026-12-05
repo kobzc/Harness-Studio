@@ -1,0 +1,316 @@
+import {
+  GeminiDockOnUndockSchema,
+  type GeminiDockSettings,
+  GeminiDockSettingsSchema,
+  GeminiDockSplitPresetSchema,
+  ProviderIdSchema,
+  RPC_ERROR_CODES,
+} from '@hs/protocol';
+import { z } from 'zod';
+import { CAPABILITY_SEED } from '../capabilities/seed.js';
+import { migrate } from '../db/migrate.js';
+import { createRepositories, type Repositories } from '../db/repos/index.js';
+import type { DatabaseHandle } from '../db/sqlite.js';
+import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
+import { ProjectServiceError, type ProjectsService } from '../projects/service.js';
+
+export const CORE_VERSION = '0.1.0';
+export const RPC_DOMAIN_ERROR_CODE = -32002;
+
+export const DEFAULT_GEMINI_DOCK_SETTINGS: Readonly<GeminiDockSettings> = Object.freeze(
+  GeminiDockSettingsSchema.parse(undefined),
+);
+
+/** Structured JSON-RPC error carrying a JSON-RPC error code and optional `data` payload. */
+export class RpcError extends Error {
+  readonly code: number;
+  readonly data?: unknown;
+
+  constructor(code: number, message: string, data?: unknown) {
+    super(message);
+    this.name = 'RpcError';
+    this.code = code;
+    this.data = data;
+  }
+}
+
+export interface RpcCallContext {
+  readonly client: string;
+}
+
+export type RpcMethodHandler = (params: unknown, ctx: RpcCallContext) => unknown | Promise<unknown>;
+
+export interface RpcMethodDefinition {
+  paramsSchema: z.ZodType;
+  handler: RpcMethodHandler;
+}
+
+/** Extensible registry of JSON-RPC method definitions validated with Zod schemas. */
+export class RpcMethodRegistry {
+  private readonly methods = new Map<string, RpcMethodDefinition>();
+
+  register(method: string, definition: RpcMethodDefinition): void {
+    if (method.trim().length === 0) {
+      throw new Error('RPC method name must not be empty');
+    }
+    this.methods.set(method, definition);
+  }
+
+  has(method: string): boolean {
+    return this.methods.has(method);
+  }
+
+  get(method: string): RpcMethodDefinition | undefined {
+    return this.methods.get(method);
+  }
+
+  list(): string[] {
+    return Array.from(this.methods.keys()).sort();
+  }
+}
+
+export interface CoreMethodDeps {
+  repos: Repositories;
+  projects: ProjectsService;
+  onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
+}
+
+const EmptyParamsSchema = z.object({}).strict().default({});
+
+const SettingsGetParamsSchema = z.object({
+  key: z.string().min(1),
+});
+
+const SettingsSetParamsSchema = z.object({
+  key: z.string().min(1),
+  value: z.unknown(),
+});
+
+const ProjectsAddParamsSchema = z.object({
+  rootPath: z.string().min(1),
+});
+
+const ProjectsSetActiveParamsSchema = z.object({
+  id: z.string().min(1),
+});
+
+const QuotaListParamsSchema = z
+  .object({
+    provider: ProviderIdSchema.optional(),
+  })
+  .default({});
+
+const AttestationsListParamsSchema = z
+  .object({
+    provider: ProviderIdSchema.optional(),
+  })
+  .default({});
+
+const AttestationsSetParamsSchema = z.object({
+  provider: ProviderIdSchema,
+  name: z.string().min(1),
+  value: z.boolean(),
+});
+
+const PerfMarkParamsSchema = z.object({
+  name: z.literal('first-useful-data'),
+  ms: z.number().finite().nonnegative(),
+});
+
+const GeminiDockSettingsPatchSchema = z
+  .object({
+    onUndock: GeminiDockOnUndockSchema.optional(),
+    autoFullscreenOnDispatch: z.boolean().optional(),
+    splitPreset: GeminiDockSplitPresetSchema.optional(),
+    preferredBrowserProfile: z.string().nullable().optional(),
+  })
+  .strict();
+
+const KNOWN_SETTING_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
+  theme: z.enum(['dark', 'light', 'system']),
+  locale: z.string().min(2).max(32),
+  allow_additional_billing: z.boolean(),
+  active_project_id: z.string().min(1).nullable(),
+};
+
+function validateAndNormalizeSettingValue(
+  key: string,
+  value: unknown,
+  repos: Repositories,
+): unknown {
+  if (key === 'gemini_dock') {
+    const patch = GeminiDockSettingsPatchSchema.safeParse(value);
+    if (!patch.success) {
+      throw new RpcError(RPC_ERROR_CODES.INVALID_PARAMS, 'Invalid gemini_dock settings', {
+        issues: patch.error.issues,
+      });
+    }
+    const current = GeminiDockSettingsSchema.parse(
+      repos.settings.get<Partial<GeminiDockSettings>>('gemini_dock'),
+    );
+    const merged: GeminiDockSettings = {
+      onUndock: patch.data.onUndock ?? current.onUndock,
+      autoFullscreenOnDispatch:
+        patch.data.autoFullscreenOnDispatch ?? current.autoFullscreenOnDispatch,
+      splitPreset: patch.data.splitPreset ?? current.splitPreset,
+      preferredBrowserProfile:
+        patch.data.preferredBrowserProfile !== undefined
+          ? patch.data.preferredBrowserProfile
+          : current.preferredBrowserProfile,
+    };
+    return GeminiDockSettingsSchema.parse(merged);
+  }
+
+  const knownSchema = KNOWN_SETTING_SCHEMAS[key];
+  if (knownSchema) {
+    const parsed = knownSchema.safeParse(value);
+    if (!parsed.success) {
+      throw new RpcError(RPC_ERROR_CODES.INVALID_PARAMS, `Invalid value for setting "${key}"`, {
+        issues: parsed.error.issues,
+      });
+    }
+    return parsed.data;
+  }
+
+  if (value === undefined) {
+    throw new RpcError(RPC_ERROR_CODES.INVALID_PARAMS, `Setting value for "${key}" is required`);
+  }
+
+  try {
+    JSON.stringify(value);
+  } catch {
+    throw new RpcError(
+      RPC_ERROR_CODES.INVALID_PARAMS,
+      `Setting value for "${key}" must be JSON-serializable`,
+    );
+  }
+
+  return value;
+}
+
+/**
+ * Runs migrations and idempotently seeds default price tables and M0 capabilities on a database.
+ */
+export function initializeCoreDatabase(handle: DatabaseHandle): {
+  schemaVersion: number;
+  repos: Repositories;
+} {
+  const migrationResult = migrate(handle);
+  const repos = createRepositories(handle);
+  seedDefaultPriceTables(repos.pricing);
+  repos.capabilities.upsertMany(CAPABILITY_SEED);
+  return {
+    schemaVersion: migrationResult.currentVersion,
+    repos,
+  };
+}
+
+/** Registers the baseline v0.1 JSON-RPC methods into a fresh extensible registry. */
+export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistry {
+  const registry = new RpcMethodRegistry();
+
+  registry.register('core.ping', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => ({ ok: true as const }),
+  });
+
+  registry.register('settings.get', {
+    paramsSchema: SettingsGetParamsSchema,
+    handler: (rawParams) => {
+      const { key } = rawParams as z.infer<typeof SettingsGetParamsSchema>;
+      if (key === 'gemini_dock') {
+        const stored = deps.repos.settings.get<Partial<GeminiDockSettings>>('gemini_dock');
+        return GeminiDockSettingsSchema.parse(stored);
+      }
+      const value = deps.repos.settings.get(key);
+      return value === undefined ? null : value;
+    },
+  });
+
+  registry.register('settings.set', {
+    paramsSchema: SettingsSetParamsSchema,
+    handler: (rawParams) => {
+      const { key, value } = rawParams as z.infer<typeof SettingsSetParamsSchema>;
+      const normalized = validateAndNormalizeSettingValue(key, value, deps.repos);
+      deps.repos.settings.set(key, normalized);
+      return {};
+    },
+  });
+
+  registry.register('projects.add', {
+    paramsSchema: ProjectsAddParamsSchema,
+    handler: async (rawParams) => {
+      const { rootPath } = rawParams as z.infer<typeof ProjectsAddParamsSchema>;
+      try {
+        return await deps.projects.add(rootPath);
+      } catch (err) {
+        if (err instanceof ProjectServiceError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+        }
+        throw err;
+      }
+    },
+  });
+
+  registry.register('projects.list', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => deps.projects.list(),
+  });
+
+  registry.register('projects.setActive', {
+    paramsSchema: ProjectsSetActiveParamsSchema,
+    handler: (rawParams) => {
+      const { id } = rawParams as z.infer<typeof ProjectsSetActiveParamsSchema>;
+      try {
+        deps.projects.setActive(id);
+        return {};
+      } catch (err) {
+        if (err instanceof ProjectServiceError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+        }
+        throw err;
+      }
+    },
+  });
+
+  registry.register('capabilities.list', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => deps.repos.capabilities.list(),
+  });
+
+  registry.register('attestations.list', {
+    paramsSchema: AttestationsListParamsSchema,
+    handler: (rawParams) => {
+      const { provider } = rawParams as z.infer<typeof AttestationsListParamsSchema>;
+      return deps.repos.attestations.list(provider);
+    },
+  });
+
+  registry.register('attestations.set', {
+    paramsSchema: AttestationsSetParamsSchema,
+    handler: (rawParams) => {
+      const { provider, name, value } = rawParams as z.infer<typeof AttestationsSetParamsSchema>;
+      deps.repos.attestations.set(provider, name, value);
+      return {};
+    },
+  });
+
+  registry.register('quota.list', {
+    paramsSchema: QuotaListParamsSchema,
+    handler: (rawParams) => {
+      const { provider } = rawParams as z.infer<typeof QuotaListParamsSchema>;
+      return deps.repos.quota.listLatestWindows(provider);
+    },
+  });
+
+  registry.register('perf.mark', {
+    paramsSchema: PerfMarkParamsSchema,
+    handler: (rawParams) => {
+      const mark = rawParams as z.infer<typeof PerfMarkParamsSchema>;
+      deps.onPerfMark?.(mark);
+      return {};
+    },
+  });
+
+  return registry;
+}

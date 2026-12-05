@@ -1,0 +1,27 @@
+{
+  "name": "@hs/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "hs": "./src/hs.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/hs.ts",
+      "default": "./src/hs.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hs/core": "workspace:*",
+    "@hs/protocol": "workspace:*",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "zod": "^4.6.7"
+  }
+}

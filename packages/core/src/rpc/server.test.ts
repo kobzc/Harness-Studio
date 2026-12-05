@@ -1,0 +1,539 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { connect, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RPC_ERROR_CODES } from '@hs/protocol';
+import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import { resolveHarnessPaths } from '../config/paths.js';
+import { runCoreMain } from '../main.js';
+import { type RpcServerHandle, startServer } from './server.js';
+
+interface RawPipeClient {
+  socket: Socket;
+  sendRaw(chunk: string): void;
+  sendJson(payload: unknown): void;
+  nextMessage(timeoutMs?: number): Promise<Record<string, unknown>>;
+  waitNoMessage(ms: number): Promise<boolean>;
+  close(): Promise<void>;
+}
+
+function createUniquePipePath(): string {
+  const id = randomUUID().replace(/-/g, '');
+  if (process.platform === 'win32') {
+    return `\\\\.\\pipe\\hs-test-${id}`;
+  }
+  return join(tmpdir(), `hs-test-${id}.sock`);
+}
+
+async function connectRawClient(pipePath: string): Promise<RawPipeClient> {
+  const socket = await new Promise<Socket>((resolve, reject) => {
+    const sock = connect(pipePath);
+    const onError = (err: Error): void => {
+      sock.off('connect', onConnect);
+      reject(err);
+    };
+    const onConnect = (): void => {
+      sock.off('error', onError);
+      resolve(sock);
+    };
+    sock.once('error', onError);
+    sock.once('connect', onConnect);
+  });
+
+  const queue: Record<string, unknown>[] = [];
+  const waiters: Array<(msg: Record<string, unknown>) => void> = [];
+  let buffer = '';
+
+  socket.setEncoding('utf8');
+  socket.on('data', (chunk: string) => {
+    buffer += chunk;
+    let newlineIdx = buffer.indexOf('\n');
+    while (newlineIdx !== -1) {
+      const line = buffer.slice(0, newlineIdx).replace(/\r$/, '');
+      buffer = buffer.slice(newlineIdx + 1);
+      if (line.trim().length > 0) {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        const waiter = waiters.shift();
+        if (waiter) {
+          waiter(parsed);
+        } else {
+          queue.push(parsed);
+        }
+      }
+      newlineIdx = buffer.indexOf('\n');
+    }
+  });
+
+  return {
+    socket,
+    sendRaw(chunk: string): void {
+      socket.write(chunk);
+    },
+    sendJson(payload: unknown): void {
+      socket.write(`${JSON.stringify(payload)}\n`);
+    },
+    nextMessage(timeoutMs = 3000): Promise<Record<string, unknown>> {
+      const queued = queue.shift();
+      if (queued) {
+        return Promise.resolve(queued);
+      }
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const idx = waiters.indexOf(onMsg);
+          if (idx !== -1) {
+            waiters.splice(idx, 1);
+          }
+          reject(new Error(`Timed out waiting for message after ${timeoutMs}ms`));
+        }, timeoutMs);
+        const onMsg = (msg: Record<string, unknown>): void => {
+          clearTimeout(timer);
+          resolve(msg);
+        };
+        waiters.push(onMsg);
+      });
+    },
+    async waitNoMessage(ms: number): Promise<boolean> {
+      if (queue.length > 0) {
+        return false;
+      }
+      return new Promise((resolve) => {
+        let received = false;
+        const onMsg = (msg: Record<string, unknown>): void => {
+          received = true;
+          queue.unshift(msg);
+          clearTimeout(timer);
+          resolve(false);
+        };
+        const timer = setTimeout(() => {
+          const idx = waiters.indexOf(onMsg);
+          if (idx !== -1) {
+            waiters.splice(idx, 1);
+          }
+          if (!received) {
+            resolve(true);
+          }
+        }, ms);
+        waiters.push(onMsg);
+      });
+    },
+    close(): Promise<void> {
+      return new Promise((resolve) => {
+        if (socket.destroyed) {
+          resolve();
+          return;
+        }
+        socket.once('close', () => resolve());
+        socket.destroy();
+      });
+    },
+  };
+}
+
+describe('config/paths', () => {
+  it('resolves Windows LOCALAPPDATA and sanitized named pipe path', () => {
+    const paths = resolveHarnessPaths({
+      platform: 'win32',
+      env: {
+        LOCALAPPDATA: 'C:\\Users\\João Silva\\AppData\\Local',
+        USERNAME: 'João Silva!',
+      },
+    });
+
+    expect(paths.dataDir).toContain('HarnessStudio');
+    expect(paths.tokenPath).toMatch(/core\.token$/);
+    expect(paths.dbPath).toMatch(/harness\.db$/);
+    expect(paths.pipePath).toBe('\\\\.\\pipe\\harness-studio-Jo_o_Silva');
+  });
+
+  it('respects explicit and env overrides for isolated tests', () => {
+    const paths = resolveHarnessPaths({
+      platform: 'win32',
+      env: {
+        HARNESS_STUDIO_DATA_DIR: 'C:\\Temp\\hs-iso',
+        HARNESS_STUDIO_PIPE: '\\\\.\\pipe\\hs-custom-pipe',
+      },
+    });
+
+    expect(paths.dataDir).toBe('C:\\Temp\\hs-iso');
+    expect(paths.pipePath).toBe('\\\\.\\pipe\\hs-custom-pipe');
+  });
+});
+
+describe('rpc/server', () => {
+  const tempDirs: string[] = [];
+  const servers: RpcServerHandle[] = [];
+  const clients: RawPipeClient[] = [];
+
+  async function createTestServer(
+    extraOptions: Partial<Parameters<typeof startServer>[0]> = {},
+  ): Promise<{ server: RpcServerHandle; dataDir: string }> {
+    const dataDir = mkdtempSync(join(tmpdir(), 'hs-rpc-test-'));
+    tempDirs.push(dataDir);
+    const pipePath = createUniquePipePath();
+    const server = await startServer({
+      dataDir,
+      pipePath,
+      ...extraOptions,
+    });
+    servers.push(server);
+    return { server, dataDir };
+  }
+
+  afterEach(async () => {
+    while (clients.length > 0) {
+      const client = clients.pop();
+      if (client) {
+        await client.close();
+      }
+    }
+    while (servers.length > 0) {
+      const server = servers.pop();
+      if (server) {
+        await server.close();
+      }
+    }
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('writes a 32-byte hex token to core.token and removes it on close', async () => {
+    const { server } = await createTestServer();
+
+    expect(server.token).toMatch(/^[0-9a-f]{64}$/);
+    expect(existsSync(server.tokenPath)).toBe(true);
+    expect(readFileSync(server.tokenPath, 'utf8').trim()).toBe(server.token);
+
+    await server.close();
+    expect(existsSync(server.tokenPath)).toBe(false);
+  });
+
+  it('rejects calls before core.hello, wrong token, and wrong protocolVersion with -32001', async () => {
+    const { server } = await createTestServer();
+    const client = await connectRawClient(server.pipePath);
+    clients.push(client);
+
+    // Pre-hello call -> -32001
+    client.sendJson({ jsonrpc: '2.0', id: 1, method: 'core.ping', params: {} });
+    const preHello = await client.nextMessage();
+    expect(preHello.id).toBe(1);
+    expect((preHello.error as { code: number }).code).toBe(RPC_ERROR_CODES.UNAUTHORIZED);
+
+    // Wrong token -> -32001
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'core.hello',
+      params: { token: '0'.repeat(64), client: 'test', protocolVersion: 1 },
+    });
+    const badToken = await client.nextMessage();
+    expect(badToken.id).toBe(2);
+    expect((badToken.error as { code: number }).code).toBe(RPC_ERROR_CODES.UNAUTHORIZED);
+
+    // Wrong protocolVersion -> -32001
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'core.hello',
+      params: { token: server.token, client: 'test', protocolVersion: 2 },
+    });
+    const badVersion = await client.nextMessage();
+    expect(badVersion.id).toBe(3);
+    expect((badVersion.error as { code: number }).code).toBe(RPC_ERROR_CODES.UNAUTHORIZED);
+
+    // Still unauthorized after failed handshakes
+    client.sendJson({ jsonrpc: '2.0', id: 4, method: 'core.ping', params: {} });
+    const stillUnauth = await client.nextMessage();
+    expect((stillUnauth.error as { code: number }).code).toBe(RPC_ERROR_CODES.UNAUTHORIZED);
+  });
+
+  it('completes core.hello handshake, answers core.ping, and enforces JSON-RPC error codes', async () => {
+    const { server } = await createTestServer();
+    const client = await connectRawClient(server.pipePath);
+    clients.push(client);
+
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'core.hello',
+      params: { token: server.token, client: 'vitest', protocolVersion: 1 },
+    });
+    const hello = await client.nextMessage();
+    expect(hello.result).toEqual({
+      coreVersion: server.coreVersion,
+      schemaVersion: server.schemaVersion,
+    });
+
+    // core.ping ok
+    client.sendJson({ jsonrpc: '2.0', id: 2, method: 'core.ping', params: {} });
+    const ping = await client.nextMessage();
+    expect(ping.result).toEqual({ ok: true });
+
+    // Nonexistent method -> -32601
+    client.sendJson({ jsonrpc: '2.0', id: 3, method: 'does.not.exist', params: {} });
+    const notFound = await client.nextMessage();
+    expect((notFound.error as { code: number }).code).toBe(RPC_ERROR_CODES.METHOD_NOT_FOUND);
+
+    // Invalid params -> -32602
+    client.sendJson({ jsonrpc: '2.0', id: 4, method: 'settings.get', params: {} });
+    const badParams = await client.nextMessage();
+    expect((badParams.error as { code: number }).code).toBe(RPC_ERROR_CODES.INVALID_PARAMS);
+
+    // Malformed JSON -> -32700
+    client.sendRaw('{not valid json\n');
+    const parseErr = await client.nextMessage();
+    expect(parseErr.id).toBeNull();
+    expect((parseErr.error as { code: number }).code).toBe(RPC_ERROR_CODES.PARSE_ERROR);
+
+    // Invalid JSON-RPC request -> -32600
+    client.sendJson({ jsonrpc: '1.0', id: 5, method: 'core.ping' });
+    const invalidReq = await client.nextMessage();
+    expect((invalidReq.error as { code: number }).code).toBe(RPC_ERROR_CODES.INVALID_REQUEST);
+
+    // Partial chunk framing works seamlessly
+    const chunkedPayload = `${JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'core.ping', params: {} })}\n`;
+    client.sendRaw(chunkedPayload.slice(0, 15));
+    client.sendRaw(chunkedPayload.slice(15));
+    const chunkedResp = await client.nextMessage();
+    expect(chunkedResp.id).toBe(6);
+    expect(chunkedResp.result).toEqual({ ok: true });
+  });
+
+  it('broadcasts notifications to 2 authenticated clients without leaking to unauthenticated clients', async () => {
+    const { server } = await createTestServer();
+    const clientA = await connectRawClient(server.pipePath);
+    const clientB = await connectRawClient(server.pipePath);
+    const unauthClient = await connectRawClient(server.pipePath);
+    clients.push(clientA, clientB, unauthClient);
+
+    clientA.sendJson({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'core.hello',
+      params: { token: server.token, client: 'client-a', protocolVersion: 1 },
+    });
+    clientB.sendJson({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'core.hello',
+      params: { token: server.token, client: 'client-b', protocolVersion: 1 },
+    });
+
+    await clientA.nextMessage();
+    await clientB.nextMessage();
+
+    server.broadcast('core.status', { state: 'ready', detail: 'connected' });
+
+    const [msgA, msgB, noLeak] = await Promise.all([
+      clientA.nextMessage(),
+      clientB.nextMessage(),
+      unauthClient.waitNoMessage(150),
+    ]);
+
+    expect(msgA).toEqual({
+      jsonrpc: '2.0',
+      method: 'core.status',
+      params: { state: 'ready', detail: 'connected' },
+    });
+    expect(msgB).toEqual(msgA);
+    expect(noLeak).toBe(true);
+  });
+
+  it('handles settings (with gemini_dock defaults), capabilities, attestations, quota, perf.mark, and custom methods', async () => {
+    const perfMarks: Array<{ name: 'first-useful-data'; ms: number }> = [];
+    const { server } = await createTestServer({
+      onPerfMark(mark) {
+        perfMarks.push(mark);
+      },
+    });
+    server.registry.register('custom.echo', {
+      paramsSchema: z.object({ text: z.string() }),
+      handler: (params) => ({ echoed: (params as { text: string }).text }),
+    });
+
+    const client = await connectRawClient(server.pipePath);
+    clients.push(client);
+
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'core.hello',
+      params: { token: server.token, client: 'vitest', protocolVersion: 1 },
+    });
+    await client.nextMessage();
+
+    // gemini_dock default settings
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'settings.get',
+      params: { key: 'gemini_dock' },
+    });
+    const dockDefault = await client.nextMessage();
+    expect(dockDefault.result).toEqual({
+      onUndock: 'minimize',
+      autoFullscreenOnDispatch: true,
+      splitPreset: 'auto',
+      preferredBrowserProfile: null,
+    });
+
+    // Invalid gemini_dock value rejected with -32602
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'settings.set',
+      params: { key: 'gemini_dock', value: { onUndock: 'explode' } },
+    });
+    const invalidDock = await client.nextMessage();
+    expect((invalidDock.error as { code: number }).code).toBe(RPC_ERROR_CODES.INVALID_PARAMS);
+
+    // Valid gemini_dock update persisted and merged with defaults
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'settings.set',
+      params: {
+        key: 'gemini_dock',
+        value: { onUndock: 'keep_behind', splitPreset: '58_42' },
+      },
+    });
+    const setDock = await client.nextMessage();
+    expect(setDock.result).toEqual({});
+
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'settings.get',
+      params: { key: 'gemini_dock' },
+    });
+    const dockUpdated = await client.nextMessage();
+    expect(dockUpdated.result).toEqual({
+      onUndock: 'keep_behind',
+      autoFullscreenOnDispatch: true,
+      splitPreset: '58_42',
+      preferredBrowserProfile: null,
+    });
+
+    // capabilities.list returns seeded M0 rows
+    client.sendJson({ jsonrpc: '2.0', id: 6, method: 'capabilities.list', params: {} });
+    const caps = await client.nextMessage();
+    expect(Array.isArray(caps.result)).toBe(true);
+    expect((caps.result as unknown[]).length).toBe(72);
+
+    // attestations.set + attestations.list
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'attestations.set',
+      params: { provider: 'claude', name: 'usage_credits_off', value: true },
+    });
+    expect((await client.nextMessage()).result).toEqual({});
+
+    client.sendJson({ jsonrpc: '2.0', id: 8, method: 'attestations.list', params: {} });
+    const attestations = (await client.nextMessage()).result as Array<{
+      provider: string;
+      name: string;
+      value: boolean;
+    }>;
+    expect(attestations).toHaveLength(1);
+    expect(attestations[0]).toMatchObject({
+      provider: 'claude',
+      name: 'usage_credits_off',
+      value: true,
+    });
+
+    // quota.list returns persisted windows
+    server.repos.quota.insertSnapshot({
+      providerId: 'codex',
+      plan: 'codex:team',
+      bucket: 'primary',
+      window: '5h',
+      state: 'observed',
+      usedPct: 24,
+      remainingFraction: 0.76,
+      source: 'codex-appserver',
+    });
+    client.sendJson({ jsonrpc: '2.0', id: 9, method: 'quota.list', params: { provider: 'codex' } });
+    const quotas = (await client.nextMessage()).result as Array<{
+      providerId: string;
+      usedPct: number;
+    }>;
+    expect(quotas).toHaveLength(1);
+    expect(quotas[0]).toMatchObject({ providerId: 'codex', usedPct: 24 });
+
+    // perf.mark
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'perf.mark',
+      params: { name: 'first-useful-data', ms: 412 },
+    });
+    expect((await client.nextMessage()).result).toEqual({});
+    expect(perfMarks).toEqual([{ name: 'first-useful-data', ms: 412 }]);
+
+    // custom registered method
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'custom.echo',
+      params: { text: 'olá ação' },
+    });
+    expect((await client.nextMessage()).result).toEqual({ echoed: 'olá ação' });
+  });
+
+  it('rejects oversized NDJSON lines with -32600 and stays healthy for subsequent calls', async () => {
+    const { server } = await createTestServer({ maxLineBytes: 256 });
+    const client = await connectRawClient(server.pipePath);
+    clients.push(client);
+
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'core.hello',
+      params: { token: server.token, client: 'vitest', protocolVersion: 1 },
+    });
+    await client.nextMessage();
+
+    client.sendRaw(`${'x'.repeat(512)}\n`);
+    const errResp = await client.nextMessage();
+    expect(errResp.id).toBeNull();
+    expect((errResp.error as { code: number }).code).toBe(RPC_ERROR_CODES.INVALID_REQUEST);
+
+    client.sendJson({ jsonrpc: '2.0', id: 2, method: 'core.ping', params: {} });
+    const pingResp = await client.nextMessage();
+    expect(pingResp.id).toBe(2);
+    expect(pingResp.result).toEqual({ ok: true });
+  });
+
+  it('runCoreMain emits a token-free ready line on stdout', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'hs-main-test-'));
+    tempDirs.push(dataDir);
+    const pipePath = createUniquePipePath();
+    let stdout = '';
+
+    const server = await runCoreMain({
+      dataDir,
+      pipePath,
+      installSignalHandlers: false,
+      stdout(chunk) {
+        stdout += chunk;
+      },
+      stderr() {},
+    });
+    servers.push(server);
+
+    expect(stdout).not.toContain(server.token);
+    const ready = JSON.parse(stdout.trim()) as Record<string, unknown>;
+    expect(ready).toEqual({
+      event: 'ready',
+      pipePath: server.pipePath,
+      coreVersion: server.coreVersion,
+      schemaVersion: server.schemaVersion,
+    });
+  });
+});
