@@ -1,0 +1,58 @@
+import type { DatabaseHandle } from '../sqlite.js';
+import { AttestationsRepo } from './attestations.js';
+import { CapabilitiesRepo } from './capabilities.js';
+import { DraftsRepo } from './drafts.js';
+import { EventsRepo } from './events.js';
+import { PricingRepo } from './pricing.js';
+import { ProjectsRepo, type RoutingPoliciesRepo } from './projects.js';
+import { QuotaRepo } from './quota.js';
+import { ScriptsRepo } from './scripts.js';
+import { SettingsRepo } from './settings.js';
+import { TasksRepo } from './tasks.js';
+import { VerificationRepo } from './verification.js';
+
+export * from './attestations.js';
+export * from './capabilities.js';
+export * from './drafts.js';
+export * from './events.js';
+export * from './pricing.js';
+export * from './projects.js';
+export * from './quota.js';
+export * from './scripts.js';
+export * from './settings.js';
+export * from './tasks.js';
+export * from './verification.js';
+
+export interface Repositories {
+  projects: ProjectsRepo;
+  routingPolicies: RoutingPoliciesRepo;
+  quota: QuotaRepo;
+  pricing: PricingRepo;
+  verification: VerificationRepo;
+  tasks: TasksRepo;
+  settings: SettingsRepo;
+  attestations: AttestationsRepo;
+  events: EventsRepo;
+  capabilities: CapabilitiesRepo;
+  drafts: DraftsRepo;
+  scripts: ScriptsRepo;
+}
+
+/** Instantiates all database repositories bound to a single `DatabaseHandle`. */
+export function createRepositories(handle: DatabaseHandle): Repositories {
+  const projects = new ProjectsRepo(handle);
+  return {
+    projects,
+    routingPolicies: projects.routingPolicies,
+    quota: new QuotaRepo(handle),
+    pricing: new PricingRepo(handle),
+    verification: new VerificationRepo(handle),
+    tasks: new TasksRepo(handle),
+    settings: new SettingsRepo(handle),
+    attestations: new AttestationsRepo(handle),
+    events: new EventsRepo(handle),
+    capabilities: new CapabilitiesRepo(handle),
+    drafts: new DraftsRepo(handle),
+    scripts: new ScriptsRepo(handle),
+  };
+}

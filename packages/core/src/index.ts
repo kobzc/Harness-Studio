@@ -1,5 +1,6 @@
 export * from './billing/forbidden.js';
 export * from './capabilities/seed.js';
+export * from './db/index.js';
 export * from './proc/env.js';
 export * from './proc/jsonl-peer.js';
 export * from './proc/kill-tree.js';

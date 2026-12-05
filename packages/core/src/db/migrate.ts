@@ -1,0 +1,107 @@
+import { MIGRATION_001_SQL } from './migrations/001_init.js';
+import type { DatabaseHandle } from './sqlite.js';
+
+export { MIGRATION_001_SQL };
+
+export interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+}
+
+export interface MigrateResult {
+  currentVersion: number;
+  appliedVersions: number[];
+}
+
+export interface MigrateOptions {
+  now?: () => string;
+}
+
+export const CORE_MIGRATIONS: readonly Migration[] = [
+  {
+    version: 1,
+    name: '001_init',
+    sql: MIGRATION_001_SQL,
+  },
+];
+
+function hasSchemaMigrationsTable(handle: DatabaseHandle): boolean {
+  const row = handle.db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
+    .get() as { name?: string } | undefined;
+  return row?.name === 'schema_migrations';
+}
+
+/** Returns the highest applied schema version, or `0` if uninitialized. */
+export function getSchemaVersion(handle: DatabaseHandle): number {
+  if (!hasSchemaMigrationsTable(handle)) {
+    return 0;
+  }
+  const row = handle.db
+    .prepare('SELECT COALESCE(MAX(version), 0) AS current_version FROM schema_migrations')
+    .get() as { current_version: number } | undefined;
+  return row?.current_version ?? 0;
+}
+
+/**
+ * Applies pending migrations idempotently, wrapping each migration in its own transaction
+ * and tracking applied versions in `schema_migrations`.
+ */
+export function migrate(
+  handle: DatabaseHandle,
+  migrations: readonly Migration[] = CORE_MIGRATIONS,
+  options?: MigrateOptions,
+): MigrateResult {
+  const now = options?.now ?? (() => new Date().toISOString());
+
+  const sorted = [...migrations].sort((a, b) => a.version - b.version);
+  const seenVersions = new Set<number>();
+  for (const migration of sorted) {
+    if (!Number.isInteger(migration.version) || migration.version <= 0) {
+      throw new Error(`Invalid migration version: ${String(migration.version)}`);
+    }
+    if (seenVersions.has(migration.version)) {
+      throw new Error(`Duplicate migration version: ${String(migration.version)}`);
+    }
+    seenVersions.add(migration.version);
+  }
+
+  const existingVersions = new Set<number>();
+  if (hasSchemaMigrationsTable(handle)) {
+    const rows = handle.db
+      .prepare('SELECT version FROM schema_migrations ORDER BY version ASC')
+      .all() as Array<{ version: number }>;
+    for (const row of rows) {
+      existingVersions.add(row.version);
+    }
+  }
+
+  const appliedVersions: number[] = [];
+
+  for (const migration of sorted) {
+    if (existingVersions.has(migration.version)) {
+      continue;
+    }
+
+    handle.transaction(() => {
+      handle.db.exec(migration.sql);
+      if (!hasSchemaMigrationsTable(handle)) {
+        handle.db.exec(
+          'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);',
+        );
+      }
+      handle.db
+        .prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)')
+        .run(migration.version, now());
+    });
+
+    existingVersions.add(migration.version);
+    appliedVersions.push(migration.version);
+  }
+
+  return {
+    currentVersion: getSchemaVersion(handle),
+    appliedVersions,
+  };
+}
