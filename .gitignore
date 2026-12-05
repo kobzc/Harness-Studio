@@ -1,6 +1,9 @@
 /Relatórios de planejamento/
 node_modules/
 dist/
+**/target/
 .superpowers/
 *.tsbuildinfo
 .harness-studio/out/
+apps/desktop/src-tauri/resources/core/main.mjs
+apps/desktop/src-tauri/gen/

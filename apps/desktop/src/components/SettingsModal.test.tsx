@@ -1,0 +1,52 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setCoreTransport } from '../lib/core';
+import { useUiStore } from '../store/ui';
+import { SettingsModal } from './SettingsModal';
+
+describe('SettingsModal', () => {
+  const invokeMock = vi.fn();
+
+  beforeEach(() => {
+    useUiStore.getState().reset();
+    useUiStore.getState().setSettingsOpen(true);
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue({});
+    setCoreTransport({
+      invoke: invokeMock,
+      listen: vi.fn().mockResolvedValue(() => {}),
+    });
+  });
+
+  afterEach(() => {
+    setCoreTransport(null);
+  });
+
+  it('saves gemini_dock.onUndock via settings.set RPC when updated', async () => {
+    const user = userEvent.setup();
+    render(<SettingsModal />);
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText(/Gemini Dock/i)).toBeInTheDocument();
+
+    const onUndockSelect = screen.getByLabelText(/ao desencaixar/i);
+    await user.selectOptions(onUndockSelect, 'keep_behind');
+
+    const saveButton = screen.getByRole('button', { name: /salvar/i });
+    await user.click(saveButton);
+
+    expect(invokeMock).toHaveBeenCalledWith('core_call', {
+      method: 'settings.set',
+      params: {
+        key: 'gemini_dock',
+        value: expect.objectContaining({
+          onUndock: 'keep_behind',
+          autoFullscreenOnDispatch: true,
+          splitPreset: 'auto',
+        }),
+      },
+    });
+    expect(useUiStore.getState().geminiDock.onUndock).toBe('keep_behind');
+  });
+});

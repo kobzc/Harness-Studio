@@ -1,0 +1,23 @@
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const pkgRoot = resolve(scriptDir, '..');
+const entryPoint = resolve(pkgRoot, 'src/main.ts');
+const outfile = resolve(pkgRoot, 'dist/main.mjs');
+
+await build({
+  entryPoints: [entryPoint],
+  outfile,
+  bundle: true,
+  platform: 'node',
+  target: 'node24',
+  format: 'esm',
+  sourcemap: true,
+  packages: 'bundle',
+  external: ['node:*'],
+  banner: {
+    js: '// Bundled @hs/core daemon — standalone Node >= 24.14 ESM\n',
+  },
+});

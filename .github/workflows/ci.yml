@@ -14,8 +14,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm biome ci .
       - run: pnpm -r typecheck
       - run: pnpm vitest run
+      - run: pnpm --filter desktop prepare:core
+      - run: pnpm --filter desktop build
+      - run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings

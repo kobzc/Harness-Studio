@@ -1,0 +1,40 @@
+{
+  "name": "desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:core": "node scripts/prepare-core.mjs",
+    "dev": "vite --port 1420 --strictPort",
+    "dev:tauri": "node scripts/prepare-core.mjs && vite --port 1420 --strictPort",
+    "build": "vite build",
+    "build:tauri": "node scripts/prepare-core.mjs && vite build",
+    "tauri": "tauri",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hs/protocol": "workspace:*",
+    "@tanstack/react-query": "^5.108.4",
+    "@tauri-apps/api": "^2.13.0",
+    "cmdk": "^1.1.1",
+    "lucide-react": "^1.87.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.0",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^29.0.0",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.1"
+  }
+}
