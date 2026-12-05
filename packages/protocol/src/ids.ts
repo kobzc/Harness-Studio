@@ -16,6 +16,7 @@ export const RuntimeIdSchema = z.enum(RUNTIME_IDS);
 export const PLAN_IDS = [
   'codex:plus',
   'codex:pro',
+  'codex:team',
   'antigravity:free',
   'antigravity:plus',
   'antigravity:pro',
