@@ -13,6 +13,10 @@ import { CAPABILITY_SEED } from '../capabilities/seed.js';
 import { migrate } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repos/index.js';
 import type { DatabaseHandle } from '../db/sqlite.js';
+import { getFileVersions } from '../git/diff.js';
+import { canonicalizeRepoPath, GitError, sameFilesystemPath } from '../git/git.js';
+import { getGitStatus } from '../git/status.js';
+import { listWorktrees } from '../git/worktrees.js';
 import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
 import { ProjectServiceError, type ProjectsService } from '../projects/service.js';
 
@@ -118,6 +122,20 @@ const AttestationsSetParamsSchema = z.object({
 const PerfMarkParamsSchema = z.object({
   name: z.literal('first-useful-data'),
   ms: z.number().finite().nonnegative(),
+});
+
+const GitStatusParamsSchema = z.object({
+  projectId: z.string().min(1),
+  worktreePath: z.string().min(1).optional(),
+});
+
+const GitFileVersionsParamsSchema = z.object({
+  projectId: z.string().min(1),
+  path: z.string().min(1),
+});
+
+const GitWorktreesParamsSchema = z.object({
+  projectId: z.string().min(1),
 });
 
 const GeminiDockSettingsPatchSchema = z
@@ -323,6 +341,92 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       const mark = rawParams as z.infer<typeof PerfMarkParamsSchema>;
       deps.onPerfMark?.(mark);
       return {};
+    },
+  });
+
+  const requireProject = (projectId: string) => {
+    const project = deps.repos.projects.getById(projectId);
+    if (!project) {
+      throw new RpcError(RPC_DOMAIN_ERROR_CODE, `Project not found: ${projectId}`, {
+        code: 'PROJECT_NOT_FOUND',
+      });
+    }
+    return project;
+  };
+
+  const rethrowGitRpcError = (err: unknown): never => {
+    if (err instanceof GitError) {
+      throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+    }
+    throw err;
+  };
+
+  const resolveAuthorizedWorktree = async (
+    projectRoot: string,
+    worktreePath?: string,
+  ): Promise<string> => {
+    const canonicalRoot = await canonicalizeRepoPath(projectRoot);
+    if (worktreePath === undefined) {
+      return canonicalRoot;
+    }
+
+    const candidate = await canonicalizeRepoPath(worktreePath);
+    if (sameFilesystemPath(candidate, canonicalRoot)) {
+      return canonicalRoot;
+    }
+
+    const worktrees = await listWorktrees(canonicalRoot);
+    for (const wt of worktrees) {
+      const canonicalWt = await canonicalizeRepoPath(wt.path);
+      if (sameFilesystemPath(candidate, canonicalWt)) {
+        return canonicalWt;
+      }
+    }
+
+    throw new RpcError(
+      RPC_DOMAIN_ERROR_CODE,
+      `Worktree path is not associated with project: ${worktreePath}`,
+      { code: 'INVALID_WORKTREE' },
+    );
+  };
+
+  registry.register('git.status', {
+    paramsSchema: GitStatusParamsSchema,
+    handler: async (rawParams) => {
+      const { projectId, worktreePath } = rawParams as z.infer<typeof GitStatusParamsSchema>;
+      const project = requireProject(projectId);
+      try {
+        const targetDir = await resolveAuthorizedWorktree(project.rootPath, worktreePath);
+        return await getGitStatus(targetDir);
+      } catch (err) {
+        rethrowGitRpcError(err);
+      }
+    },
+  });
+
+  registry.register('git.fileVersions', {
+    paramsSchema: GitFileVersionsParamsSchema,
+    handler: async (rawParams) => {
+      const { projectId, path } = rawParams as z.infer<typeof GitFileVersionsParamsSchema>;
+      const project = requireProject(projectId);
+      try {
+        return await getFileVersions(project.rootPath, path);
+      } catch (err) {
+        rethrowGitRpcError(err);
+      }
+    },
+  });
+
+  registry.register('git.worktrees', {
+    paramsSchema: GitWorktreesParamsSchema,
+    handler: async (rawParams) => {
+      const { projectId } = rawParams as z.infer<typeof GitWorktreesParamsSchema>;
+      const project = requireProject(projectId);
+      try {
+        return await listWorktrees(project.rootPath);
+      } catch (err) {
+        rethrowGitRpcError(err);
+      }
     },
   });
 
