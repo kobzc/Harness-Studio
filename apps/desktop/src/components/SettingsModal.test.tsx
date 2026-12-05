@@ -48,5 +48,10 @@ describe('SettingsModal', () => {
       },
     });
     expect(useUiStore.getState().geminiDock.onUndock).toBe('keep_behind');
+    expect(screen.getByText(/configurações salvas/i)).toBeInTheDocument();
+
+    // Editing another field clears the saved banner until the user saves again.
+    await user.selectOptions(onUndockSelect, 'leave_open');
+    expect(screen.queryByText(/configurações salvas/i)).not.toBeInTheDocument();
   });
 });

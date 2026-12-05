@@ -6,7 +6,7 @@ import {
   type GeminiDockSplitPreset,
 } from '@hs/protocol';
 import { X } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { coreCall } from '../lib/core';
 import { type Locale, translate } from '../lib/i18n';
 import { type ThemeMode, useUiStore } from '../store/ui';
@@ -14,27 +14,29 @@ import { type ThemeMode, useUiStore } from '../store/ui';
 export function SettingsModal() {
   const open = useUiStore((s) => s.settingsOpen);
   const setOpen = useUiStore((s) => s.setSettingsOpen);
-  const storeTheme = useUiStore((s) => s.theme);
   const setStoreTheme = useUiStore((s) => s.setTheme);
-  const storeLocale = useUiStore((s) => s.locale);
   const setStoreLocale = useUiStore((s) => s.setLocale);
-  const storeGeminiDock = useUiStore((s) => s.geminiDock);
   const setStoreGeminiDock = useUiStore((s) => s.setGeminiDock);
 
-  const [theme, setTheme] = useState<ThemeMode>(storeTheme);
-  const [locale, setLocale] = useState<Locale>(storeLocale);
-  const [geminiDock, setGeminiDock] = useState<GeminiDockSettings>(storeGeminiDock);
+  const [theme, setTheme] = useState<ThemeMode>(() => useUiStore.getState().theme);
+  const [locale, setLocale] = useState<Locale>(() => useUiStore.getState().locale);
+  const [geminiDock, setGeminiDock] = useState<GeminiDockSettings>(() => ({
+    ...useUiStore.getState().geminiDock,
+  }));
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<'idle' | 'saved' | 'error'>('idle');
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
-      setTheme(storeTheme);
-      setLocale(storeLocale);
-      setGeminiDock({ ...storeGeminiDock });
+    if (open && !wasOpenRef.current) {
+      const state = useUiStore.getState();
+      setTheme(state.theme);
+      setLocale(state.locale);
+      setGeminiDock({ ...state.geminiDock });
       setFeedback('idle');
     }
-  }, [open, storeTheme, storeLocale, storeGeminiDock]);
+    wasOpenRef.current = open;
+  }, [open]);
 
   if (!open) {
     return null;
@@ -102,7 +104,10 @@ export function SettingsModal() {
                 <select
                   id="hs-setting-theme"
                   value={theme}
-                  onChange={(e) => setTheme(e.target.value as ThemeMode)}
+                  onChange={(e) => {
+                    setTheme(e.target.value as ThemeMode);
+                    setFeedback('idle');
+                  }}
                   className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
                 >
                   <option value="dark">{t('settings.theme.dark')}</option>
@@ -121,7 +126,10 @@ export function SettingsModal() {
                 <select
                   id="hs-setting-locale"
                   value={locale}
-                  onChange={(e) => setLocale(e.target.value as Locale)}
+                  onChange={(e) => {
+                    setLocale(e.target.value as Locale);
+                    setFeedback('idle');
+                  }}
                   className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
                 >
                   <option value="pt-BR">{t('settings.locale.ptBR')}</option>
@@ -151,12 +159,13 @@ export function SettingsModal() {
                 <select
                   id="hs-setting-on-undock"
                   value={geminiDock.onUndock}
-                  onChange={(e) =>
+                  onChange={(e) => {
                     setGeminiDock((prev) => ({
                       ...prev,
                       onUndock: e.target.value as GeminiDockOnUndock,
-                    }))
-                  }
+                    }));
+                    setFeedback('idle');
+                  }}
                   className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
                 >
                   {GEMINI_DOCK_ON_UNDOCK_MODES.map((mode) => (
@@ -177,12 +186,13 @@ export function SettingsModal() {
                 <select
                   id="hs-setting-split-preset"
                   value={geminiDock.splitPreset}
-                  onChange={(e) =>
+                  onChange={(e) => {
                     setGeminiDock((prev) => ({
                       ...prev,
                       splitPreset: e.target.value as GeminiDockSplitPreset,
-                    }))
-                  }
+                    }));
+                    setFeedback('idle');
+                  }}
                   className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
                 >
                   {GEMINI_DOCK_SPLIT_PRESETS.map((preset) => (
@@ -202,12 +212,13 @@ export function SettingsModal() {
                 id="hs-setting-auto-fullscreen"
                 type="checkbox"
                 checked={geminiDock.autoFullscreenOnDispatch}
-                onChange={(e) =>
+                onChange={(e) => {
                   setGeminiDock((prev) => ({
                     ...prev,
                     autoFullscreenOnDispatch: e.target.checked,
-                  }))
-                }
+                  }));
+                  setFeedback('idle');
+                }}
                 className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
               />
               <span className="space-y-0.5 text-xs">

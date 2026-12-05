@@ -63,25 +63,25 @@ pub fn parse_node_version(raw: &str) -> Result<NodeVersion, CoreSupervisorError>
         .or_else(|| trimmed.strip_prefix('V'))
         .unwrap_or(trimmed);
 
-    let mut parts = without_prefix.split('.');
+    let core_version = without_prefix
+        .split(['-', '+'])
+        .next()
+        .unwrap_or(without_prefix);
+
+    let mut parts = core_version.split('.');
     let major_str = parts
         .next()
         .ok_or_else(|| CoreSupervisorError::InvalidVersion(raw.to_string()))?;
     let minor_str = parts
         .next()
         .ok_or_else(|| CoreSupervisorError::InvalidVersion(raw.to_string()))?;
-    let patch_part = parts
+    let patch_str = parts
         .next()
         .ok_or_else(|| CoreSupervisorError::InvalidVersion(raw.to_string()))?;
 
     if parts.next().is_some() {
         return Err(CoreSupervisorError::InvalidVersion(raw.to_string()));
     }
-
-    let patch_str = patch_part
-        .split(['-', '+'])
-        .next()
-        .unwrap_or(patch_part);
 
     let major = major_str
         .parse::<u64>()
@@ -315,6 +315,7 @@ impl CoreSupervisor {
                 let mut cmd = Command::new("node");
                 cmd.arg("--disable-warning=ExperimentalWarning")
                     .arg(&script_path)
+                    .kill_on_drop(true)
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
@@ -351,8 +352,19 @@ impl CoreSupervisor {
                     *guard = child_pid;
                 }
 
+                if *shutdown_rx.borrow() {
+                    if let Some(pid) = child_pid {
+                        kill_process_tree(pid);
+                    }
+                    let _ = child.kill().await;
+                    if let Ok(mut guard) = active_pid.lock() {
+                        *guard = None;
+                    }
+                    break;
+                }
+
                 let (ready_tx, mut ready_rx) = watch::channel(false);
-                if let Some(stdout) = child.stdout.take() {
+                let stdout_task = child.stdout.take().map(|stdout| {
                     let status_for_reader = Arc::clone(&status_lock);
                     let app_for_reader = app.clone();
                     let pipe_for_reader = Arc::clone(&pipe_client);
@@ -378,15 +390,15 @@ impl CoreSupervisor {
                                 }
                             }
                         }
-                    });
-                }
+                    })
+                });
 
-                if let Some(stderr) = child.stderr.take() {
+                let stderr_task = child.stderr.take().map(|stderr| {
                     tokio::spawn(async move {
                         let mut lines = BufReader::new(stderr).lines();
                         while let Ok(Some(_)) = lines.next_line().await {}
-                    });
-                }
+                    })
+                });
 
                 let mut became_ready = false;
                 let exit_status = loop {
@@ -411,6 +423,13 @@ impl CoreSupervisor {
                         }
                     }
                 };
+
+                if let Some(handle) = stdout_task {
+                    handle.abort();
+                }
+                if let Some(handle) = stderr_task {
+                    handle.abort();
+                }
 
                 if let Ok(mut guard) = active_pid.lock() {
                     *guard = None;
@@ -534,6 +553,26 @@ mod tests {
                 major: 24,
                 minor: 14,
                 patch: 2
+            })
+        );
+    }
+
+    #[test]
+    fn parses_prerelease_and_build_metadata_versions() {
+        assert_eq!(
+            parse_node_version("v24.14.0-rc.1"),
+            Ok(NodeVersion {
+                major: 24,
+                minor: 14,
+                patch: 0
+            })
+        );
+        assert_eq!(
+            parse_node_version("v24.14.0+win.x64"),
+            Ok(NodeVersion {
+                major: 24,
+                minor: 14,
+                patch: 0
             })
         );
     }
