@@ -3,7 +3,9 @@ import {
   type GeminiDockSettings,
   GeminiDockSettingsSchema,
   GeminiDockSplitPresetSchema,
+  type ProviderId,
   ProviderIdSchema,
+  type QuotaWindow,
   RPC_ERROR_CODES,
 } from '@hs/protocol';
 import { z } from 'zod';
@@ -72,6 +74,7 @@ export class RpcMethodRegistry {
 export interface CoreMethodDeps {
   repos: Repositories;
   projects: ProjectsService;
+  onQuotaRefresh?: (provider?: ProviderId) => Promise<QuotaWindow[]> | QuotaWindow[];
   onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
 }
 
@@ -299,6 +302,17 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     paramsSchema: QuotaListParamsSchema,
     handler: (rawParams) => {
       const { provider } = rawParams as z.infer<typeof QuotaListParamsSchema>;
+      return deps.repos.quota.listLatestWindows(provider);
+    },
+  });
+
+  registry.register('quota.refresh', {
+    paramsSchema: QuotaListParamsSchema,
+    handler: async (rawParams) => {
+      const { provider } = rawParams as z.infer<typeof QuotaListParamsSchema>;
+      if (deps.onQuotaRefresh) {
+        return deps.onQuotaRefresh(provider);
+      }
       return deps.repos.quota.listLatestWindows(provider);
     },
   });

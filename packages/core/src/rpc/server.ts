@@ -11,6 +11,7 @@ import { getSchemaVersion } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repos/index.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import { ProjectsService } from '../projects/service.js';
+import type { QuotaScheduler } from '../telemetry/quota/scheduler.js';
 import {
   CORE_PROTOCOL_VERSION,
   CoreHelloParamsSchema,
@@ -40,6 +41,7 @@ export interface StartServerOptions {
   coreVersion?: string;
   schemaVersion?: number;
   maxLineBytes?: number;
+  quotaScheduler?: QuotaScheduler;
   onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
   onError?: (error: Error) => void;
 }
@@ -161,11 +163,13 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     settingsRepo: repos.settings,
   });
 
+  const quotaScheduler = options.quotaScheduler;
   const registry =
     options.registry ??
     createCoreMethodRegistry({
       repos,
       projects,
+      onQuotaRefresh: quotaScheduler ? (provider) => quotaScheduler.refresh(provider) : undefined,
       onPerfMark: options.onPerfMark,
     });
 
@@ -425,6 +429,10 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     }
   };
 
+  const unsubscribeQuota = options.quotaScheduler?.onUpdated((payload) => {
+    broadcastRaw('quota.updated', payload);
+  });
+
   return {
     pipePath: paths.pipePath,
     tokenPath: paths.tokenPath,
@@ -456,6 +464,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
         return;
       }
       closed = true;
+      unsubscribeQuota?.();
 
       for (const session of clients) {
         session.socket.destroy();
