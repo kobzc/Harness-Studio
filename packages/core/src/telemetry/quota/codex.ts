@@ -432,10 +432,19 @@ async function defaultFetchCodexRateLimits(
     child.stdout.destroy();
     child.stderr?.destroy();
     await child.kill();
-    await Promise.race([
-      child.result.catch(() => undefined),
-      new Promise<void>((resolveWait) => setTimeout(resolveWait, 250)),
-    ]);
+    let closeWaitTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        child.result.catch(() => undefined),
+        new Promise<void>((resolveWait) => {
+          closeWaitTimer = setTimeout(resolveWait, 250);
+        }),
+      ]);
+    } finally {
+      if (closeWaitTimer !== undefined) {
+        clearTimeout(closeWaitTimer);
+      }
+    }
   }
 }
 

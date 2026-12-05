@@ -323,4 +323,98 @@ describe('telemetry/quota/claude', () => {
     }
     expect(authErr.windows.find((w) => w.window === '5h')?.lastValid?.usedPct).toBe(7);
   });
+
+  test('readFromInbox ignores trailing non-quota statusLine ticks and avoids spurious schema_drift when no entry has rate_limits', async () => {
+    const inboxDir = createTempDir();
+    const rawDir = createTempDir();
+    const { writeFileSync } = await import('node:fs');
+
+    // Case 1: Only non-quota ticks (model + context_window, no rate_limits) -> field_missing, rawRef: null
+    const file = join(inboxDir, 'statusline-900.ndjson');
+    writeFileSync(
+      file,
+      `${JSON.stringify({
+        t: '2026-12-05T00:01:00.000Z',
+        payload: {
+          session_id: 's-nonquota',
+          model: { id: 'claude-haiku-5-5', display_name: 'Haiku 5.5' },
+          context_window: { used_percentage: 4 },
+        },
+      })}\n`,
+      'utf8',
+    );
+
+    const reader = new ClaudeQuotaReader({
+      plan: 'claude:max',
+      inboxDir,
+      rawDir,
+    });
+
+    const noRateLimits = await reader.readFromInbox({ now: new Date('2026-12-05T00:02:00.000Z') });
+    expect(noRateLimits.rawRef).toBeNull();
+    expect(noRateLimits.windows).toHaveLength(2);
+    for (const w of noRateLimits.windows) {
+      expect(QuotaWindowSchema.parse(w)).toEqual(w);
+      expect(w.state).toBe('unavailable');
+      expect(w.reason).toBe('field_missing');
+      expect(w.rawRef).toBeNull();
+      expect(w.usedPct).toBeNull();
+    }
+
+    // Case 2: Valid rate_limits tick followed by a newer non-quota tick -> scans back to valid rate_limits
+    writeFileSync(
+      file,
+      `${[
+        JSON.stringify({
+          t: '2026-12-05T00:03:00.000Z',
+          payload: {
+            session_id: 's-mixed',
+            rate_limits: {
+              five_hour: { used_percentage: 23, resets_at: 1796449800 },
+              seven_day: { used_percentage: 14, resets_at: 1797019200 },
+            },
+          },
+        }),
+        JSON.stringify({
+          t: '2026-12-05T00:04:00.000Z',
+          payload: {
+            session_id: 's-mixed',
+            model: { id: 'claude-haiku-5-5' },
+            context_window: { used_percentage: 9 },
+          },
+        }),
+      ].join('\n')}\n`,
+      'utf8',
+    );
+
+    const scanned = await reader.readFromInbox();
+    expect(scanned.rawRef).toBeNull();
+    expect(scanned.windows.find((w) => w.window === '5h')).toMatchObject({
+      state: 'observed',
+      usedPct: 23,
+    });
+    expect(scanned.windows.find((w) => w.window === '7d')).toMatchObject({
+      state: 'observed',
+      usedPct: 14,
+    });
+
+    // Case 3: Entry with genuinely malformed rate_limits still emits schema_drift + redacted rawRef
+    writeFileSync(
+      file,
+      `${JSON.stringify({
+        t: '2026-12-05T00:05:00.000Z',
+        payload: {
+          session_id: 's-malformed',
+          rate_limits: 'corrupted-shape',
+        },
+      })}\n`,
+      'utf8',
+    );
+
+    const malformed = await reader.readFromInbox();
+    expect(malformed.rawRef).not.toBeNull();
+    expect(
+      malformed.windows.every((w) => w.state === 'unavailable' && w.reason === 'schema_drift'),
+    ).toBe(true);
+  });
 });

@@ -80,8 +80,38 @@ describe('telemetry/inbox', () => {
     expect(result.skippedLines).toBe(3);
     expect(result.latest?.sessionId).toBe('sess-a');
     expect(result.latest?.t).toBe('2026-12-05T00:03:00.000Z');
+    expect(result.latestWithRateLimits?.t).toBe('2026-12-05T00:03:00.000Z');
     expect(result.latestBySession['sess-a']?.t).toBe('2026-12-05T00:03:00.000Z');
     expect(result.latestBySession['sess-b']?.t).toBe('2026-12-05T00:02:00.000Z');
+  });
+
+  test('latestWithRateLimits skips newer non-quota statusLine ticks', async () => {
+    const inboxDir = createTempDir();
+    writeFileSync(
+      join(inboxDir, 'statusline-500.ndjson'),
+      `${[
+        JSON.stringify({
+          t: '2026-12-05T00:01:00.000Z',
+          payload: {
+            session_id: 's1',
+            rate_limits: { five_hour: { used_percentage: 5 } },
+          },
+        }),
+        JSON.stringify({
+          t: '2026-12-05T00:02:00.000Z',
+          payload: {
+            session_id: 's1',
+            model: 'claude-haiku-5-5',
+            context_window: { used_percentage: 3 },
+          },
+        }),
+      ].join('\n')}\n`,
+      'utf8',
+    );
+
+    const result = await readStatusLineInbox({ inboxDir });
+    expect(result.latest?.t).toBe('2026-12-05T00:02:00.000Z');
+    expect(result.latestWithRateLimits?.t).toBe('2026-12-05T00:01:00.000Z');
   });
 
   test('StatusLineInboxTailer handles missing dir, incremental appends, partial trailing writes, and truncation', async () => {

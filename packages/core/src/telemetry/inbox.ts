@@ -25,7 +25,17 @@ export interface StatusLineInboxReadResult {
   readonly skippedLines: number;
   readonly entries: StatusLineInboxEntry[];
   readonly latest: StatusLineInboxEntry | null;
+  readonly latestWithRateLimits: StatusLineInboxEntry | null;
   readonly latestBySession: Record<string, StatusLineInboxEntry>;
+}
+
+/** Returns true when a statusLine inbox entry carries a non-null `rate_limits` field. */
+export function hasStatusLineRateLimits(entry: StatusLineInboxEntry): boolean {
+  return (
+    Object.hasOwn(entry.payload, 'rate_limits') &&
+    entry.payload.rate_limits !== undefined &&
+    entry.payload.rate_limits !== null
+  );
 }
 
 function resolveInboxDirPath(options?: ReadStatusLineInboxOptions): string {
@@ -176,12 +186,22 @@ export async function readStatusLineInbox(
     }
   }
 
+  let latestWithRateLimits: StatusLineInboxEntry | null = null;
+  for (let idx = allEntries.length - 1; idx >= 0; idx -= 1) {
+    const candidate = allEntries[idx];
+    if (candidate && hasStatusLineRateLimits(candidate)) {
+      latestWithRateLimits = candidate;
+      break;
+    }
+  }
+
   return {
     inboxDir,
     filesRead,
     skippedLines,
     entries: allEntries,
     latest: allEntries.length > 0 ? (allEntries[allEntries.length - 1] ?? null) : null,
+    latestWithRateLimits,
     latestBySession,
   };
 }

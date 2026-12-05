@@ -94,17 +94,26 @@ export class QuotaScheduler {
         continue;
       }
 
-      const result = await reader.read({
-        plan: this.planByProvider[providerId],
-        force: options.force,
-        now: this.now(),
-        rawDir: this.rawDir,
-        recordRawPayload: this.recordRawPayload,
-        lookupLastValid: this.lookupLastValidFromRepo,
-      });
+      try {
+        const result = await reader.read({
+          plan: this.planByProvider[providerId],
+          force: options.force,
+          now: this.now(),
+          rawDir: this.rawDir,
+          recordRawPayload: this.recordRawPayload,
+          lookupLastValid: this.lookupLastValidFromRepo,
+        });
 
-      const persisted = this.persistAndEmit(providerId, result.windows, result.fromCache);
-      allUpdated.push(...persisted);
+        if (result.plan !== 'unknown') {
+          this.planByProvider[providerId] = result.plan;
+        }
+
+        const persisted = this.persistAndEmit(providerId, result.windows, result.fromCache);
+        allUpdated.push(...persisted);
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        this.onError?.(providerId, error);
+      }
     }
 
     return allUpdated;
@@ -175,14 +184,9 @@ export class QuotaScheduler {
         return;
       }
       this.pollingInFlight = true;
-      void this.refresh()
-        .catch((err) => {
-          const error = err instanceof Error ? err : new Error(String(err));
-          this.onError?.('codex', error);
-        })
-        .finally(() => {
-          this.pollingInFlight = false;
-        });
+      void this.refresh().finally(() => {
+        this.pollingInFlight = false;
+      });
     }, this.pollIntervalMs);
   }
 

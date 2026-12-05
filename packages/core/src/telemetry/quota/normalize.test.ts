@@ -94,6 +94,24 @@ describe('telemetry/quota/normalize', () => {
     expect(proFiveHour.remainingFraction).toBeNull();
     expect(proFiveHour.resetsAt).toBeNull();
     expect(proFiveHour.lastValid).toBeNull();
+
+    // Coercing a failing/drift window on a plan-not-applicable slot sets plan_window_not_applicable and rawRef: null
+    const proFiveHourOnError = normalizeQuotaWindow({
+      providerId: 'codex',
+      plan: 'codex:pro',
+      bucket: 'codex',
+      window: '5h',
+      state: 'unavailable',
+      reason: 'cli_error',
+      rawRef: 'C:\\raw\\drift.ndjson',
+      readAt: '2026-12-05T00:00:00.000Z',
+      source: 'codex-appserver',
+    });
+
+    expect(QuotaWindowSchema.parse(proFiveHourOnError)).toEqual(proFiveHourOnError);
+    expect(proFiveHourOnError.state).toBe('not_applicable');
+    expect(proFiveHourOnError.reason).toBe('plan_window_not_applicable');
+    expect(proFiveHourOnError.rawRef).toBeNull();
   });
 
   test('never emits usedPct=0 when unavailable and preserves lastValid across failures', () => {

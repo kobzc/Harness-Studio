@@ -206,6 +206,14 @@ export function normalizeQuotaWindow(input: NormalizeQuotaWindowInput): QuotaWin
   const rawRef = input.rawRef ?? null;
 
   if (requestedState === 'not_applicable' || isWindowNotApplicableForPlan(plan, input.window)) {
+    const naReason =
+      requestedState === 'not_applicable' &&
+      input.reason !== undefined &&
+      input.reason !== null &&
+      input.reason.trim().length > 0
+        ? input.reason.trim()
+        : 'plan_window_not_applicable';
+
     return QuotaWindowSchema.parse({
       providerId,
       plan,
@@ -216,10 +224,10 @@ export function normalizeQuotaWindow(input: NormalizeQuotaWindowInput): QuotaWin
       remainingFraction: null,
       resetsAt: null,
       readAt,
-      reason: input.reason ?? 'plan_window_not_applicable',
+      reason: naReason,
       source: input.source,
       lastValid: null,
-      rawRef,
+      rawRef: null,
     });
   }
 

@@ -875,7 +875,7 @@ export class ClaudeQuotaReader implements QuotaReader {
       env: options.env ?? this.baseEnv,
     });
 
-    if (!inbox.latest) {
+    if (inbox.entries.length === 0) {
       return {
         providerId: 'claude',
         plan,
@@ -894,10 +894,30 @@ export class ClaudeQuotaReader implements QuotaReader {
       };
     }
 
-    return parseClaudeStatusLinePayload(inbox.latest.payload, {
+    const quotaEntry = inbox.latestWithRateLimits;
+    if (!quotaEntry) {
+      return {
+        providerId: 'claude',
+        plan,
+        windows: buildUnavailableWindows({
+          providerId: 'claude',
+          plan,
+          specs: DEFAULT_CLAUDE_SPECS,
+          reason: 'field_missing',
+          source: CLAUDE_STATUSLINE_SOURCE,
+          readAt,
+          rawRef: null,
+          lookupLastValid,
+        }),
+        fromCache: false,
+        rawRef: null,
+      };
+    }
+
+    return parseClaudeStatusLinePayload(quotaEntry.payload, {
       ...options,
       plan,
-      now: new Date(inbox.latest.timestampMs),
+      now: new Date(quotaEntry.timestampMs),
       rawDir: options.rawDir ?? this.rawDir,
       recordRawPayload: options.recordRawPayload ?? this.recordRawPayload,
       lookupLastValid,

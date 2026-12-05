@@ -497,4 +497,100 @@ describe('telemetry/quota/scheduler', () => {
       await client.close();
     }
   });
+
+  test('isolates unexpected provider errors, attributes onError to failing provider, and still refreshes other providers', async () => {
+    const { repo, rawDir } = createTestRepo();
+    const errors: Array<{ providerId: string; message: string }> = [];
+
+    const throwingReader = {
+      providerId: 'antigravity' as const,
+      async read(): Promise<never> {
+        throw new Error('unexpected antigravity boom');
+      },
+    };
+
+    const claudeReader = new ClaudeQuotaReader({
+      plan: 'claude:max',
+      runUsageCommand: async () =>
+        JSON.stringify({
+          type: 'result',
+          local_command: 'usage',
+          is_error: false,
+          num_turns: 0,
+          result:
+            'Current session: 12% used · resets Dec 5, 2:00pm (UTC)\nCurrent week (all models): 8% used · resets Dec 11, 2:00pm (UTC)',
+        }),
+    });
+
+    const scheduler = new QuotaScheduler({
+      quotaRepo: repo,
+      readers: {
+        antigravity: throwingReader,
+        claude: claudeReader,
+      },
+      planByProvider: { claude: 'claude:max' },
+      rawDir,
+      onError: (providerId, err) => {
+        errors.push({ providerId, message: err.message });
+      },
+    });
+    schedulers.push(scheduler);
+
+    const updated = await scheduler.refresh();
+    expect(errors).toEqual([{ providerId: 'antigravity', message: 'unexpected antigravity boom' }]);
+    expect(updated).toHaveLength(2);
+    expect(updated.every((w) => w.providerId === 'claude' && w.state === 'observed')).toBe(true);
+    expect(scheduler.list('claude')).toHaveLength(2);
+  });
+
+  test('persists detected codex:pro plan during refresh() so a subsequent failure keeps 5h not_applicable', async () => {
+    const { repo, rawDir } = createTestRepo();
+    let shouldFail = false;
+
+    const codexReader = new CodexQuotaReader({
+      rawDir,
+      fetchRateLimits: async () => {
+        if (shouldFail) {
+          throw new Error('codex temporary outage');
+        }
+        return {
+          rateLimits: {
+            limitId: 'codex',
+            planType: 'pro',
+            primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: 1796437304 },
+            secondary: { usedPercent: 41, windowDurationMins: 10080, resetsAt: 1796900458 },
+          },
+        };
+      },
+    });
+
+    // Intentionally omit planByProvider.codex so the plan must be learned from read #1
+    const scheduler = new QuotaScheduler({
+      quotaRepo: repo,
+      readers: { codex: codexReader },
+      rawDir,
+    });
+    schedulers.push(scheduler);
+
+    const first = await scheduler.refresh('codex');
+    expect(first.find((w) => w.window === '5h')?.state).toBe('not_applicable');
+    expect(first.find((w) => w.window === '7d')?.usedPct).toBe(41);
+
+    shouldFail = true;
+    const second = await scheduler.refresh('codex');
+    const w5h = second.find((w) => w.window === '5h');
+    const w7d = second.find((w) => w.window === '7d');
+
+    expect(w5h?.plan).toBe('codex:pro');
+    expect(w5h?.state).toBe('not_applicable');
+    expect(w5h?.reason).toBe('plan_window_not_applicable');
+    expect(w5h?.rawRef).toBeNull();
+    expect(w5h?.usedPct).toBeNull();
+
+    expect(w7d?.plan).toBe('codex:pro');
+    expect(w7d?.state).toBe('unavailable');
+    expect(w7d?.reason).toBe('cli_error');
+    expect(w7d?.usedPct).toBeNull();
+    expect(w7d?.lastValid?.usedPct).toBe(41);
+  });
 });
