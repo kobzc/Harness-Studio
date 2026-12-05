@@ -526,4 +526,192 @@ describe('db repositories CRUD & invariants', () => {
     expect(repos.scripts.isQuarantined('git.diff-summary')).toBe(false);
     expect(repos.scripts.listQuarantined()).toEqual([]);
   });
+
+  test('rejects corrupt JSON in JSON columns with column context', () => {
+    const { handle, repos } = setupDb();
+    const project = repos.projects.add({ rootPath: 'C:\\proj\\corrupt', name: 'corrupt' });
+    const task = repos.tasks.create({
+      projectId: project.id,
+      title: 'Corrupt check',
+      baseSha: 'abc123',
+    });
+    const vr = repos.verification.insert({
+      projectId: project.id,
+      taskId: task.id,
+      worktreePath: project.rootPath,
+      result: {
+        headSha: 'abc123',
+        treeStateHash: 'h1',
+        treeStateHashAfter: 'h1',
+        status: 'passed',
+        steps: [],
+        untracked: [],
+        skipped: [],
+        startedAt: '2026-12-04T10:00:00Z',
+        endedAt: '2026-12-04T10:00:01Z',
+      },
+    });
+    repos.scripts.recordRun({
+      scriptId: 'verify.bundle',
+      scriptVersion: '1.0.0',
+      projectId: project.id,
+      args: { fast: true },
+      status: 'ok',
+      wallMs: 10,
+    });
+    repos.settings.set('theme', 'dark');
+    repos.events.append({
+      eventId: '01JEV000000000000000000010',
+      ts: '2026-12-04T10:00:00Z',
+      projectId: project.id,
+      taskId: null,
+      runId: null,
+      turnId: null,
+      providerId: 'codex',
+      origin: 'orchestrator',
+      type: 'turn.completed',
+      causationId: null,
+      depth: 0,
+      payload: { ok: true },
+      rawRef: null,
+    });
+
+    handle.db
+      .prepare('UPDATE tasks SET baseline_changes_json = ? WHERE id = ?')
+      .run('{corrupt', task.id);
+    expect(() => repos.tasks.getById(task.id)).toThrow(/baseline_changes_json/);
+
+    handle.db
+      .prepare('UPDATE verification_runs SET result_json = ? WHERE id = ?')
+      .run('{corrupt', vr.id);
+    expect(() => repos.verification.getById(vr.id)).toThrow(/result_json/);
+
+    handle.db
+      .prepare('UPDATE script_runs SET args_json = ? WHERE script_id = ?')
+      .run('{corrupt', 'verify.bundle');
+    expect(() => repos.scripts.listByScript('verify.bundle')).toThrow(/args_json/);
+
+    handle.db
+      .prepare('UPDATE settings SET value_json = ? WHERE setting_key = ?')
+      .run('{corrupt', 'theme');
+    expect(() => repos.settings.getEntry('theme')).toThrow(/value_json/);
+
+    handle.db
+      .prepare('UPDATE events SET payload_json = ? WHERE event_id = ?')
+      .run('{corrupt', '01JEV000000000000000000010');
+    expect(() => repos.events.listByProject(project.id)).toThrow(/payload_json/);
+
+    handle.db
+      .prepare('UPDATE projects SET allowed_providers_json = ? WHERE id = ?')
+      .run('{corrupt', project.id);
+    expect(() => repos.projects.getById(project.id)).toThrow(/allowed_providers_json/);
+  });
+
+  test('rejects invalid runtime shapes in baseline_changes_json, result_json, and args_json', () => {
+    const { handle, repos } = setupDb();
+    const project = repos.projects.add({ rootPath: 'C:\\proj\\shape', name: 'shape' });
+    const task = repos.tasks.create({
+      projectId: project.id,
+      title: 'Shape check',
+      baseSha: 'abc123',
+    });
+    const vr = repos.verification.insert({
+      projectId: project.id,
+      taskId: task.id,
+      worktreePath: project.rootPath,
+      result: {
+        headSha: 'abc123',
+        treeStateHash: 'h1',
+        treeStateHashAfter: 'h1',
+        status: 'passed',
+        steps: [],
+        untracked: [],
+        skipped: [],
+        startedAt: '2026-12-04T10:00:00Z',
+        endedAt: '2026-12-04T10:00:01Z',
+      },
+    });
+    repos.scripts.recordRun({
+      scriptId: 'verify.bundle',
+      scriptVersion: '1.0.0',
+      projectId: project.id,
+      args: { fast: true },
+      status: 'ok',
+      wallMs: 10,
+    });
+
+    // baseline_changes_json: non-array, non-object element, invalid element shape
+    for (const badBaseline of ['{}', 'null', '[123]', '[null]', '[{"path":"a.ts"}]']) {
+      handle.db
+        .prepare('UPDATE tasks SET baseline_changes_json = ? WHERE id = ?')
+        .run(badBaseline, task.id);
+      expect(() => repos.tasks.getById(task.id)).toThrow(/baseline_changes_json/);
+    }
+
+    // result_json: non-object, array, missing required fields
+    for (const badResult of ['null', '123', '"bad"', '[]', '{}']) {
+      handle.db
+        .prepare('UPDATE verification_runs SET result_json = ? WHERE id = ?')
+        .run(badResult, vr.id);
+      expect(() => repos.verification.getById(vr.id)).toThrow(/result_json/);
+    }
+
+    // args_json: null, array, primitive
+    for (const badArgs of ['null', '[]', '"str"', '42']) {
+      handle.db
+        .prepare('UPDATE script_runs SET args_json = ? WHERE script_id = ?')
+        .run(badArgs, 'verify.bundle');
+      expect(() => repos.scripts.listByScript('verify.bundle')).toThrow(/args_json/);
+    }
+  });
+
+  test('rejects non-JSON-serializable values in SettingsRepo.set and EventsRepo.append', () => {
+    const { repos } = setupDb();
+    const project = repos.projects.add({ rootPath: 'C:\\proj\\ser', name: 'ser' });
+
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+
+    const badValues: unknown[] = [() => {}, Symbol('bad'), undefined, circular];
+
+    for (const bad of badValues) {
+      expect(() => repos.settings.set('bad_key', bad)).toThrow(TypeError);
+      expect(() => repos.settings.set('bad_key', bad)).toThrow(/value_json/);
+
+      expect(() =>
+        repos.events.append({
+          eventId: '01JEV000000000000000000099',
+          ts: '2026-12-04T10:00:00Z',
+          projectId: project.id,
+          taskId: null,
+          runId: null,
+          turnId: null,
+          providerId: 'codex',
+          origin: 'orchestrator',
+          type: 'turn.completed',
+          causationId: null,
+          depth: 0,
+          payload: bad,
+          rawRef: null,
+        }),
+      ).toThrow(TypeError);
+      expect(() =>
+        repos.events.append({
+          eventId: '01JEV000000000000000000099',
+          ts: '2026-12-04T10:00:00Z',
+          projectId: project.id,
+          taskId: null,
+          runId: null,
+          turnId: null,
+          providerId: 'codex',
+          origin: 'orchestrator',
+          type: 'turn.completed',
+          causationId: null,
+          depth: 0,
+          payload: bad,
+          rawRef: null,
+        }),
+      ).toThrow(/payload_json/);
+    }
+  });
 });

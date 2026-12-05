@@ -2,7 +2,13 @@ import { basename } from 'node:path';
 import { type Project, type ProviderId, ProviderIdSchema } from '@hs/protocol';
 import { ulid } from 'ulid';
 import type { DatabaseHandle } from '../sqlite.js';
-import { asString, type DbRow, parseJsonColumn, resolveTimestamp } from './shared.js';
+import {
+  asString,
+  type DbRow,
+  parseJsonColumn,
+  resolveTimestamp,
+  serializeJsonColumn,
+} from './shared.js';
 
 export interface RoutingPolicyRecord {
   projectId: string;
@@ -169,7 +175,13 @@ export class ProjectsRepo {
         `INSERT INTO projects (id, root_path, name, allowed_providers_json, created_at)
          VALUES (?, ?, ?, ?, ?)`,
       )
-      .run(id, rootPath, name, JSON.stringify(allowedProviders), createdAt);
+      .run(
+        id,
+        rootPath,
+        name,
+        serializeJsonColumn(allowedProviders, 'allowed_providers_json'),
+        createdAt,
+      );
 
     return {
       id,
@@ -214,7 +226,7 @@ export class ProjectsRepo {
     const allowedProviders = normalizeAllowedProviders(providers);
     const result = this.handle.db
       .prepare('UPDATE projects SET allowed_providers_json = ? WHERE id = ?')
-      .run(JSON.stringify(allowedProviders), projectId);
+      .run(serializeJsonColumn(allowedProviders, 'allowed_providers_json'), projectId);
 
     if (result.changes === 0) {
       throw new Error(`Project not found: ${projectId}`);

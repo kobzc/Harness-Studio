@@ -5,7 +5,14 @@ import {
   ProviderIdSchema,
 } from '@hs/protocol';
 import type { DatabaseHandle, SQLInputValue } from '../sqlite.js';
-import { asNullableString, asNumber, asString, type DbRow, parseJsonColumn } from './shared.js';
+import {
+  asNullableString,
+  asNumber,
+  asString,
+  type DbRow,
+  parseJsonColumn,
+  serializeJsonColumn,
+} from './shared.js';
 
 export interface ListProjectEventsOptions {
   limit?: number;
@@ -50,8 +57,7 @@ export class EventsRepo {
 
   append<P = unknown>(event: HarnessEvent<P>): HarnessEvent<P> {
     const parsed = HarnessEventSchema.parse(event);
-    const payloadValue = parsed.payload === undefined ? null : parsed.payload;
-    const payloadJson = JSON.stringify(payloadValue);
+    const payloadJson = serializeJsonColumn(parsed.payload, 'payload_json');
 
     this.handle.db
       .prepare(
@@ -78,7 +84,7 @@ export class EventsRepo {
 
     return {
       ...parsed,
-      payload: payloadValue as P,
+      payload: parsed.payload as P,
     };
   }
 

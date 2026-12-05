@@ -6,8 +6,10 @@ import {
   asNumber,
   asString,
   type DbRow,
-  parseJsonColumn,
+  isPlainObject,
+  parseJsonObject,
   resolveTimestamp,
+  serializeJsonColumn,
 } from './shared.js';
 
 export interface ScriptRunRecord {
@@ -45,7 +47,7 @@ function mapScriptRunRow(row: DbRow): ScriptRunRecord {
     scriptVersion: asString(row.script_version, 'script_version'),
     projectId: asNullableString(row.project_id, 'project_id'),
     taskId: asNullableString(row.task_id, 'task_id'),
-    args: parseJsonColumn<Record<string, unknown>>(row.args_json, 'args_json'),
+    args: parseJsonObject(row.args_json, 'args_json'),
     status: asString(row.status, 'status'),
     quarantined: asBooleanInt(row.quarantined, 'quarantined'),
     wallMs: asNumber(row.wall_ms, 'wall_ms'),
@@ -65,6 +67,9 @@ export class ScriptsRepo {
   recordRun(input: RecordScriptRunInput): ScriptRunRecord {
     if (!Number.isFinite(input.wallMs) || input.wallMs < 0) {
       throw new Error(`Invalid wallMs: ${String(input.wallMs)}`);
+    }
+    if (!isPlainObject(input.args)) {
+      throw new Error('Invalid args_json: expected plain object');
     }
     const id = input.id ?? ulid();
     const projectId = input.projectId ?? null;
@@ -86,7 +91,7 @@ export class ScriptsRepo {
         input.scriptVersion,
         projectId,
         taskId,
-        JSON.stringify(input.args),
+        serializeJsonColumn(input.args, 'args_json'),
         input.status,
         quarantined ? 1 : 0,
         input.wallMs,

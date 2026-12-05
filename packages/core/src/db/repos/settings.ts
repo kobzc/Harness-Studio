@@ -1,6 +1,12 @@
 import type { DatabaseHandle } from '../sqlite.js';
 import { AttestationsRepo } from './attestations.js';
-import { asString, type DbRow, parseJsonColumn, resolveTimestamp } from './shared.js';
+import {
+  asString,
+  type DbRow,
+  parseJsonColumn,
+  resolveTimestamp,
+  serializeJsonColumn,
+} from './shared.js';
 
 export { AttestationsRepo };
 
@@ -43,12 +49,9 @@ export class SettingsRepo {
     if (key.trim().length === 0) {
       throw new Error('Setting key must not be empty');
     }
-    if (value === undefined) {
-      throw new Error(`Setting value for '${key}' cannot be undefined`);
-    }
 
     const timestamp = resolveTimestamp(updatedAt);
-    const valueJson = JSON.stringify(value);
+    const valueJson = serializeJsonColumn(value, 'value_json');
 
     this.handle.db
       .prepare(

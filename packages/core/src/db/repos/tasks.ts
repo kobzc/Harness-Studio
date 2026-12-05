@@ -1,13 +1,31 @@
-import { type FileChange, type Task, type TaskClass, TaskClassSchema } from '@hs/protocol';
+import {
+  type FileChange,
+  ProviderIdSchema,
+  type Task,
+  type TaskClass,
+  TaskClassSchema,
+} from '@hs/protocol';
 import { ulid } from 'ulid';
 import type { DatabaseHandle } from '../sqlite.js';
 import {
   asNullableString,
   asString,
   type DbRow,
-  parseJsonColumn,
+  isPlainObject,
+  parseEnumValue,
+  parseJsonArray,
   resolveTimestamp,
+  serializeJsonColumn,
 } from './shared.js';
+
+const FILE_CHANGE_KINDS = [
+  'modified',
+  'added',
+  'deleted',
+  'renamed',
+  'untracked',
+  'conflicted',
+] as const;
 
 export const TASK_TRANSITION_ACTORS = ['user', 'core'] as const;
 export type TaskTransitionActor = (typeof TASK_TRANSITION_ACTORS)[number];
@@ -43,6 +61,50 @@ export interface UpdateTaskStatusInput {
   at?: string;
 }
 
+function parseNullableFiniteNumber(value: unknown, label: string): number | null {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Invalid ${label}: expected finite number | null`);
+  }
+  return value;
+}
+
+function parseBaselineChanges(raw: unknown[]): FileChange[] {
+  return raw.map((item, index) => {
+    if (!isPlainObject(item)) {
+      throw new Error(`Invalid baseline_changes_json[${index}]: expected object`);
+    }
+    if (typeof item.path !== 'string') {
+      throw new Error(`Invalid baseline_changes_json[${index}].path: expected string`);
+    }
+    if (item.origPath !== undefined && typeof item.origPath !== 'string') {
+      throw new Error(`Invalid baseline_changes_json[${index}].origPath: expected string`);
+    }
+    const kind = parseEnumValue(item.kind, FILE_CHANGE_KINDS, 'baseline_changes_json.kind');
+    const added = parseNullableFiniteNumber(item.added, `baseline_changes_json[${index}].added`);
+    const removed = parseNullableFiniteNumber(
+      item.removed,
+      `baseline_changes_json[${index}].removed`,
+    );
+
+    const entry: FileChange = {
+      path: item.path,
+      kind,
+      added,
+      removed,
+    };
+    if (item.origPath !== undefined) {
+      entry.origPath = item.origPath;
+    }
+    if (item.lastAgent !== undefined) {
+      entry.lastAgent = item.lastAgent === null ? null : ProviderIdSchema.parse(item.lastAgent);
+    }
+    return entry;
+  });
+}
+
 function mapTaskRow(row: DbRow): Task {
   const rawClass = asNullableString(row.class, 'class');
   return {
@@ -53,9 +115,8 @@ function mapTaskRow(row: DbRow): Task {
     status: asString(row.status, 'status'),
     specRef: asNullableString(row.spec_ref, 'spec_ref'),
     baseSha: asString(row.base_sha, 'base_sha'),
-    baselineChanges: parseJsonColumn<FileChange[]>(
-      row.baseline_changes_json,
-      'baseline_changes_json',
+    baselineChanges: parseBaselineChanges(
+      parseJsonArray(row.baseline_changes_json, 'baseline_changes_json'),
     ),
     createdAt: asString(row.created_at, 'created_at'),
     updatedAt: asString(row.updated_at, 'updated_at'),
@@ -112,7 +173,7 @@ export class TasksRepo {
           status,
           specRef,
           input.baseSha,
-          JSON.stringify(baselineChanges),
+          serializeJsonColumn(baselineChanges, 'baseline_changes_json'),
           createdAt,
           createdAt,
         );
