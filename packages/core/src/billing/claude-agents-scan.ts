@@ -32,10 +32,15 @@ export interface ClaudeAgentsScanResult {
   readonly warnings: readonly string[];
 }
 
-function parseYamlScalar(rawValue: string): string | null {
+interface ParsedYamlScalar {
+  readonly value: string | null;
+  readonly warning: string | null;
+}
+
+function parseYamlScalar(rawValue: string, key: string, fileName: string): ParsedYamlScalar {
   const trimmed = rawValue.trim();
   if (trimmed.length === 0) {
-    return null;
+    return { value: null, warning: null };
   }
 
   const quote = trimmed[0];
@@ -52,10 +57,13 @@ function parseYamlScalar(rawValue: string): string | null {
       }
     }
     if (end === -1) {
-      return null;
+      return {
+        value: null,
+        warning: `Malformed YAML scalar for "${key}" in ${fileName}: unclosed ${quote} quote`,
+      };
     }
     const inner = trimmed.slice(1, end).trim();
-    return inner.length > 0 ? inner : null;
+    return { value: inner.length > 0 ? inner : null, warning: null };
   }
 
   // Strip unquoted YAML inline comments (` # ...` or `\t# ...`).
@@ -68,9 +76,9 @@ function parseYamlScalar(rawValue: string): string | null {
   }
 
   if (unquoted.length === 0 || unquoted === '~' || unquoted.toLowerCase() === 'null') {
-    return null;
+    return { value: null, warning: null };
   }
-  return unquoted;
+  return { value: unquoted, warning: null };
 }
 
 interface FrontmatterParseResult {
@@ -105,6 +113,7 @@ function parseFrontmatter(content: string, fileName: string): FrontmatterParseRe
   }
 
   const fields: Record<string, string | null> = {};
+  const scalarWarnings: string[] = [];
   for (let i = 1; i < closingIndex; i += 1) {
     const line = lines[i] ?? '';
     const trimmed = line.trim();
@@ -122,11 +131,18 @@ function parseFrontmatter(content: string, fileName: string): FrontmatterParseRe
     const key = line.slice(0, colonIdx).trim().toLowerCase();
     const rawValue = line.slice(colonIdx + 1);
     if (key === 'name' || key === 'model') {
-      fields[key] = parseYamlScalar(rawValue);
+      const scalar = parseYamlScalar(rawValue, key, fileName);
+      fields[key] = scalar.value;
+      if (scalar.warning !== null) {
+        scalarWarnings.push(scalar.warning);
+      }
     }
   }
 
-  return { fields, warning: null };
+  return {
+    fields,
+    warning: scalarWarnings.length > 0 ? scalarWarnings.join('; ') : null,
+  };
 }
 
 /**

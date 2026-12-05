@@ -154,11 +154,16 @@ describe('billing/claude-agents-scan', () => {
       ['---', 'name: empty-model', 'model: ""', '---'].join('\n'),
       'utf8',
     );
+    writeFileSync(
+      join(agentsDir, 'unclosed-quote.md'),
+      ['---', 'name: unclosed-quote', 'model: "fable', '---'].join('\n'),
+      'utf8',
+    );
 
     const result = scanClaudeAgentModels(root);
 
     expect(result.exists).toBe(true);
-    expect(result.agents).toHaveLength(3);
+    expect(result.agents).toHaveLength(4);
     expect(result.models).toEqual([]);
     expect(result.fableAgents).toEqual([]);
 
@@ -169,6 +174,11 @@ describe('billing/claude-agents-scan', () => {
     const unclosed = result.agents.find((entry) => entry.fileName === 'unclosed.md');
     expect(unclosed?.model).toBeNull();
     expect(unclosed?.warning).toBeTruthy();
-    expect(result.warnings.length).toBeGreaterThanOrEqual(1);
+
+    const unclosedQuote = result.agents.find((entry) => entry.fileName === 'unclosed-quote.md');
+    expect(unclosedQuote?.model).toBeNull();
+    expect(unclosedQuote?.warning).toMatch(/unclosed/i);
+
+    expect(result.warnings).toHaveLength(2);
   });
 });

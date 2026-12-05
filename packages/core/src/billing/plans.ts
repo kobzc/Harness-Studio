@@ -179,7 +179,7 @@ export function normalizeModelId(provider: ProviderId, rawModel: string): string
     return CLAUDE_ALIASES[lowered] ?? lowered;
   }
   if (provider === 'antigravity') {
-    return ANTIGRAVITY_ALIASES[lowered] ?? trimmed;
+    return ANTIGRAVITY_ALIASES[lowered] ?? lowered;
   }
   return CODEX_ALIASES[lowered] ?? lowered;
 }

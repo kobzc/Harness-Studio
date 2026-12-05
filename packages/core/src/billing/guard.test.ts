@@ -478,14 +478,67 @@ describe('billing/guard (Gate M0 Condition #2 — effectiveModel & serviceTier)'
       expect(standardTier.reason).toBeNull();
     }
 
-    // Omitting serviceTier on default-priority Codex models allows routing check but emits advisory warning
-    const omitted = checkCoverage({
+    // Omitting serviceTier on default-priority Codex models allows routing check (checkCoverage)
+    // with advisory warning, but fails closed in checkDispatch unless explicitly confirmed or overridden
+    for (const model of ['gpt-6.1-terra', 'gpt-6.2-astra']) {
+      const covOmitted = checkCoverage({
+        provider: 'codex',
+        plan: 'codex:team',
+        model,
+      });
+      expect(covOmitted.ok).toBe(true);
+      expect(covOmitted.warnings.some((w) => w.code === 'codex_default_priority_model')).toBe(true);
+
+      const dispatchOmitted = checkDispatch({
+        provider: 'codex',
+        plan: 'codex:team',
+        model,
+        now: NOW,
+      });
+      expect(dispatchOmitted.ok).toBe(false);
+      expect(dispatchOmitted.reason).toBe('service_tier_requires_confirmation');
+      expect(dispatchOmitted.violations[0]?.details).toMatchObject({ model });
+
+      const dispatchConfirmed = checkDispatch({
+        provider: 'codex',
+        plan: 'codex:team',
+        model,
+        confirmedServiceTier: true,
+        now: NOW,
+      });
+      expect(dispatchConfirmed.ok).toBe(true);
+      expect(dispatchConfirmed.reason).toBeNull();
+    }
+
+    // Effective model triggering default-priority reports the actual effective model in warning & violation details
+    const covEffectivePriority = checkCoverage({
       provider: 'codex',
       plan: 'codex:team',
+      model: 'gpt-6.2-sol',
+      effectiveModel: 'gpt-6.1-terra',
+      allowModelFallback: true,
+    });
+    expect(covEffectivePriority.ok).toBe(true);
+    expect(covEffectivePriority.warnings).toContainEqual(
+      expect.objectContaining({
+        code: 'codex_default_priority_model',
+        details: expect.objectContaining({ model: 'gpt-6.1-terra' }),
+      }),
+    );
+
+    const dispatchEffectivePriority = checkDispatch({
+      provider: 'codex',
+      plan: 'codex:team',
+      model: 'gpt-6.2-sol',
+      effectiveModel: 'gpt-6.1-terra',
+      allowModelFallback: true,
+      now: NOW,
+    });
+    expect(dispatchEffectivePriority.ok).toBe(false);
+    expect(dispatchEffectivePriority.reason).toBe('service_tier_requires_confirmation');
+    expect(dispatchEffectivePriority.violations[0]?.details).toMatchObject({
       model: 'gpt-6.1-terra',
     });
-    expect(omitted.ok).toBe(true);
-    expect(omitted.warnings.some((w) => w.code === 'codex_default_priority_model')).toBe(true);
   });
 
   test('blocks fast/ultrafast and unknown/indeterminate serviceTier values', () => {
@@ -620,6 +673,79 @@ describe('billing/guard (Gate M0 Condition #2 — effectiveModel & serviceTier)'
     });
     expect(futureDate.ok).toBe(false);
     expect(futureDate.reason).toBe('overages_not_attested');
+  });
+
+  test('fails closed in checkDispatch when .claude/agents scan emits warnings (malformed frontmatter, unclosed quote, unreadable dir)', () => {
+    // Plain markdown without frontmatter emits zero warnings and remains allowed
+    const plainProject = createTempProjectWithAgent(
+      'README.md',
+      '# Agent notes without YAML frontmatter\n',
+    );
+    const plainRes = checkDispatch({
+      provider: 'claude',
+      plan: 'claude:pro',
+      model: 'claude-sonnet-5-5',
+      projectRoot: plainProject,
+      attestations: [VALID_CLAUDE_ATTESTATION],
+      now: NOW,
+    });
+    expect(plainRes.ok).toBe(true);
+    expect(plainRes.reason).toBeNull();
+
+    // Unclosed frontmatter -> blocks checkDispatch with coverage_unknown
+    const unclosedFrontmatterProject = createTempProjectWithAgent(
+      'broken.md',
+      ['---', 'name: broken', 'model: fable', '# missing closing delimiter'].join('\n'),
+    );
+    const unclosedRes = checkDispatch({
+      provider: 'claude',
+      plan: 'claude:pro',
+      model: 'claude-sonnet-5-5',
+      projectRoot: unclosedFrontmatterProject,
+      attestations: [VALID_CLAUDE_ATTESTATION],
+      now: NOW,
+    });
+    expect(unclosedRes.ok).toBe(false);
+    expect(unclosedRes.reason).toBe('coverage_unknown');
+
+    // Unclosed quote in model scalar -> blocks checkDispatch with coverage_unknown
+    const unclosedQuoteProject = createTempProjectWithAgent(
+      'quoted.md',
+      ['---', 'name: quoted', 'model: "fable', '---'].join('\n'),
+    );
+    const quotedRes = checkDispatch({
+      provider: 'claude',
+      plan: 'claude:pro',
+      model: 'claude-sonnet-5-5',
+      projectRoot: unclosedQuoteProject,
+      attestations: [VALID_CLAUDE_ATTESTATION],
+      now: NOW,
+    });
+    expect(quotedRes.ok).toBe(false);
+    expect(quotedRes.reason).toBe('coverage_unknown');
+
+    // Unreadable `.claude/agents` path (regular file instead of directory -> ENOTDIR warning)
+    const unreadableRoot = mkdtempSync(join(tmpdir(), 'hs-guard-enotdir-'));
+    tempDirs.push(unreadableRoot);
+    mkdirSync(join(unreadableRoot, '.claude'), { recursive: true });
+    writeFileSync(join(unreadableRoot, '.claude', 'agents'), 'not a directory', 'utf8');
+    const unreadableRes = checkDispatch({
+      provider: 'claude',
+      plan: 'claude:pro',
+      model: 'claude-sonnet-5-5',
+      projectRoot: unreadableRoot,
+      attestations: [VALID_CLAUDE_ATTESTATION],
+      now: NOW,
+    });
+    expect(unreadableRes.ok).toBe(false);
+    expect(unreadableRes.reason).toBe('coverage_unknown');
+  });
+
+  test('normalizes unknown model IDs to trimmed lowercase consistently across all providers', () => {
+    expect(normalizeModelId('codex', '  GPT-99-Custom  ')).toBe('gpt-99-custom');
+    expect(normalizeModelId('claude', '  Claude-Custom-9  ')).toBe('claude-custom-9');
+    expect(normalizeModelId('antigravity', '  Gemini-99-Unknown  ')).toBe('gemini-99-unknown');
+    expect(normalizeModelId('antigravity', 'orchestrator')).toBe('Orchestrator');
   });
 
   test('re-exports billing guard public API from @hs/core index', () => {

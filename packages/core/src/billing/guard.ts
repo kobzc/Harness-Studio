@@ -106,6 +106,23 @@ export interface BillingGuardResult {
 
 const SAFE_INCLUDED_SERVICE_TIERS = new Set(['default', 'standard', 'flex']);
 
+function findCodexDefaultPriorityModel(
+  provider: ProviderId,
+  normalizedModel: string,
+  normalizedEffectiveModel: string | null,
+): string | null {
+  if (
+    normalizedEffectiveModel !== null &&
+    isCodexDefaultPriorityModel(provider, normalizedEffectiveModel)
+  ) {
+    return normalizedEffectiveModel;
+  }
+  if (isCodexDefaultPriorityModel(provider, normalizedModel)) {
+    return normalizedModel;
+  }
+  return null;
+}
+
 function evaluateSingleModelCoverage(
   provider: ProviderId,
   plan: PlanId,
@@ -387,16 +404,19 @@ export function checkCoverage(input: CoverageCheckInput): BillingGuardResult {
         details: { provider, plan, model: normalizedModel, serviceTier: input.serviceTier },
       });
     }
-  } else if (
-    isCodexDefaultPriorityModel(provider, normalizedModel) ||
-    (normalizedEffectiveModel !== null &&
-      isCodexDefaultPriorityModel(provider, normalizedEffectiveModel))
-  ) {
-    warnings.push({
-      code: 'codex_default_priority_model',
-      message: `Codex model "${normalizedModel}" reports defaultServiceTier: "priority" in CLI 0.173.0; adapter must force standard/default serviceTier unless priority is explicitly confirmed`,
-      details: { provider, plan, model: normalizedModel },
-    });
+  } else {
+    const defaultPriorityModel = findCodexDefaultPriorityModel(
+      provider,
+      normalizedModel,
+      normalizedEffectiveModel,
+    );
+    if (defaultPriorityModel !== null) {
+      warnings.push({
+        code: 'codex_default_priority_model',
+        message: `Codex model "${defaultPriorityModel}" reports defaultServiceTier: "priority" in CLI 0.173.0; adapter must force standard/default serviceTier unless priority is explicitly confirmed`,
+        details: { provider, plan, model: defaultPriorityModel },
+      });
+    }
   }
 
   return buildResult(
@@ -419,7 +439,47 @@ export function checkDispatch(input: DispatchCheckInput): BillingGuardResult {
   const warnings: BillingGuardWarning[] = [...base.warnings];
   const allowAdditionalBilling = input.allowAdditionalBilling === true;
 
-  // 1. Validate 30-day manual billing attestations (Antigravity overages + Claude usage credits off).
+  // 1. Fail closed when Codex default-priority model omits explicit serviceTier at dispatch time.
+  if (input.serviceTier == null && !allowAdditionalBilling && input.confirmedServiceTier !== true) {
+    const defaultPriorityModel = findCodexDefaultPriorityModel(
+      input.provider,
+      base.normalizedModel,
+      base.normalizedEffectiveModel,
+    );
+    if (defaultPriorityModel !== null) {
+      violations.push({
+        reason: 'service_tier_requires_confirmation',
+        message: `Codex model "${defaultPriorityModel}" defaults to "priority" service tier; specify an explicit safe serviceTier ("standard"/"default") or confirm priority dispatch`,
+        details: {
+          provider: input.provider,
+          plan: input.plan,
+          model: defaultPriorityModel,
+          defaultServiceTier: 'priority',
+        },
+      });
+    }
+  }
+
+  // 2. Fail closed when `.claude/agents/*.md` scan failed or encountered malformed frontmatter.
+  if (
+    input.provider === 'claude' &&
+    !allowAdditionalBilling &&
+    base.scannedClaudeAgents !== undefined &&
+    base.scannedClaudeAgents.warnings.length > 0
+  ) {
+    violations.push({
+      reason: 'coverage_unknown',
+      message: `Cannot reliably verify .claude/agents/*.md for ${input.provider} (${input.plan}): ${base.scannedClaudeAgents.warnings.join('; ')}`,
+      details: {
+        provider: input.provider,
+        plan: input.plan,
+        agentsDir: base.scannedClaudeAgents.agentsDir,
+        warnings: base.scannedClaudeAgents.warnings,
+      },
+    });
+  }
+
+  // 3. Validate 30-day manual billing attestations (Antigravity overages + Claude usage credits off).
   if (!allowAdditionalBilling) {
     const attestationResult = checkProviderAttestations(input.provider, input.attestations, {
       plan: input.plan,
@@ -440,7 +500,7 @@ export function checkDispatch(input: DispatchCheckInput): BillingGuardResult {
     }
   }
 
-  // 2. Validate explicit route-level human confirmation when required (e.g. EXC / opus xhigh).
+  // 4. Validate explicit route-level human confirmation when required (e.g. EXC / opus xhigh).
   if (input.requiresConfirmation === true && input.confirmedDispatch !== true) {
     violations.push({
       reason: 'dispatch_requires_confirmation',
