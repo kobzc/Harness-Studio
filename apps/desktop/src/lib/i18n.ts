@@ -92,6 +92,35 @@ export const EN_MESSAGES: MessageCatalog = {
   'overview.projectCardTitle': 'Active Workspace',
   'overview.quickNavTitle': 'Workspaces & Modules',
   'overview.noActiveProject': 'No active project selected yet.',
+  'overview.quotaSectionTitle': 'Quota Radar',
+  'overview.quotaRefreshAll': 'Refresh quotas',
+  'overview.quotaRefreshing': 'Refreshing...',
+  'overview.quotaRefreshProvider': 'Refresh quota for',
+  'overview.quotaEmpty': 'No readings available yet.',
+  'overview.quotaRawRef': 'Raw ref',
+  'overview.attestationsTitle': 'Billing Safety Attestations',
+  'overview.attestationsSubtitle':
+    'Manual safeguards required before running paid harnesses (renewed every 30 days).',
+  'overview.attestation.valid': 'Valid',
+  'overview.attestation.expired': 'Expired',
+  'overview.attestation.pending': 'Pending',
+  'overview.attestation.confirm': 'Confirm',
+  'overview.attestation.renew': 'Renew',
+  'overview.attestation.revoke': 'Revoke',
+  'overview.attestation.saving': 'Saving...',
+  'overview.attestation.expiresToday': 'expires today',
+  'overview.attestation.daysRemaining': 'days remaining',
+  'overview.attestation.dayRemaining': 'day remaining',
+  'overview.attestation.expiredLabel': 'Renewal required (30-day TTL elapsed)',
+  'overview.attestation.pendingLabel': 'Not confirmed yet',
+  'overview.attestation.agyOveragesTitle': 'AI Credit Overages = Never',
+  'overview.attestation.agyOveragesDesc':
+    'Confirms Google AI Credit Overages is set to Never in account settings (renew every 30 days).',
+  'overview.attestation.claudeCreditsTitle': 'Extra Usage / usage credits off',
+  'overview.attestation.claudeCreditsDesc':
+    'Confirms Anthropic Extra Usage / usage credits are disabled for this subscription (renew every 30 days).',
+  'overview.attestation.disclaimer':
+    'Note: quota pool separation between Gemini Web and Antigravity is observed empirically, with no contractual guarantee.',
 };
 
 export const PT_BR_MESSAGES: Partial<MessageCatalog> = {
@@ -181,6 +210,35 @@ export const PT_BR_MESSAGES: Partial<MessageCatalog> = {
   'overview.projectCardTitle': 'Workspace Ativo',
   'overview.quickNavTitle': 'Módulos do Studio',
   'overview.noActiveProject': 'Nenhum projeto ativo selecionado ainda.',
+  'overview.quotaSectionTitle': 'Radar de Cotas',
+  'overview.quotaRefreshAll': 'Atualizar cotas',
+  'overview.quotaRefreshing': 'Atualizando...',
+  'overview.quotaRefreshProvider': 'Atualizar cota de',
+  'overview.quotaEmpty': 'Nenhuma leitura disponível ainda.',
+  'overview.quotaRawRef': 'Ref. raw',
+  'overview.attestationsTitle': 'Atestações de Segurança de Cobrança',
+  'overview.attestationsSubtitle':
+    'Confirmações manuais obrigatórias para evitar cobranças extras (renovadas a cada 30 dias).',
+  'overview.attestation.valid': 'Válido',
+  'overview.attestation.expired': 'Expirado',
+  'overview.attestation.pending': 'Pendente',
+  'overview.attestation.confirm': 'Confirmar',
+  'overview.attestation.renew': 'Renovar',
+  'overview.attestation.revoke': 'Revogar',
+  'overview.attestation.saving': 'Salvando...',
+  'overview.attestation.expiresToday': 'expira hoje',
+  'overview.attestation.daysRemaining': 'dias restantes',
+  'overview.attestation.dayRemaining': 'dia restante',
+  'overview.attestation.expiredLabel': 'Renovação necessária (TTL de 30 dias expirado)',
+  'overview.attestation.pendingLabel': 'Ainda não confirmado',
+  'overview.attestation.agyOveragesTitle': 'AI Credit Overages = Never',
+  'overview.attestation.agyOveragesDesc':
+    'Confirma que Google AI Credit Overages está configurado como Never na conta (renovar a cada 30 dias).',
+  'overview.attestation.claudeCreditsTitle': 'Extra Usage / créditos adicionais desligados',
+  'overview.attestation.claudeCreditsDesc':
+    'Confirma que Extra Usage / usage credits da Anthropic estão desativados nesta assinatura (renovar a cada 30 dias).',
+  'overview.attestation.disclaimer':
+    'Nota: a separação entre o pool do Gemini Web e o do Antigravity é observada empiricamente, sem garantia contratual.',
 };
 
 export function translateWithCatalogs(
