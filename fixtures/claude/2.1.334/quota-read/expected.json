@@ -1,0 +1,28 @@
+{
+  "turns": [],
+  "totals": {
+    "input": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": null
+  },
+  "oracle": "result.modelUsage (empty {}; local_command=\"usage\", num_turns=0) + usage_report.rate_limits",
+  "quota": {
+    "limits": [
+      {
+        "kind": "session",
+        "group": "session",
+        "percent": 89,
+        "resetsAt": "2026-12-05T00:39:59.931254+00:00"
+      },
+      {
+        "kind": "weekly_all",
+        "group": "weekly",
+        "percent": 10,
+        "resetsAt": "2026-12-11T19:59:59.931276+00:00"
+      }
+    ],
+    "extraUsageEnabled": false
+  }
+}

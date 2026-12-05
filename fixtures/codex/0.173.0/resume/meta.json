@@ -1,0 +1,13 @@
+{
+  "provider": "codex",
+  "cliVersion": "0.173.0",
+  "runtimeId": "codex-appserver",
+  "scenario": "resume",
+  "recordedAt": "2026-12-04T21:33:00.520Z",
+  "argv": [
+    "codex",
+    "app-server",
+    "--stdio"
+  ],
+  "notes": "Codex M0 P7 mid-turn process kill + thread/resume across 5 reps; all resumed turns interrupted before tokenUsage emission"
+}

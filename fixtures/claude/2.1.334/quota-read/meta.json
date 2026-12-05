@@ -1,0 +1,22 @@
+{
+  "provider": "claude",
+  "cliVersion": "2.1.334",
+  "runtimeId": "claude-streamjson",
+  "scenario": "quota-read",
+  "recordedAt": "2026-12-04T22:00:08.758Z",
+  "argv": [
+    "-p",
+    "/usage",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--restricted",
+    "--permission-mode",
+    "plan",
+    "--tools",
+    "Read,Grep,Glob",
+    "--model",
+    "haiku"
+  ],
+  "notes": "Claude Code M0 C-P6 -p /usage in json and stream-json formats; num_turns=0 with usage_report.rate_limits and zero modelUsage"
+}

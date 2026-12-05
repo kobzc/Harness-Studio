@@ -1,0 +1,21 @@
+{
+  "turns": [
+    {
+      "turnId": "00000000-0000-4000-8000-000000000003",
+      "model": "gpt-6-luna",
+      "input": 27747,
+      "cacheRead": 13184,
+      "cacheWrite": 0,
+      "output": 108,
+      "reasoning": 0
+    }
+  ],
+  "totals": {
+    "input": 27747,
+    "cacheRead": 13184,
+    "cacheWrite": 0,
+    "output": 108,
+    "reasoning": 0
+  },
+  "oracle": "thread/tokenUsage/updated.params.tokenUsage.total"
+}

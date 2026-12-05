@@ -1,0 +1,22 @@
+{
+  "provider": "claude",
+  "cliVersion": "2.1.334",
+  "runtimeId": "claude-streamjson",
+  "scenario": "single-turn",
+  "recordedAt": "2026-12-04T21:59:39.013Z",
+  "argv": [
+    "-p",
+    "Liste os arquivos .ts; nao altere nada",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--restricted",
+    "--permission-mode",
+    "plan",
+    "--tools",
+    "Read,Grep,Glob",
+    "--model",
+    "haiku"
+  ],
+  "notes": "Claude Code M0 C-P1 read-only single turn (--restricted --permission-mode plan --tools Read,Grep,Glob --model haiku; executed on claude-sonnet-5-5)"
+}

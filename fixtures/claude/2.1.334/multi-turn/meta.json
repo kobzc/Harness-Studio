@@ -1,0 +1,23 @@
+{
+  "provider": "claude",
+  "cliVersion": "2.1.334",
+  "runtimeId": "claude-streamjson",
+  "scenario": "multi-turn",
+  "recordedAt": "2026-12-04T21:59:49.888Z",
+  "argv": [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--input-format",
+    "stream-json",
+    "--restricted",
+    "--permission-mode",
+    "plan",
+    "--tools",
+    "Read,Grep,Glob",
+    "--model",
+    "haiku"
+  ],
+  "notes": "Claude Code M0 C-P2 two-turn stream-json session; result.modelUsage is cumulative while result.model_usage_since_last_result is per-turn delta"
+}

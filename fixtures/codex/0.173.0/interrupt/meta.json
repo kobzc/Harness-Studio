@@ -1,0 +1,13 @@
+{
+  "provider": "codex",
+  "cliVersion": "0.173.0",
+  "runtimeId": "codex-appserver",
+  "scenario": "interrupt",
+  "recordedAt": "2026-12-04T21:29:37.043Z",
+  "argv": [
+    "codex",
+    "app-server",
+    "--stdio"
+  ],
+  "notes": "Codex M0 P6 turn/interrupt during command setup; completed with status=interrupted (107 ms) before tokenUsage emission"
+}

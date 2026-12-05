@@ -1,0 +1,23 @@
+{
+  "provider": "claude",
+  "cliVersion": "2.1.334",
+  "runtimeId": "claude-streamjson",
+  "scenario": "interrupt",
+  "recordedAt": "2026-12-04T21:59:59.995Z",
+  "argv": [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--input-format",
+    "stream-json",
+    "--restricted",
+    "--permission-mode",
+    "plan",
+    "--tools",
+    "Read,Grep,Glob",
+    "--model",
+    "haiku"
+  ],
+  "notes": "Claude Code M0 C-P4 control_request interrupt; aborted in 933 ms with subtype=error_during_execution and zero modelUsage"
+}

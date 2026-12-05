@@ -1,0 +1,11 @@
+{
+  "turns": [],
+  "totals": {
+    "input": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": null
+  },
+  "oracle": "result.modelUsage (empty {}; subtype=\"error_during_execution\", terminal_reason=\"aborted_streaming\")"
+}

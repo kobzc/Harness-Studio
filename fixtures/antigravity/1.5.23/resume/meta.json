@@ -1,0 +1,25 @@
+{
+  "provider": "antigravity",
+  "cliVersion": "1.5.23",
+  "runtimeId": "agy-headless",
+  "scenario": "resume",
+  "recordedAt": "2026-12-04T21:44:35.408Z",
+  "argv": [
+    "-p",
+    "Reply with ONLY the word RESUMED_OK.",
+    "--model",
+    "gemini-4-hydrogen",
+    "--effort",
+    "low",
+    "--mode",
+    "plan",
+    "--sandbox",
+    "--conversation",
+    "00000000-0000-4000-8000-000000000001",
+    "--output-format",
+    "stream-json",
+    "--print-timeout",
+    "90s"
+  ],
+  "notes": "Antigravity M0 P4 two-invocation --conversation resume; result.usage remains cumulative across resumed invocation"
+}

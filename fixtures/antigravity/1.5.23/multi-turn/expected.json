@@ -1,0 +1,30 @@
+{
+  "turns": [
+    {
+      "turnId": "turn-1",
+      "model": "gemini-4-hydrogen",
+      "input": 18187,
+      "cacheRead": 22994,
+      "cacheWrite": 0,
+      "output": 678,
+      "reasoning": 326
+    },
+    {
+      "turnId": "turn-2",
+      "model": "gemini-4-hydrogen",
+      "input": 3029,
+      "cacheRead": 12040,
+      "cacheWrite": 0,
+      "output": 45,
+      "reasoning": 42
+    }
+  ],
+  "totals": {
+    "input": 21216,
+    "cacheRead": 35034,
+    "cacheWrite": 0,
+    "output": 723,
+    "reasoning": 368
+  },
+  "oracle": "result.usage (cumulative across turns; turn 2 delta = result[2].usage - result[1].usage)"
+}

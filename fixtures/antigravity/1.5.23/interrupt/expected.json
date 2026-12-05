@@ -1,0 +1,11 @@
+{
+  "turns": [],
+  "totals": {
+    "input": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": null
+  },
+  "oracle": "session/prompt result stopReason=\"cancelled\" (no promptResult.usage; session/update usage_update.used=0)"
+}

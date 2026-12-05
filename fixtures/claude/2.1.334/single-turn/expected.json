@@ -1,0 +1,22 @@
+{
+  "turns": [
+    {
+      "turnId": "00000000-0000-4000-8000-000000000007",
+      "model": "claude-sonnet-5-5",
+      "isSubagent": true,
+      "input": 4,
+      "cacheRead": 15652,
+      "cacheWrite": 4226,
+      "output": 147,
+      "reasoning": 0
+    }
+  ],
+  "totals": {
+    "input": 4,
+    "cacheRead": 15652,
+    "cacheWrite": 4226,
+    "output": 147,
+    "reasoning": 0
+  },
+  "oracle": "result.modelUsage[\"claude-sonnet-5-5\"]"
+}

@@ -1,0 +1,352 @@
+import type { Capability, CapabilityKey } from './capability.js';
+import type { HarnessEvent } from './events.js';
+import type { ProviderId, RuntimeId, TaskClass } from './ids.js';
+import type { QuotaWindow } from './quota.js';
+import type { RoutingPolicy } from './routing.js';
+
+export interface Project {
+  id: string;
+  rootPath: string;
+  name: string;
+  allowedProviders: ProviderId[];
+  createdAt: string;
+}
+
+export interface CapabilityRow extends Capability {
+  providerId: ProviderId;
+  runtimeId: RuntimeId;
+  name: CapabilityKey;
+}
+
+export interface AttestationRow {
+  provider: ProviderId;
+  name: string;
+  value: boolean;
+  attestedAt: string;
+}
+
+export type FileChangeKind =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'renamed'
+  | 'untracked'
+  | 'conflicted';
+
+export interface FileChange {
+  path: string;
+  origPath?: string;
+  kind: FileChangeKind;
+  added: number | null;
+  removed: number | null;
+  lastAgent?: ProviderId | null;
+}
+
+export interface WorktreeInfo {
+  path: string;
+  headSha: string | null;
+  branch: string | null;
+  isMain: boolean;
+  bare?: boolean;
+  detached?: boolean;
+  locked?: boolean;
+  prunable?: boolean;
+}
+
+export type SpecEvidenceStatus = 'done_verified' | 'done_unverified' | 'pending' | 'verified_stale';
+
+export interface SpecEvidence {
+  runId: string;
+  headSha: string;
+  at: string;
+}
+
+export interface SpecItemStatus {
+  id: string;
+  text: string;
+  checked: boolean;
+  file: string;
+  line: number;
+  idStable: boolean;
+  status: SpecEvidenceStatus;
+  evidence?: SpecEvidence;
+}
+
+export interface Task {
+  id: string;
+  projectId: string;
+  title: string;
+  class: TaskClass | null;
+  status: string;
+  specRef: string | null;
+  baseSha: string;
+  baselineChanges: FileChange[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ScriptTriggerPolicy = 'manual' | 'event' | 'n0';
+
+export interface ScriptInfo {
+  id: string;
+  version: string;
+  description?: string;
+  effects: {
+    readOnly: boolean;
+    writePaths: string[];
+  };
+  limits: {
+    timeoutS: number;
+    maxStdoutKb: number;
+  };
+  policy: ScriptTriggerPolicy[];
+}
+
+export interface ScriptRunResult<T = unknown> {
+  runId: string;
+  scriptId: string;
+  scriptVersion: string;
+  status: 'ok' | 'error' | 'timeout' | 'quarantined';
+  quarantined: boolean;
+  wallMs: number;
+  output?: T;
+  error?: string;
+  rawRef: string | null;
+}
+
+export type VerifyStatus = 'passed' | 'failed' | 'stale' | 'error';
+export type VerifyStepStatus = 'passed' | 'failed' | 'timeout' | 'skipped';
+
+export interface VerifyStepResult {
+  id: string;
+  status: VerifyStepStatus;
+  exitCode: number | null;
+  ms: number;
+  tail: string;
+  rawRef: string;
+}
+
+export interface VerifyResult {
+  headSha: string;
+  treeStateHash: string;
+  treeStateHashAfter: string;
+  status: VerifyStatus;
+  steps: VerifyStepResult[];
+  untracked: string[];
+  skipped: Array<{ step: string; name: string }>;
+  junitTotals?: {
+    tests: number;
+    failures: number;
+    errors: number;
+    skipped: number;
+  };
+  startedAt: string;
+  endedAt: string;
+}
+
+export type ChatIntent =
+  | 'quota'
+  | 'changes'
+  | 'validated'
+  | 'pending'
+  | 'last_task'
+  | 'errors'
+  | 'unknown';
+
+export interface ChatAnswerBlock {
+  kind: 'table' | 'list' | 'text' | 'link';
+  data: unknown;
+}
+
+export interface ChatAnswer {
+  intent: ChatIntent;
+  title: string;
+  blocks: ChatAnswerBlock[];
+  asOf: string;
+  sources: string[];
+}
+
+/** v0.1 JSON-RPC method contract map (D.3). */
+export interface RpcMethods {
+  'core.hello': {
+    params: { token: string; client: string; protocolVersion: 1 };
+    result: { coreVersion: string; schemaVersion: number };
+  };
+  'core.ping': {
+    params: Record<string, never>;
+    result: { ok: true };
+  };
+  'settings.get': {
+    params: { key: string };
+    result: unknown;
+  };
+  'settings.set': {
+    params: { key: string; value: unknown };
+    result: Record<string, never>;
+  };
+  'projects.add': {
+    params: { rootPath: string };
+    result: Project;
+  };
+  'projects.list': {
+    params: Record<string, never>;
+    result: Project[];
+  };
+  'projects.setActive': {
+    params: { id: string };
+    result: Record<string, never>;
+  };
+  'quota.list': {
+    params: { provider?: ProviderId };
+    result: QuotaWindow[];
+  };
+  'quota.refresh': {
+    params: { provider?: ProviderId };
+    result: QuotaWindow[];
+  };
+  'capabilities.list': {
+    params: Record<string, never>;
+    result: CapabilityRow[];
+  };
+  'attestations.list': {
+    params: Record<string, never>;
+    result: AttestationRow[];
+  };
+  'attestations.set': {
+    params: { provider: ProviderId; name: string; value: boolean };
+    result: Record<string, never>;
+  };
+  'git.status': {
+    params: { projectId: string; worktreePath?: string };
+    result: FileChange[];
+  };
+  'git.fileVersions': {
+    params: { projectId: string; path: string };
+    result: { head: string | null; working: string | null };
+  };
+  'git.worktrees': {
+    params: { projectId: string };
+    result: WorktreeInfo[];
+  };
+  'spec.status': {
+    params: { projectId: string };
+    result: SpecItemStatus[];
+  };
+  'tasks.create': {
+    params: { projectId: string; title: string; specRef?: string; class?: TaskClass };
+    result: Task;
+  };
+  'tasks.list': {
+    params: { projectId: string };
+    result: Task[];
+  };
+  'scripts.list': {
+    params: Record<string, never>;
+    result: ScriptInfo[];
+  };
+  'scripts.run': {
+    params: { id: string; args: Record<string, unknown> };
+    result: ScriptRunResult;
+  };
+  'verify.run': {
+    params: { projectId: string; worktreePath?: string; taskId?: string };
+    result: VerifyResult;
+  };
+  'report.build': {
+    params: { projectId: string; taskId?: string; base?: string; summary?: string };
+    result: { markdown: string; json: Record<string, unknown> };
+  };
+  'routing.get': {
+    params: { projectId: string };
+    result: { policyVersion: number; policy: RoutingPolicy; activeRoutingMd: string | null };
+  };
+  'routing.apply': {
+    params: { projectId: string; policy: RoutingPolicy };
+    result: { policyVersion: number; activeRoutingMd: string };
+  };
+  'chat.ask': {
+    params: { projectId: string; text: string };
+    result: ChatAnswer;
+  };
+  'perf.mark': {
+    params: { name: 'first-useful-data'; ms: number };
+    result: Record<string, never>;
+  };
+}
+
+export type RpcMethodName = keyof RpcMethods;
+export type RpcMethodParams<M extends RpcMethodName> = RpcMethods[M]['params'];
+export type RpcMethodResult<M extends RpcMethodName> = RpcMethods[M]['result'];
+
+export const RPC_NOTIFICATION_NAMES = [
+  'quota.updated',
+  'verify.progress',
+  'policy.updated',
+  'run.event',
+  'draft.created',
+  'core.status',
+] as const;
+export type RpcNotificationName = (typeof RPC_NOTIFICATION_NAMES)[number];
+
+export interface RpcNotifications {
+  'quota.updated': { providerId?: ProviderId; windows: QuotaWindow[] };
+  'verify.progress': {
+    projectId: string;
+    taskId?: string;
+    stepId: string;
+    status: 'running' | VerifyStepStatus;
+  };
+  'policy.updated': { projectId: string; policyVersion: number };
+  'run.event': HarnessEvent;
+  'draft.created': { draftId: string; projectId: string | null; origin: string };
+  'core.status': {
+    state: 'starting' | 'ready' | 'node_missing' | 'crashed';
+    detail?: string;
+  };
+}
+
+export const RPC_ERROR_CODES = {
+  PARSE_ERROR: -32700,
+  INVALID_REQUEST: -32600,
+  METHOD_NOT_FOUND: -32601,
+  INVALID_PARAMS: -32602,
+  INTERNAL_ERROR: -32603,
+  UNAUTHORIZED: -32001,
+} as const;
+
+export type JsonRpcId = string | number;
+
+export interface JsonRpcRequest<M extends RpcMethodName = RpcMethodName> {
+  jsonrpc: '2.0';
+  id: JsonRpcId;
+  method: M;
+  params: RpcMethods[M]['params'];
+}
+
+export interface JsonRpcError {
+  code: number;
+  message: string;
+  data?: unknown;
+}
+
+export interface JsonRpcSuccessResponse<M extends RpcMethodName = RpcMethodName> {
+  jsonrpc: '2.0';
+  id: JsonRpcId;
+  result: RpcMethods[M]['result'];
+}
+
+export interface JsonRpcErrorResponse {
+  jsonrpc: '2.0';
+  id: JsonRpcId | null;
+  error: JsonRpcError;
+}
+
+export type JsonRpcResponse<M extends RpcMethodName = RpcMethodName> =
+  | JsonRpcSuccessResponse<M>
+  | JsonRpcErrorResponse;
+
+export interface JsonRpcNotification<N extends RpcNotificationName = RpcNotificationName> {
+  jsonrpc: '2.0';
+  method: N;
+  params: RpcNotifications[N];
+}
