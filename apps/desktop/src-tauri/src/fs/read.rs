@@ -1,0 +1,260 @@
+use crate::fs::{path_to_forward_slash, FsError, ReadFileResult};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+
+pub const DEFAULT_MAX_READ_BYTES: usize = 1024 * 1024;
+
+fn validate_and_normalize_relative_path(rel_path: &str) -> Result<PathBuf, FsError> {
+    if rel_path.is_empty() || rel_path.contains('\0') {
+        return Err(FsError::PathEscapes(rel_path.to_string()));
+    }
+
+    if rel_path.starts_with('/') || rel_path.starts_with('\\') {
+        return Err(FsError::PathEscapes(rel_path.to_string()));
+    }
+
+    for component in Path::new(rel_path).components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
+                return Err(FsError::PathEscapes(rel_path.to_string()));
+            }
+            Component::CurDir | Component::Normal(_) => {}
+        }
+    }
+
+    let mut clean = PathBuf::new();
+    for (idx, segment) in rel_path.split(['/', '\\']).enumerate() {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            return Err(FsError::PathEscapes(rel_path.to_string()));
+        }
+        // Guard against Windows drive-relative or device prefixes (e.g. `C:foo`, `\\?\`).
+        if idx == 0 && segment.contains(':') {
+            return Err(FsError::PathEscapes(rel_path.to_string()));
+        }
+        clean.push(segment);
+    }
+
+    if clean.as_os_str().is_empty() {
+        return Err(FsError::IsDirectory(String::new()));
+    }
+
+    Ok(clean)
+}
+
+fn trim_incomplete_utf8_tail(bytes: &mut Vec<u8>) {
+    if let Err(err) = std::str::from_utf8(bytes) {
+        if err.error_len().is_none() {
+            let valid_up_to = err.valid_up_to();
+            bytes.truncate(valid_up_to);
+        }
+    }
+}
+
+pub fn read_scoped_file(
+    root: &Path,
+    rel_path: &str,
+    max_bytes: Option<usize>,
+) -> Result<ReadFileResult, FsError> {
+    let clean_rel = validate_and_normalize_relative_path(rel_path)?;
+
+    let canonical_root = std::fs::canonicalize(root)
+        .map_err(|_| FsError::InvalidRoot(root.display().to_string()))?;
+    if !canonical_root.is_dir() {
+        return Err(FsError::InvalidRoot(root.display().to_string()));
+    }
+
+    let candidate = canonical_root.join(&clean_rel);
+    let canonical_target = match std::fs::canonicalize(&candidate) {
+        Ok(path) => path,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(FsError::NotFound(rel_path.to_string()));
+        }
+        Err(err) => return Err(FsError::Io(err)),
+    };
+
+    if !canonical_target.starts_with(&canonical_root) {
+        return Err(FsError::PathEscapes(rel_path.to_string()));
+    }
+
+    let normalized_rel = path_to_forward_slash(&clean_rel);
+    let metadata = std::fs::metadata(&canonical_target)?;
+    if metadata.is_dir() {
+        return Err(FsError::IsDirectory(normalized_rel));
+    }
+    let size_bytes = metadata.len();
+
+    let limit = max_bytes.unwrap_or(DEFAULT_MAX_READ_BYTES);
+    let file = std::fs::File::open(&canonical_target)?;
+    let read_cap = (limit as u64).saturating_add(1);
+    let initial_capacity = (size_bytes.min(read_cap)) as usize;
+    let mut buf = Vec::with_capacity(initial_capacity);
+    file.take(read_cap).read_to_end(&mut buf)?;
+
+    let truncated = buf.len() > limit;
+    if truncated {
+        buf.truncate(limit);
+    }
+
+    if buf.contains(&0) {
+        return Ok(ReadFileResult {
+            path: normalized_rel,
+            content: None,
+            binary: true,
+            truncated,
+            size_bytes,
+        });
+    }
+
+    if truncated {
+        trim_incomplete_utf8_tail(&mut buf);
+    }
+
+    let content = match String::from_utf8(buf) {
+        Ok(text) => text,
+        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+    };
+
+    Ok(ReadFileResult {
+        path: normalized_rel,
+        content: Some(content),
+        binary: false,
+        truncated,
+        size_bytes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    #[test]
+    fn rejects_parent_traversal_as_path_escapes() {
+        let parent = TempDir::new().expect("parent tempdir");
+        let project_root = parent.path().join("repo");
+        fs::create_dir_all(project_root.join("sub")).unwrap();
+        fs::write(parent.path().join("fora.txt"), "secret outside root").unwrap();
+
+        let err1 = read_scoped_file(&project_root, "../fora.txt", None).unwrap_err();
+        assert!(
+            matches!(err1, FsError::PathEscapes(_)),
+            "expected PathEscapes, got {err1:?}"
+        );
+
+        let err2 = read_scoped_file(&project_root, "sub/../../fora.txt", None).unwrap_err();
+        assert!(
+            matches!(err2, FsError::PathEscapes(_)),
+            "expected PathEscapes, got {err2:?}"
+        );
+
+        let err3 = read_scoped_file(&project_root, "../nao-existe.txt", None).unwrap_err();
+        assert!(
+            matches!(err3, FsError::PathEscapes(_)),
+            "expected PathEscapes even for missing outside file, got {err3:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_absolute_and_unc_paths_as_path_escapes() {
+        let dir = TempDir::new().expect("tempdir");
+
+        for bad in [
+            "C:\\Windows\\win.ini",
+            "C:relative_drive.txt",
+            "\\\\.\\NUL",
+            "\\\\?\\C:\\Windows\\win.ini",
+            "/etc/passwd",
+            "\\\\server\\share\\secret.txt",
+        ] {
+            let err = read_scoped_file(dir.path(), bad, None).unwrap_err();
+            assert!(
+                matches!(err, FsError::PathEscapes(_)),
+                "expected PathEscapes for {bad:?}, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_reading_directory_and_trims_mid_utf8_char_cleanly() {
+        let dir = TempDir::new().expect("tempdir");
+        fs::create_dir_all(dir.path().join("subdir")).unwrap();
+        let err = read_scoped_file(dir.path(), "subdir", None).unwrap_err();
+        assert!(
+            matches!(err, FsError::IsDirectory(_)),
+            "expected IsDirectory, got {err:?}"
+        );
+
+        // "ação" = 'a' (1) + 'ç' (2) + 'ã' (2) + 'o' (1) = 6 bytes.
+        // Cutting at 4 bytes splits 'ã' (bytes 3..5) in half; must cleanly truncate to "aç" (3 bytes).
+        fs::write(dir.path().join("utf8.txt"), "ação").unwrap();
+        let result = read_scoped_file(dir.path(), "utf8.txt", Some(4)).unwrap();
+        assert!(result.truncated);
+        assert!(!result.binary);
+        assert_eq!(result.content.as_deref(), Some("aç"));
+    }
+
+    #[test]
+    fn reads_accented_utf8_path_and_content() {
+        let dir = TempDir::new().expect("tempdir");
+        let nested = dir.path().join("Relatórios de planejamento");
+        fs::create_dir_all(&nested).unwrap();
+        let expected = "# Plano de ação\nRevisão de métricas e cotações.\n";
+        fs::write(nested.join("ação.md"), expected).unwrap();
+
+        let result =
+            read_scoped_file(dir.path(), "Relatórios de planejamento/ação.md", None).unwrap();
+
+        assert_eq!(result.path, "Relatórios de planejamento/ação.md");
+        assert!(!result.binary);
+        assert!(!result.truncated);
+        assert_eq!(result.size_bytes, expected.len() as u64);
+        assert_eq!(result.content.as_deref(), Some(expected));
+    }
+
+    #[test]
+    fn detects_binary_file_with_nul_byte() {
+        let dir = TempDir::new().expect("tempdir");
+        let payload = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        fs::write(dir.path().join("image.png"), payload).unwrap();
+
+        let result = read_scoped_file(dir.path(), "image.png", None).unwrap();
+
+        assert!(result.binary);
+        assert!(result.content.is_none());
+        assert!(!result.truncated);
+        assert_eq!(result.size_bytes, payload.len() as u64);
+    }
+
+    #[test]
+    fn truncates_three_mib_file_with_valid_utf8() {
+        let dir = TempDir::new().expect("tempdir");
+        let target_size: usize = 3 * 1024 * 1024;
+        // Include multi-byte UTF-8 characters ('ã' = 2 bytes) so boundary truncation is exercised.
+        let chunk = "ação-0123456789\n";
+        let mut content = String::with_capacity(target_size + chunk.len());
+        while content.len() < target_size {
+            content.push_str(chunk);
+        }
+        content.truncate(target_size - (target_size % chunk.len()));
+        while content.len() < target_size {
+            content.push('a');
+        }
+        assert_eq!(content.len(), target_size);
+        fs::write(dir.path().join("large.log"), &content).unwrap();
+
+        let result = read_scoped_file(dir.path(), "large.log", None).unwrap();
+
+        assert!(result.truncated);
+        assert!(!result.binary);
+        assert_eq!(result.size_bytes, target_size as u64);
+        let text = result
+            .content
+            .expect("truncated UTF-8 content should be present");
+        assert!(text.len() <= DEFAULT_MAX_READ_BYTES);
+        assert!(text.len() >= DEFAULT_MAX_READ_BYTES - 4);
+    }
+}
