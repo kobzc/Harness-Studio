@@ -1,0 +1,32 @@
+{
+  "turns": [
+    {
+      "turnId": "00000000-0000-4000-8000-000000000010",
+      "model": "claude-sonnet-5-5",
+      "isSubagent": true,
+      "input": 4,
+      "cacheRead": 10802,
+      "cacheWrite": 5965,
+      "output": 160,
+      "reasoning": 61
+    },
+    {
+      "turnId": "00000000-0000-4000-8000-000000000014",
+      "model": "claude-sonnet-5-5",
+      "isSubagent": true,
+      "input": 2,
+      "cacheRead": 10175,
+      "cacheWrite": 605,
+      "output": 38,
+      "reasoning": 0
+    }
+  ],
+  "totals": {
+    "input": 6,
+    "cacheRead": 20977,
+    "cacheWrite": 6570,
+    "output": 198,
+    "reasoning": 61
+  },
+  "oracle": "final result.modelUsage[\"claude-sonnet-5-5\"] (cumulative across --resume; turn deltas from result.model_usage_since_last_result)"
+}

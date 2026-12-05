@@ -1,0 +1,41 @@
+{
+  "turns": [],
+  "totals": {
+    "input": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 0,
+    "reasoning": null
+  },
+  "oracle": "usage (num_turns=0) + command.data.groups (3 consecutive /usage samples)",
+  "quota": {
+    "sampleCount": 3,
+    "zeroNewConversations": true,
+    "buckets": [
+      {
+        "id": "gemini-weekly",
+        "window": "weekly",
+        "remainingFraction": 0.5058005452156067,
+        "resetsAt": "2026-12-08T17:51:03Z"
+      },
+      {
+        "id": "gemini-5h",
+        "window": "5h",
+        "remainingFraction": 0.8413963317871094,
+        "resetsAt": "2026-12-05T02:19:53Z"
+      },
+      {
+        "id": "3p-weekly",
+        "window": "weekly",
+        "remainingFraction": 0.04222412034869194,
+        "resetsAt": "2026-12-07T18:25:58Z"
+      },
+      {
+        "id": "3p-5h",
+        "window": "5h",
+        "remainingFraction": 1,
+        "resetsAt": "1970-01-01T00:00:00Z"
+      }
+    ]
+  }
+}

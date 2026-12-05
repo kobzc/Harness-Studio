@@ -1,0 +1,14 @@
+{
+  "provider": "antigravity",
+  "cliVersion": "1.5.23",
+  "runtimeId": "agy-headless",
+  "scenario": "quota-read",
+  "recordedAt": "2026-12-04T21:40:22.335Z",
+  "argv": [
+    "-p",
+    "/usage",
+    "--output-format",
+    "json"
+  ],
+  "notes": "Antigravity M0 P13 3x /usage --output-format json + before/after conversations list verifying zero new conversations and stable schema"
+}

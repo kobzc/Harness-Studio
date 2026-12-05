@@ -1,0 +1,42 @@
+{
+  "turns": [
+    {
+      "turnId": "00000000-0000-4000-8000-000000000004",
+      "model": "gpt-6-luna",
+      "input": 20336,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 5,
+      "reasoning": 0
+    }
+  ],
+  "totals": {
+    "input": 20336,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 5,
+    "reasoning": 0
+  },
+  "oracle": "thread/tokenUsage/updated.params.tokenUsage.total + account/rateLimits/read.result.rateLimitsByLimitId.codex",
+  "quota": {
+    "planType": "team",
+    "ordinaryUsageAllowed": true,
+    "windows": {
+      "primary": {
+        "usedPercent": 0,
+        "windowDurationMins": 300,
+        "resetsAt": 1796437304
+      },
+      "secondary": {
+        "usedPercent": 53,
+        "windowDurationMins": 10080,
+        "resetsAt": 1796900458
+      }
+    },
+    "credits": {
+      "hasCredits": false,
+      "unlimited": false,
+      "balance": "0"
+    }
+  }
+}

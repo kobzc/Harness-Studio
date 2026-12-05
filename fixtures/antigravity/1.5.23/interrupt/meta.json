@@ -1,0 +1,13 @@
+{
+  "provider": "antigravity",
+  "cliVersion": "1.5.23",
+  "runtimeId": "agy-acp",
+  "scenario": "interrupt",
+  "recordedAt": "2026-12-04T21:51:52.465Z",
+  "argv": [
+    "acp",
+    "--stdio",
+    "--sandbox"
+  ],
+  "notes": "Antigravity M0 P7 ACP session/cancel during active prompt; stopReason=cancelled in 28 ms"
+}

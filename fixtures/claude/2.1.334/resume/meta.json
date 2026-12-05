@@ -1,0 +1,24 @@
+{
+  "provider": "claude",
+  "cliVersion": "2.1.334",
+  "runtimeId": "claude-streamjson",
+  "scenario": "resume",
+  "recordedAt": "2026-12-04T21:59:58.177Z",
+  "argv": [
+    "-p",
+    "Qual diretorio foi listado no turno anterior? Responda em 1 frase.",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--restricted",
+    "--permission-mode",
+    "plan",
+    "--tools",
+    "Read,Grep,Glob",
+    "--model",
+    "haiku",
+    "--resume",
+    "00000000-0000-4000-8000-000000000001"
+  ],
+  "notes": "Claude Code M0 C-P3 two-invocation --resume <session_id>; result.modelUsage remains cumulative across resumed invocation"
+}

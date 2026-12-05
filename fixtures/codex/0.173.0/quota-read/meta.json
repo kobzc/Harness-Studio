@@ -1,0 +1,13 @@
+{
+  "provider": "codex",
+  "cliVersion": "0.173.0",
+  "runtimeId": "codex-appserver",
+  "scenario": "quota-read",
+  "recordedAt": "2026-12-04T21:29:48.358Z",
+  "argv": [
+    "codex",
+    "app-server",
+    "--stdio"
+  ],
+  "notes": "Codex M0 P8 account/rateLimits/read pre/post turn + account/rateLimits/updated push with 1 minimal turn"
+}

@@ -1,0 +1,21 @@
+{
+  "turns": [
+    {
+      "turnId": "turn-1",
+      "model": "gemini-4-hydrogen",
+      "input": 13409,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "output": 568,
+      "reasoning": 450
+    }
+  ],
+  "totals": {
+    "input": 13409,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "output": 568,
+    "reasoning": 450
+  },
+  "oracle": "result.usage"
+}

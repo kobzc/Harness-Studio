@@ -1,0 +1,13 @@
+{
+  "provider": "codex",
+  "cliVersion": "0.173.0",
+  "runtimeId": "codex-appserver",
+  "scenario": "multi-turn",
+  "recordedAt": "2026-12-04T21:30:09.769Z",
+  "argv": [
+    "codex",
+    "app-server",
+    "--stdio"
+  ],
+  "notes": "Codex M0 P10 two-turn session on single thread verifying last == total[2] - total[1]"
+}

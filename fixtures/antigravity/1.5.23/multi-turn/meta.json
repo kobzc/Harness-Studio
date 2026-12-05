@@ -1,0 +1,24 @@
+{
+  "provider": "antigravity",
+  "cliVersion": "1.5.23",
+  "runtimeId": "agy-headless",
+  "scenario": "multi-turn",
+  "recordedAt": "2026-12-04T21:57:27.655Z",
+  "argv": [
+    "--model",
+    "gemini-4-hydrogen",
+    "--effort",
+    "low",
+    "--mode",
+    "plan",
+    "--sandbox",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--print-timeout",
+    "90s",
+    "-p="
+  ],
+  "notes": "Antigravity M0 P9 two-turn stream-json audit verifying cumulative result.usage across turns"
+}
