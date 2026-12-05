@@ -3,6 +3,13 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 pub const DEFAULT_MAX_READ_BYTES: usize = 1024 * 1024;
+pub const MAX_READ_BYTES_CEILING: usize = 16 * 1024 * 1024;
+
+fn effective_read_limit(max_bytes: Option<usize>) -> usize {
+    max_bytes
+        .unwrap_or(DEFAULT_MAX_READ_BYTES)
+        .min(MAX_READ_BYTES_CEILING)
+}
 
 fn validate_and_normalize_relative_path(rel_path: &str) -> Result<PathBuf, FsError> {
     if rel_path.is_empty() || rel_path.contains('\0') {
@@ -23,15 +30,16 @@ fn validate_and_normalize_relative_path(rel_path: &str) -> Result<PathBuf, FsErr
     }
 
     let mut clean = PathBuf::new();
-    for (idx, segment) in rel_path.split(['/', '\\']).enumerate() {
+    for segment in rel_path.split(['/', '\\']) {
         if segment.is_empty() || segment == "." {
             continue;
         }
         if segment == ".." {
             return Err(FsError::PathEscapes(rel_path.to_string()));
         }
-        // Guard against Windows drive-relative or device prefixes (e.g. `C:foo`, `\\?\`).
-        if idx == 0 && segment.contains(':') {
+        // Reject `:` in ANY segment to block Windows drive-relative paths (`./C:foo`, `.\D:bar`)
+        // as well as NTFS Alternate Data Streams (`README.md:Zone.Identifier`, `file::$DATA`).
+        if segment.contains(':') {
             return Err(FsError::PathEscapes(rel_path.to_string()));
         }
         clean.push(segment);
@@ -39,6 +47,14 @@ fn validate_and_normalize_relative_path(rel_path: &str) -> Result<PathBuf, FsErr
 
     if clean.as_os_str().is_empty() {
         return Err(FsError::IsDirectory(String::new()));
+    }
+
+    // Defense-in-depth: every component of the constructed relative path must be strictly Normal.
+    if !clean
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(FsError::PathEscapes(rel_path.to_string()));
     }
 
     Ok(clean)
@@ -80,14 +96,18 @@ pub fn read_scoped_file(
     }
 
     let normalized_rel = path_to_forward_slash(&clean_rel);
-    let metadata = std::fs::metadata(&canonical_target)?;
+    if canonical_target.is_dir() {
+        return Err(FsError::IsDirectory(normalized_rel));
+    }
+
+    let limit = effective_read_limit(max_bytes);
+    let file = std::fs::File::open(&canonical_target)?;
+    let metadata = file.metadata()?;
     if metadata.is_dir() {
         return Err(FsError::IsDirectory(normalized_rel));
     }
     let size_bytes = metadata.len();
 
-    let limit = max_bytes.unwrap_or(DEFAULT_MAX_READ_BYTES);
-    let file = std::fs::File::open(&canonical_target)?;
     let read_cap = (limit as u64).saturating_add(1);
     let initial_capacity = (size_bytes.min(read_cap)) as usize;
     let mut buf = Vec::with_capacity(initial_capacity);
@@ -165,6 +185,11 @@ mod tests {
         for bad in [
             "C:\\Windows\\win.ini",
             "C:relative_drive.txt",
+            "./C:foo",
+            ".\\D:secret.txt",
+            "sub/C:bar.txt",
+            "README.md:Zone.Identifier",
+            "sub/file.txt::$DATA",
             "\\\\.\\NUL",
             "\\\\?\\C:\\Windows\\win.ini",
             "/etc/passwd",
@@ -176,6 +201,94 @@ mod tests {
                 "expected PathEscapes for {bad:?}, got {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_sibling_prefix_and_symlink_or_junction_escapes() {
+        let parent = TempDir::new().expect("parent tempdir");
+        let repo = parent.path().join("repo");
+        let repo2 = parent.path().join("repo2");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&repo2).unwrap();
+        let outside_file = repo2.join("secret.txt");
+        fs::write(&outside_file, "outside sibling secret").unwrap();
+
+        // Sibling prefix collision (`repo` vs `repo2`) via parent traversal.
+        let err = read_scoped_file(&repo, "../repo2/secret.txt", None).unwrap_err();
+        assert!(
+            matches!(err, FsError::PathEscapes(_)),
+            "expected PathEscapes for sibling prefix traversal, got {err:?}"
+        );
+
+        // Symlink inside `repo` pointing to `repo2/secret.txt` (or NTFS junction fallback on Windows
+        // when unprivileged symlink creation returns ERROR_PRIVILEGE_NOT_HELD / 1314).
+        #[cfg(windows)]
+        {
+            let link_file = repo.join("escape_link.txt");
+            match std::os::windows::fs::symlink_file(&outside_file, &link_file) {
+                Ok(()) => {
+                    let link_err = read_scoped_file(&repo, "escape_link.txt", None).unwrap_err();
+                    assert!(
+                        matches!(link_err, FsError::PathEscapes(_)),
+                        "expected PathEscapes for symlink pointing outside root, got {link_err:?}"
+                    );
+                }
+                Err(io_err) if io_err.raw_os_error() == Some(1314) => {
+                    // Unprivileged Windows environment: use an NTFS directory junction (`mklink /J`),
+                    // which does not require elevation and exercises the exact same canonicalize containment check.
+                    let junction = repo.join("junction_to_repo2");
+                    let status = std::process::Command::new("cmd")
+                        .args([
+                            "/C",
+                            "mklink",
+                            "/J",
+                            &junction.to_string_lossy(),
+                            &repo2.to_string_lossy(),
+                        ])
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .expect("spawn mklink /J");
+                    assert!(status.success(), "mklink /J should succeed");
+                    let j_err =
+                        read_scoped_file(&repo, "junction_to_repo2/secret.txt", None).unwrap_err();
+                    assert!(
+                        matches!(j_err, FsError::PathEscapes(_)),
+                        "expected PathEscapes for junction pointing to sibling repo2, got {j_err:?}"
+                    );
+                }
+                Err(other) => panic!("unexpected error creating symlink: {other:?}"),
+            }
+        }
+
+        #[cfg(unix)]
+        {
+            let link_file = repo.join("escape_link.txt");
+            std::os::unix::fs::symlink(&outside_file, &link_file).expect("create symlink");
+            let link_err = read_scoped_file(&repo, "escape_link.txt", None).unwrap_err();
+            assert!(
+                matches!(link_err, FsError::PathEscapes(_)),
+                "expected PathEscapes for symlink pointing outside root, got {link_err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn clamps_max_bytes_ceiling_safely() {
+        assert_eq!(effective_read_limit(None), DEFAULT_MAX_READ_BYTES);
+        assert_eq!(effective_read_limit(Some(4096)), 4096);
+        assert_eq!(
+            effective_read_limit(Some(usize::MAX)),
+            MAX_READ_BYTES_CEILING
+        );
+
+        let dir = TempDir::new().expect("tempdir");
+        fs::write(dir.path().join("small.txt"), "hello").unwrap();
+
+        let result = read_scoped_file(dir.path(), "small.txt", Some(usize::MAX)).unwrap();
+        assert_eq!(result.content.as_deref(), Some("hello"));
+        assert!(!result.truncated);
+        assert!(!result.binary);
     }
 
     #[test]

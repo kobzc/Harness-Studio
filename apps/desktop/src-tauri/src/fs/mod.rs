@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
 pub use index::{build_file_index, FileIndex};
-pub use read::{read_scoped_file, DEFAULT_MAX_READ_BYTES};
+pub use read::{read_scoped_file, DEFAULT_MAX_READ_BYTES, MAX_READ_BYTES_CEILING};
 pub use search::{search_files, DEFAULT_SEARCH_LIMIT};
 pub use watch::{ProjectWatcher, DEBOUNCE_MS};
 
@@ -69,10 +69,17 @@ struct ActiveWatcher {
     _watcher: ProjectWatcher,
 }
 
+#[derive(Default)]
+struct WatcherSlot {
+    watcher: Option<ActiveWatcher>,
+    generation: u64,
+    shut_down: bool,
+}
+
 #[derive(Clone, Default)]
 pub struct FsState {
     indexes: Arc<Mutex<HashMap<PathBuf, Arc<FileIndex>>>>,
-    active_watcher: Arc<Mutex<Option<ActiveWatcher>>>,
+    watcher_slot: Arc<Mutex<WatcherSlot>>,
 }
 
 impl FsState {
@@ -118,8 +125,22 @@ impl FsState {
             return Err(FsError::InvalidRoot(root.display().to_string()));
         }
 
-        // Stop any existing watcher before installing a new one (dropped outside mutex).
-        self.shutdown();
+        // Claim a new watcher generation and detach any previous watcher under the lock,
+        // then drop the previous watcher outside the lock to prevent lock-order deadlocks.
+        let (my_gen, previous) = {
+            let mut slot = self
+                .watcher_slot
+                .lock()
+                .map_err(|_| FsError::Watch("watcher state lock poisoned".to_string()))?;
+            if slot.shut_down {
+                return Ok(());
+            }
+            slot.generation = slot.generation.wrapping_add(1);
+            let generation = slot.generation;
+            let previous = slot.watcher.take();
+            (generation, previous)
+        };
+        drop(previous);
 
         // Build and cache a fresh index immediately.
         let fresh_index = Arc::new(build_file_index(&canonical)?);
@@ -146,23 +167,47 @@ impl FsState {
             }),
         )?;
 
-        if let Ok(mut guard) = self.active_watcher.lock() {
-            *guard = Some(ActiveWatcher {
-                _root: canonical,
-                _watcher: watcher,
-            });
-        }
+        // Install the newly created watcher only if no newer `watch_project` or `shutdown`
+        // superseded `my_gen`. Drop any stale or displaced watcher outside the lock.
+        let candidate = ActiveWatcher {
+            _root: canonical,
+            _watcher: watcher,
+        };
+        let to_drop = {
+            let mut slot = self
+                .watcher_slot
+                .lock()
+                .map_err(|_| FsError::Watch("watcher state lock poisoned".to_string()))?;
+            if !slot.shut_down && slot.generation == my_gen {
+                slot.watcher.replace(candidate)
+            } else {
+                Some(candidate)
+            }
+        };
+        drop(to_drop);
 
         Ok(())
     }
 
     pub fn shutdown(&self) {
-        let previous = self
-            .active_watcher
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take());
+        let previous = {
+            if let Ok(mut slot) = self.watcher_slot.lock() {
+                slot.shut_down = true;
+                slot.generation = slot.generation.wrapping_add(1);
+                slot.watcher.take()
+            } else {
+                None
+            }
+        };
         drop(previous);
+    }
+
+    #[cfg(test)]
+    fn has_active_watcher(&self) -> bool {
+        self.watcher_slot
+            .lock()
+            .map(|slot| slot.watcher.is_some())
+            .unwrap_or(false)
     }
 }
 
@@ -270,5 +315,72 @@ mod tests {
                 .any(|e| e.changed_paths.iter().any(|p| p == "seen_b.txt")),
             "new project watcher should emit changes"
         );
+    }
+
+    #[test]
+    fn fs_state_watch_after_shutdown_does_not_install_or_emit_watcher() {
+        let dir = TempDir::new().expect("tempdir");
+        let state = FsState::new();
+        state.shutdown();
+
+        let events: Arc<Mutex<Vec<FsChangeEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let events_cb = Arc::clone(&events);
+
+        state
+            .watch_project(
+                dir.path(),
+                Arc::new(move |evt| events_cb.lock().unwrap().push(evt)),
+            )
+            .expect("watch_project after shutdown should return cleanly");
+
+        assert!(
+            !state.has_active_watcher(),
+            "watch_project after shutdown must not install an active watcher"
+        );
+
+        fs::write(dir.path().join("post_shutdown.txt"), "nope").unwrap();
+        thread::sleep(Duration::from_millis(450));
+
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "watch_project after shutdown must not install a live watcher"
+        );
+    }
+
+    #[test]
+    fn fs_state_concurrent_watch_switches_and_shutdown_do_not_deadlock_or_leak() {
+        let dir_a = TempDir::new().expect("tempdir a");
+        let dir_b = TempDir::new().expect("tempdir b");
+        let state = FsState::new();
+
+        let mut handles = Vec::new();
+        for i in 0..6 {
+            let state_clone = state.clone();
+            let target = if i % 2 == 0 {
+                dir_a.path().to_path_buf()
+            } else {
+                dir_b.path().to_path_buf()
+            };
+            handles.push(thread::spawn(move || {
+                let _ = state_clone.watch_project(&target, Arc::new(|_| {}));
+            }));
+        }
+
+        for h in handles {
+            h.join().expect("watcher switch thread panicked");
+        }
+
+        state.shutdown();
+
+        // After shutdown, no watcher should fire for writes in either directory.
+        let post_events: Arc<Mutex<Vec<FsChangeEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let post_cb = Arc::clone(&post_events);
+        let _ = state.watch_project(
+            dir_a.path(),
+            Arc::new(move |evt| post_cb.lock().unwrap().push(evt)),
+        );
+        fs::write(dir_a.path().join("after_all.txt"), "done").unwrap();
+        thread::sleep(Duration::from_millis(450));
+        assert!(post_events.lock().unwrap().is_empty());
     }
 }
