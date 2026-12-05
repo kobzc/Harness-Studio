@@ -8,6 +8,7 @@ import {
   isPathInsideRoot,
   type RunGitOptions,
   runGit,
+  validateGitRef,
   validateRelativeRepoPath,
 } from './git.js';
 
@@ -114,8 +115,9 @@ export async function getDiffNumstat(
   if (options.cached) {
     args.push('--cached');
   }
-  if (options.base) {
-    args.push(options.base);
+  if (options.base !== undefined) {
+    const validatedBase = validateGitRef(options.base);
+    args.push('--end-of-options', validatedBase);
   }
 
   const res = await runGit(repoRoot, args, options);
@@ -134,8 +136,9 @@ export async function getUnifiedDiff(
   if (options.contextLines !== undefined) {
     args.push(`-U${Math.max(0, Math.floor(options.contextLines))}`);
   }
-  if (options.base) {
-    args.push(options.base);
+  if (options.base !== undefined) {
+    const validatedBase = validateGitRef(options.base);
+    args.push('--end-of-options', validatedBase);
   }
   if (options.paths && options.paths.length > 0) {
     const validatedPaths = options.paths.map((p) => validateRelativeRepoPath(p));

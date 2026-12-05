@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { FileChange, FileChangeKind } from '@hs/protocol';
 import { type DiffNumstatEntry, getDiffNumstat } from './diff.js';
@@ -149,20 +149,17 @@ async function measureWorkingFile(
   }
 
   try {
-    const linkInfo = await lstat(targetPath);
-    if (linkInfo.isSymbolicLink()) {
-      const realTarget = await realpath(targetPath);
-      if (!isPathInsideRoot(canonicalRoot, realTarget)) {
-        return { added: null, removed: null };
-      }
+    const realTarget = await realpath(targetPath);
+    if (!isPathInsideRoot(canonicalRoot, realTarget)) {
+      return { added: null, removed: null };
     }
 
-    const info = await stat(targetPath);
+    const info = await stat(realTarget);
     if (!info.isFile() || info.size > MAX_MEASURE_BYTES) {
       return { added: null, removed: null };
     }
 
-    const buf = await readFile(targetPath);
+    const buf = await readFile(realTarget);
     if (isBinaryBuffer(buf)) {
       return { added: null, removed: null };
     }

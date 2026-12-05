@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -43,6 +43,11 @@ describe('git/status', () => {
     writeFileSync(join(repo, 'keep-mod.txt'), 'line1\nline2\nline3\n', 'utf8');
     writeFileSync(join(repo, 'to-delete.txt'), 'bye1\nbye2\n', 'utf8');
     writeFileSync(join(repo, 'old name.txt'), 'same1\nsame2\nsame3\nsame4\n', 'utf8');
+    writeFileSync(
+      join(repo, 'rename-edit-old.txt'),
+      'alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\n',
+      'utf8',
+    );
     writeFileSync(join(repo, 'docs', 'ação.md'), 'linha 1\n', 'utf8');
     writeFileSync(join(repo, 'tracked.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
     gitSync(repo, ['add', '-A']);
@@ -59,8 +64,16 @@ describe('git/status', () => {
     );
     // deleted
     rmSync(join(repo, 'to-delete.txt'));
-    // renamed (staged)
+    // renamed (staged, pure rename)
     gitSync(repo, ['mv', 'old name.txt', 'new name.txt']);
+    // renamed + edited (staged rename with line additions/removals)
+    gitSync(repo, ['mv', 'rename-edit-old.txt', 'rename-edit-new.txt']);
+    writeFileSync(
+      join(repo, 'rename-edit-new.txt'),
+      'alpha\nbeta-edited\ngamma\ndelta\nepsilon\nzeta\neta\n',
+      'utf8',
+    );
+    gitSync(repo, ['add', 'rename-edit-new.txt']);
     // added (staged new file)
     writeFileSync(join(repo, 'added-staged.txt'), 'a1\na2\na3\n', 'utf8');
     gitSync(repo, ['add', 'added-staged.txt']);
@@ -115,6 +128,15 @@ describe('git/status', () => {
       kind: 'renamed',
       added: 0,
       removed: 0,
+      lastAgent: null,
+    });
+
+    expect(byPath.get('rename-edit-new.txt')).toEqual({
+      path: 'rename-edit-new.txt',
+      origPath: 'rename-edit-old.txt',
+      kind: 'renamed',
+      added: 2,
+      removed: 1,
       lastAgent: null,
     });
 
@@ -177,6 +199,26 @@ describe('git/status', () => {
     gitSync(repo, ['commit', '--quiet', '-m', 'clean']);
 
     expect(await getGitStatus(repo)).toEqual([]);
+  });
+
+  it('does not read untracked files through ancestor directory junctions escaping repo root', async () => {
+    const repo = makeRepo();
+    const outsideDir = mkdtempSync(join(tmpdir(), 'hs-git-status-outside-'));
+    tempDirs.push(outsideDir);
+
+    writeFileSync(join(outsideDir, 'secret.txt'), 'line1\nline2\nline3\n', 'utf8');
+    symlinkSync(
+      outsideDir,
+      join(repo, 'escape-dir'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    const changes = await getGitStatus(repo);
+    const leaked = changes.find((c) => c.path.includes('escape-dir'));
+    if (leaked) {
+      expect(leaked.added).toBeNull();
+      expect(leaked.removed).toBeNull();
+    }
   });
 
   it('handles unborn HEAD repos with staged and untracked files cleanly', async () => {

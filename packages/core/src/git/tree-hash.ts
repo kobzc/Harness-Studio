@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, readFile, readlink } from 'node:fs/promises';
+import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   canonicalizeRepoPath,
@@ -44,7 +44,11 @@ async function hashWorkingEntry(
     if (!info.isFile()) {
       return { status: 'NONFILE', size: 0, digest: '' };
     }
-    const content = await readFile(targetPath);
+    const realTarget = await realpath(targetPath);
+    if (!isPathInsideRoot(canonicalRoot, realTarget)) {
+      return { status: 'OUTSIDE', size: 0, digest: '' };
+    }
+    const content = await readFile(realTarget);
     const digest = createHash('sha256').update(content).digest('hex');
     return { status: 'FILE', size: content.length, digest };
   } catch {

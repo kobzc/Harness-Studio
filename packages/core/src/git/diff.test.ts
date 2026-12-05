@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -98,12 +98,49 @@ describe('git/diff', () => {
     gitSync(repo, ['add', 'inside.txt']);
     gitSync(repo, ['commit', '--quiet', '-m', 'base']);
 
-    for (const badPath of ['../outside.txt', 'docs/../../outside.txt', 'C:/Windows/win.ini']) {
+    for (const badPath of [
+      '../outside.txt',
+      'docs/../../outside.txt',
+      'C:/Windows/win.ini',
+      '.git/config',
+    ]) {
       await expect(getFileVersions(repo, badPath)).rejects.toBeInstanceOf(GitError);
       await expect(getFileVersions(repo, badPath)).rejects.toMatchObject({
         code: 'PATH_ESCAPES',
       });
     }
+  });
+
+  it('rejects directory symlink/junction escape in getFileVersions with PATH_ESCAPES', async () => {
+    const repo = makeRepo();
+    const outsideDir = mkdtempSync(join(tmpdir(), 'hs-git-outside-'));
+    tempDirs.push(outsideDir);
+
+    writeFileSync(join(outsideDir, 'secret.txt'), 'top-secret\n', 'utf8');
+    const linkPath = join(repo, 'link');
+    symlinkSync(outsideDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+
+    await expect(getFileVersions(repo, 'link/secret.txt')).rejects.toBeInstanceOf(GitError);
+    await expect(getFileVersions(repo, 'link/secret.txt')).rejects.toMatchObject({
+      code: 'PATH_ESCAPES',
+    });
+  });
+
+  it('rejects option-injection base refs in getDiffNumstat and getUnifiedDiff without creating files', async () => {
+    const repo = makeRepo();
+    writeFileSync(join(repo, 'app.ts'), 'export const x = 1;\n', 'utf8');
+    gitSync(repo, ['add', 'app.ts']);
+    gitSync(repo, ['commit', '--quiet', '-m', 'base']);
+
+    await expect(getDiffNumstat(repo, { base: '--output=pwn.txt' })).rejects.toMatchObject({
+      name: 'GitError',
+      code: 'INVALID_REF',
+    });
+    await expect(getUnifiedDiff(repo, { base: '--output=pwn.txt' })).rejects.toMatchObject({
+      name: 'GitError',
+      code: 'INVALID_REF',
+    });
+    expect(existsSync(join(repo, 'pwn.txt'))).toBe(false);
   });
 
   it('produces unified diff and numstat entries for report building', async () => {

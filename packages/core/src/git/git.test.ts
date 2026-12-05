@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GitError, getHeadSha, runGit, validateRelativeRepoPath } from './git.js';
+import { GitError, getHeadSha, runGit, validateGitRef, validateRelativeRepoPath } from './git.js';
 
 function gitSync(cwd: string, args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
@@ -73,7 +73,35 @@ describe('git/git', () => {
     });
   });
 
-  it('validates relative repo paths and rejects escapes, absolute paths, drives, colons, and NUL', () => {
+  it('forces English C locale so getHeadSha works on unborn repos even with LANG=pt_BR.UTF-8', async () => {
+    const repo = makeTempDir();
+    initRepo(repo);
+    const ptEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      LANG: 'pt_BR.UTF-8',
+      LC_ALL: 'pt_BR.UTF-8',
+    };
+
+    expect(await getHeadSha(repo, { env: ptEnv })).toBeNull();
+
+    // Verify raw UTF-8 accented paths remain intact under forced C locale + core.quotepath=false
+    mkdirSync(join(repo, 'docs'), { recursive: true });
+    writeFileSync(join(repo, 'docs', 'ação.md'), '# Ação\n', 'utf8');
+    const statusRes = await runGit(repo, ['status', '--porcelain', '--untracked-files=all'], {
+      env: ptEnv,
+    });
+    expect(statusRes.stdout).toContain('docs/ação.md');
+
+    // Verify git stderr diagnostics are in English, not localized
+    const revRes = await runGit(repo, ['rev-parse', '--verify', 'HEAD'], {
+      env: ptEnv,
+      allowNonZero: true,
+    });
+    expect(revRes.code).not.toBe(0);
+    expect(revRes.stderr).toMatch(/Needed a single revision/i);
+  });
+
+  it('validates relative repo paths and rejects escapes, absolute paths, drives, colons, .git, and NUL', () => {
     expect(validateRelativeRepoPath('docs/ação.md')).toBe('docs/ação.md');
     expect(validateRelativeRepoPath('docs\\sub pasta\\ação.md')).toBe('docs/sub pasta/ação.md');
     expect(validateRelativeRepoPath('README.md')).toBe('README.md');
@@ -94,6 +122,10 @@ describe('git/git', () => {
       'docs/bad\0name.txt',
       'docs//double.md',
       'docs/trailing/',
+      '.git',
+      '.git/config',
+      '.GIT/HEAD',
+      'nested/.git/config',
     ];
 
     for (const candidate of invalidPaths) {
@@ -102,6 +134,22 @@ describe('git/git', () => {
         validateRelativeRepoPath(candidate);
       } catch (err) {
         expect((err as GitError).code).toBe('PATH_ESCAPES');
+      }
+    }
+  });
+
+  it('validates git refs and rejects option flags, whitespace, and control characters', () => {
+    expect(validateGitRef('HEAD')).toBe('HEAD');
+    expect(validateGitRef('HEAD~1')).toBe('HEAD~1');
+    expect(validateGitRef('origin/main')).toBe('origin/main');
+    expect(validateGitRef('02d5dde')).toBe('02d5dde');
+
+    for (const badRef of ['', '--output=pwn.txt', '-n', 'HEAD main', 'ref\0bad', 'ref\nline']) {
+      expect(() => validateGitRef(badRef)).toThrowError(GitError);
+      try {
+        validateGitRef(badRef);
+      } catch (err) {
+        expect((err as GitError).code).toBe('INVALID_REF');
       }
     }
   });

@@ -8,13 +8,16 @@ const DEFAULT_GIT_TIMEOUT_MS = 15_000;
 const BINARY_SNIFF_BYTES = 8000;
 const GIT_SHA_REGEX = /^[0-9a-f]{40,64}$/i;
 const WINDOWS_DRIVE_REGEX = /^[A-Za-z]:/;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional validation rejecting ASCII control chars in git refs
+const CONTROL_OR_SPACE_REGEX = /[\x00-\x1f\x7f\s]/;
 
 export type GitErrorCode =
   | 'GIT_NOT_FOUND'
   | 'GIT_COMMAND_FAILED'
   | 'GIT_TIMEOUT'
   | 'PATH_ESCAPES'
-  | 'INVALID_WORKTREE';
+  | 'INVALID_WORKTREE'
+  | 'INVALID_REF';
 
 /** Domain error thrown by Git core operations with a stable machine-readable `code`. */
 export class GitError extends Error {
@@ -105,12 +108,28 @@ export function validateRelativeRepoPath(relPath: string): string {
   const normalized = relPath.replace(/\\/g, '/');
   const segments = normalized.split('/');
   for (const segment of segments) {
-    if (segment.length === 0 || segment === '.' || segment === '..') {
+    if (
+      segment.length === 0 ||
+      segment === '.' ||
+      segment === '..' ||
+      segment.toLowerCase() === '.git'
+    ) {
       throw new GitError('PATH_ESCAPES', `Repository path escapes or is not canonical: ${relPath}`);
     }
   }
 
   return normalized;
+}
+
+/**
+ * Validates a Git revision/ref argument (e.g. `HEAD`, `main`, commit SHA),
+ * rejecting option-flag injection (`-`), whitespace, NUL, and control characters.
+ */
+export function validateGitRef(ref: string): string {
+  if (ref.length === 0 || ref.startsWith('-') || CONTROL_OR_SPACE_REGEX.test(ref)) {
+    throw new GitError('INVALID_REF', `Invalid Git ref: ${JSON.stringify(ref)}`);
+  }
+  return ref;
 }
 
 /** Returns true when `candidatePath` is strictly contained within `rootDir`. */
@@ -152,7 +171,10 @@ export async function runGit(
   args: string[],
   options: RunGitOptions = {},
 ): Promise<RunGitResult> {
-  const childEnv = buildChildEnv(options.env ?? process.env);
+  const childEnv = buildChildEnv(options.env ?? process.env, {
+    LC_ALL: 'C',
+    LANG: 'C',
+  });
   let gitCmd: Awaited<ReturnType<typeof resolveCommand>>;
   try {
     gitCmd = await resolveCommand('git', childEnv);
