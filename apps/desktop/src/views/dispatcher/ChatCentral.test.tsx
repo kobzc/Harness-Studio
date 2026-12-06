@@ -1,0 +1,173 @@
+import type { ChatAnswer } from '@hs/protocol';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setCoreTransport } from '../../lib/core';
+import { useUiStore } from '../../store/ui';
+import { ChatCentral } from './ChatCentral';
+
+describe('ChatCentral (Camada 0 zero-quota UI)', () => {
+  const projectId = 'proj-chat-1';
+  const invokeMock = vi.fn();
+
+  beforeEach(() => {
+    useUiStore.getState().reset();
+    useUiStore.getState().setLocale('pt-BR');
+    useUiStore.getState().setCoreStatus({ state: 'ready' });
+    useUiStore.getState().setActiveProjectId(projectId);
+
+    invokeMock.mockReset();
+    setCoreTransport({
+      invoke: invokeMock,
+      listen: async () => () => {},
+    });
+  });
+
+  afterEach(() => {
+    setCoreTransport(null);
+  });
+
+  it('shows empty project notice when no active project is selected', () => {
+    useUiStore.getState().setActiveProjectId(null);
+    render(<ChatCentral />);
+
+    expect(screen.getByText(/Camada 0 · Determinístico · 0 tokens/i)).toBeInTheDocument();
+    expect(screen.getByText(/Selecione ou adicione um projeto/i)).toBeInTheDocument();
+  });
+
+  it('submits chat.ask when clicking a QuickChip and renders AnswerCard with asOf, sources, table, and stale warning', async () => {
+    const user = userEvent.setup();
+    const validatedAnswer: ChatAnswer = {
+      intent: 'validated',
+      title: 'Estado de verificação (SHA-bound)',
+      asOf: '2026-12-06T20:30:00.000Z',
+      sources: ['verification_runs', 'git.head', 'git.treeStateHash'],
+      blocks: [
+        {
+          kind: 'text',
+          data: {
+            tone: 'warning',
+            text: 'Aviso (stale): HEAD atual (bbbbbbb) difere do HEAD da última verificação (aaaaaaa).',
+          },
+        },
+        {
+          kind: 'table',
+          data: {
+            headers: ['Etapa', 'Status', 'Duração'],
+            rows: [['typecheck', 'passed', '120 ms']],
+          },
+        },
+        {
+          kind: 'link',
+          data: {
+            label: 'Abrir Tarefas SDD',
+            view: 'tasks',
+          },
+        },
+      ],
+    };
+
+    invokeMock.mockResolvedValueOnce(validatedAnswer);
+
+    render(<ChatCentral />);
+
+    await user.click(screen.getByRole('button', { name: 'O que foi validado?' }));
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith('core_call', {
+        method: 'chat.ask',
+        params: {
+          projectId,
+          text: 'O que foi validado?',
+        },
+      });
+    });
+
+    expect(await screen.findByText('Estado de verificação (SHA-bound)')).toBeInTheDocument();
+    expect(screen.getByText(/Aviso \(stale\): HEAD atual/i)).toBeInTheDocument();
+    expect(screen.getByText('typecheck')).toBeInTheDocument();
+    expect(screen.getByText('verification_runs')).toBeInTheDocument();
+    expect(screen.getByText('git.head')).toBeInTheDocument();
+    expect(screen.getByTestId('chat-answer-asof')).toHaveAttribute(
+      'title',
+      '2026-12-06T20:30:00.000Z',
+    );
+
+    // Clicking the link block switches the active view in useUiStore
+    await user.click(screen.getByRole('button', { name: /Abrir Tarefas SDD/i }));
+    expect(useUiStore.getState().activeView).toBe('tasks');
+  });
+
+  it('triggers a follow-up chat.ask when clicking a suggested chip inside an unknown answer', async () => {
+    const user = userEvent.setup();
+
+    const unknownAnswer: ChatAnswer = {
+      intent: 'unknown',
+      title: 'Consulta fora da Camada 0 (0 tokens)',
+      asOf: '2026-12-06T20:31:00.000Z',
+      sources: ['chat.l0.intents'],
+      blocks: [
+        {
+          kind: 'text',
+          data: {
+            tone: 'info',
+            text: 'A Camada 0 é determinística (0 tokens, sem chamada de LLM).',
+          },
+        },
+        {
+          kind: 'list',
+          data: {
+            title: 'Sugestões rápidas',
+            items: [
+              { label: 'Quanto tenho disponível?', prompt: 'Quanto tenho disponível?' },
+              { label: 'O que mudou?', prompt: 'O que mudou?' },
+            ],
+          },
+        },
+      ],
+    };
+
+    const changesAnswer: ChatAnswer = {
+      intent: 'changes',
+      title: 'Mudanças no repositório',
+      asOf: '2026-12-06T20:31:05.000Z',
+      sources: ['git.status', 'git.head'],
+      blocks: [
+        {
+          kind: 'text',
+          data: { tone: 'success', text: 'Árvore de trabalho limpa.' },
+        },
+      ],
+    };
+
+    invokeMock.mockResolvedValueOnce(unknownAnswer).mockResolvedValueOnce(changesAnswer);
+
+    render(<ChatCentral />);
+
+    const input = screen.getByPlaceholderText(/Pergunte sobre cotas, mudanças, verificação/i);
+    await user.type(input, 'explique física quântica{enter}');
+
+    expect(await screen.findByText('Consulta fora da Camada 0 (0 tokens)')).toBeInTheDocument();
+    expect(screen.getByText('chat.l0.intents')).toBeInTheDocument();
+
+    const suggestionButtons = screen.getAllByRole('button', { name: 'O que mudou?' });
+    // Click the suggestion button inside the unknown answer card (last one in DOM)
+    const cardSuggestion = suggestionButtons[suggestionButtons.length - 1];
+    expect(cardSuggestion).toBeDefined();
+    if (cardSuggestion) {
+      await user.click(cardSuggestion);
+    }
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledTimes(2);
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, 'core_call', {
+      method: 'chat.ask',
+      params: {
+        projectId,
+        text: 'O que mudou?',
+      },
+    });
+    expect(await screen.findByText('Mudanças no repositório')).toBeInTheDocument();
+  });
+});

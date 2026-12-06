@@ -138,6 +138,30 @@ export class ScriptsRepo {
     return rows.map(mapScriptRunRow);
   }
 
+  listByProject(projectId: string, limit?: number): ScriptRunRecord[] {
+    const params: SQLInputValue[] = [projectId];
+    const limitClause = limit !== undefined ? 'LIMIT ?' : '';
+    if (limit !== undefined) {
+      if (!Number.isInteger(limit) || limit <= 0) {
+        throw new Error(`Invalid limit: ${String(limit)}`);
+      }
+      params.push(limit);
+    }
+
+    const rows = this.handle.db
+      .prepare(
+        `SELECT id, script_id, script_version, project_id, task_id,
+                args_json, status, quarantined, wall_ms, raw_ref, started_at
+         FROM script_runs
+         WHERE project_id = ?
+         ORDER BY started_at DESC, rowid DESC
+         ${limitClause}`,
+      )
+      .all(...params) as DbRow[];
+
+    return rows.map(mapScriptRunRow);
+  }
+
   isQuarantined(scriptId: string): boolean {
     const row = this.handle.db
       .prepare('SELECT 1 AS found FROM script_runs WHERE script_id = ? AND quarantined = 1 LIMIT 1')

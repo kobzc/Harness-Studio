@@ -240,6 +240,29 @@ export const EN_MESSAGES: MessageCatalog = {
     'One or more cells violate subscription coverage and will be blocked by routing.apply.',
   'routing.appliedSuccess': 'Routing policy applied with 0 tokens:',
   'routing.previewTitle': 'Live preview: .harness-studio/active-routing.md',
+
+  'chat.title': 'Central Chat',
+  'chat.layerBadge': 'Layer 0 · Deterministic · 0 tokens (no LLM)',
+  'chat.cardBadge': '0 tokens · Layer 0',
+  'chat.noActiveProject':
+    'Select or add a project in the sidebar to ask deterministic zero-quota questions about quotas, Git changes, verification, and Spec status.',
+  'chat.emptyThread':
+    'Ask a question below or pick a quick chip to inspect SQLite, Git, and Spec state with zero LLM tokens.',
+  'chat.inputPlaceholder': 'Ask about quotas, changes, verification, Spec, tasks, or errors...',
+  'chat.submit': 'Ask',
+  'chat.submitting': 'Querying...',
+  'chat.clear': 'Clear chat',
+  'chat.asOfLabel': 'As of',
+  'chat.sourcesLabel': 'Sources',
+  'chat.quickChipsLabel': 'Quick queries (0 tokens)',
+  'chat.errorPrefix': 'Failed to run Layer 0 query:',
+  'chat.intent.quota': 'Quota',
+  'chat.intent.changes': 'Changes',
+  'chat.intent.validated': 'Verification',
+  'chat.intent.pending': 'Spec Pending',
+  'chat.intent.last_task': 'Last Task',
+  'chat.intent.errors': 'Errors',
+  'chat.intent.unknown': 'Unsupported',
 };
 
 export const PT_BR_MESSAGES: Partial<MessageCatalog> = {
@@ -480,6 +503,29 @@ export const PT_BR_MESSAGES: Partial<MessageCatalog> = {
     'Uma ou mais células violam a cobertura do plano e serão bloqueadas pelo routing.apply.',
   'routing.appliedSuccess': 'Política de roteamento aplicada com 0 tokens:',
   'routing.previewTitle': 'Prévia ao vivo: .harness-studio/active-routing.md',
+
+  'chat.title': 'Chat Central',
+  'chat.layerBadge': 'Camada 0 · Determinístico · 0 tokens (sem LLM)',
+  'chat.cardBadge': '0 tokens · Camada 0',
+  'chat.noActiveProject':
+    'Selecione ou adicione um projeto na barra lateral para consultar cotas, mudanças Git, verificação e pendências da Spec com zero tokens.',
+  'chat.emptyThread':
+    'Digite uma pergunta abaixo ou clique em um chip rápido para consultar SQLite, Git e Spec sem gastar nenhum token de LLM.',
+  'chat.inputPlaceholder': 'Pergunte sobre cotas, mudanças, verificação, Spec, tarefas ou erros...',
+  'chat.submit': 'Perguntar',
+  'chat.submitting': 'Consultando...',
+  'chat.clear': 'Limpar chat',
+  'chat.asOfLabel': 'Atualizado em',
+  'chat.sourcesLabel': 'Fontes',
+  'chat.quickChipsLabel': 'Consultas rápidas (0 tokens)',
+  'chat.errorPrefix': 'Não foi possível consultar a Camada 0:',
+  'chat.intent.quota': 'Cotas',
+  'chat.intent.changes': 'Mudanças',
+  'chat.intent.validated': 'Verificação',
+  'chat.intent.pending': 'Spec',
+  'chat.intent.last_task': 'Última Tarefa',
+  'chat.intent.errors': 'Erros',
+  'chat.intent.unknown': 'Fora da Camada 0',
 };
 
 export function translateWithCatalogs(

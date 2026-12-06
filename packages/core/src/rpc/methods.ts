@@ -16,6 +16,7 @@ import { runVerifyBundle, VerifyConfigError } from '@hs/scripts';
 import { ulid } from 'ulid';
 import { z } from 'zod';
 import { CAPABILITY_SEED } from '../capabilities/seed.js';
+import { answerChatLayer0, ChatLayer0Error } from '../chat-l0/answer.js';
 import { migrate } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repos/index.js';
 import type { DatabaseHandle } from '../db/sqlite.js';
@@ -198,6 +199,11 @@ const RoutingGetParamsSchema = z.object({
 const RoutingApplyParamsSchema = z.object({
   projectId: z.string().min(1),
   policy: RoutingPolicySchema,
+});
+
+const ChatAskParamsSchema = z.object({
+  projectId: z.string().min(1),
+  text: z.string().trim().min(1),
 });
 
 const GeminiDockSettingsPatchSchema = z
@@ -900,6 +906,29 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         return await routingService.apply(projectId, policy);
       } catch (err) {
         rethrowRoutingRpcError(err);
+      }
+    },
+  });
+
+  registry.register('chat.ask', {
+    paramsSchema: ChatAskParamsSchema,
+    handler: async (rawParams) => {
+      const { projectId, text } = rawParams as z.infer<typeof ChatAskParamsSchema>;
+      const project = requireProject(projectId);
+      try {
+        return await answerChatLayer0({
+          projectId: project.id,
+          text,
+          repos: deps.repos,
+        });
+      } catch (err) {
+        if (err instanceof ChatLayer0Error || err instanceof ProjectConfigError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+        }
+        if (err instanceof GitError) {
+          rethrowGitRpcError(err);
+        }
+        throw err;
       }
     },
   });

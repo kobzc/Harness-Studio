@@ -4,6 +4,8 @@ export * from './billing/forbidden.js';
 export * from './billing/guard.js';
 export * from './billing/plans.js';
 export * from './capabilities/seed.js';
+export * from './chat-l0/answer.js';
+export * from './chat-l0/intents.js';
 export * from './config/paths.js';
 export * from './db/index.js';
 export * from './git/diff.js';
