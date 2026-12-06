@@ -18,7 +18,7 @@ import {
   type ReportTaskMetadata,
   renderReportMarkdown,
 } from './render-md.js';
-import { extractSymbols, type SymbolExtractionResult } from './symbols.js';
+import { extractSymbols, isSupportedSymbolFile, type SymbolExtractionResult } from './symbols.js';
 
 export {
   type ReportJson,
@@ -30,6 +30,7 @@ export {
   type ExtractedSymbol,
   extractSymbols,
   HEURISTIC_REGEX_DISCLAIMER,
+  isSupportedSymbolFile,
   type SymbolExtractionResult,
   type SymbolKind,
   type SymbolLanguage,
@@ -112,6 +113,33 @@ function fileChangesMatch(a: FileChange, b: FileChange): boolean {
     a.removed === b.removed &&
     (a.origPath ?? null) === (b.origPath ?? null)
   );
+}
+
+/**
+ * Selects tracked (non-untracked) changes attributable to the task, excluding untouched
+ * pre-existing baseline changes while preserving baseline files edited further during the task.
+ */
+export function selectTaskChanges(
+  changes: readonly FileChange[],
+  baselineChanges: readonly FileChange[],
+): FileChange[] {
+  const baselineByPath = new Map<string, FileChange>();
+  for (const entry of baselineChanges) {
+    baselineByPath.set(entry.path, entry);
+  }
+
+  return changes
+    .filter((change) => {
+      if (change.kind === 'untracked') {
+        return false;
+      }
+      const baselineMatch = baselineByPath.get(change.path);
+      if (baselineMatch && fileChangesMatch(change, baselineMatch)) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => compareCodePoints(a.path, b.path));
 }
 
 function summarizeSpecItems(items: readonly SpecItemStatus[]): ReportSpecTotals {
@@ -199,29 +227,17 @@ export function buildReport(input: BuildReportInput): BuiltReport {
   // Baseline changes (prefer explicit input.baselineChanges, fallback to task.baselineChanges)
   const rawBaseline = input.baselineChanges ?? input.task?.baselineChanges ?? [];
   const baselineChanges = [...rawBaseline].sort((a, b) => compareCodePoints(a.path, b.path));
-  const baselineByPath = new Map<string, FileChange>();
-  for (const entry of baselineChanges) {
-    baselineByPath.set(entry.path, entry);
-  }
 
   // Task changes: tracked (non-untracked) changes that are new or changed beyond baseline
-  const taskChanges = input.changes
-    .filter((change) => {
-      if (change.kind === 'untracked') {
-        return false;
-      }
-      const baselineMatch = baselineByPath.get(change.path);
-      if (baselineMatch && fileChangesMatch(change, baselineMatch)) {
-        return false;
-      }
-      return true;
-    })
-    .sort((a, b) => compareCodePoints(a.path, b.path));
+  const taskChanges = selectTaskChanges(input.changes, baselineChanges);
+  const taskChangePaths = new Set(taskChanges.map((change) => change.path));
 
-  // Heuristic regex symbol extraction over provided file contents (sorted by path)
+  // Heuristic regex symbol extraction strictly scoped to task changes (never untouched baseline files)
   const symbols: SymbolExtractionResult[] = [];
   if (input.fileContents) {
-    const sortedPaths = Object.keys(input.fileContents).sort(compareCodePoints);
+    const sortedPaths = Object.keys(input.fileContents)
+      .filter((filePath) => taskChangePaths.has(filePath))
+      .sort(compareCodePoints);
     for (const filePath of sortedPaths) {
       const content = input.fileContents[filePath];
       if (content === undefined) {
@@ -581,11 +597,11 @@ async function standaloneGitStatus(
 
 async function readSafeSourceFiles(
   canonicalRoot: string,
-  changes: readonly FileChange[],
+  taskChanges: readonly FileChange[],
 ): Promise<Record<string, string>> {
   const contents: Record<string, string> = {};
-  const candidates = changes
-    .filter((c) => c.kind !== 'deleted' && c.kind !== 'untracked')
+  const candidates = taskChanges
+    .filter((c) => c.kind !== 'deleted' && c.kind !== 'untracked' && isSupportedSymbolFile(c.path))
     .map((c) => c.path)
     .sort(compareCodePoints)
     .slice(0, MAX_SYMBOL_FILES);
@@ -641,7 +657,9 @@ export async function buildReportFromRepo(
     listUntrackedFn(canonicalRoot, env),
   ]);
 
-  const fileContents = await readSafeSourceFiles(canonicalRoot, changes);
+  const baselineChanges = options.baselineChanges ?? options.task?.baselineChanges ?? [];
+  const taskChanges = selectTaskChanges(changes, baselineChanges);
+  const fileContents = await readSafeSourceFiles(canonicalRoot, taskChanges);
 
   return buildReport({
     projectName: options.projectName ?? basename(canonicalRoot),

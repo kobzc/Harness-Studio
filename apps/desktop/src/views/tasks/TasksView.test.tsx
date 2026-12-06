@@ -269,4 +269,49 @@ describe('TasksView', () => {
 
     expect(screen.getByText(/selecione ou adicione um projeto/i)).toBeInTheDocument();
   });
+
+  it('resets ReportView when switching tasks and ignores verify.progress from other projects', async () => {
+    const secondTask: Task = {
+      id: 'task-2',
+      projectId,
+      title: 'Segunda tarefa isolada',
+      class: 'N2',
+      status: 'open',
+      specRef: null,
+      baseSha: 'UNBORN',
+      baselineChanges: [],
+      createdAt: '2026-12-06T11:30:00.000Z',
+      updatedAt: '2026-12-06T11:30:00.000Z',
+    };
+    tasks = [existingTask, secondTask];
+
+    const user = userEvent.setup();
+    renderWithQueryClient(<TasksView />);
+
+    // Select Task 1 and generate a report with custom summary
+    await user.click(await screen.findByRole('button', { name: /Implementar report\.build/i }));
+    const summaryBox = screen.getByLabelText(/resumo/i);
+    await user.type(summaryBox, 'Resumo exclusivo da tarefa 1');
+    await user.click(screen.getByRole('button', { name: /gerar relatório/i }));
+    expect(await screen.findByText(/Tudo certo\./)).toBeInTheDocument();
+
+    // Emit verify.progress for a DIFFERENT projectId -> must be ignored
+    act(() => {
+      notificationHandler?.({
+        method: 'verify.progress',
+        params: {
+          projectId: 'other-project',
+          stepId: 'foreign-step',
+          status: 'running',
+        },
+      });
+    });
+    expect(screen.queryByTestId('verify-step-foreign-step')).not.toBeInTheDocument();
+
+    // Switch to Task 2 -> ReportView must reset previous report & summary, and baseRef must NOT be 'UNBORN'
+    await user.click(screen.getByRole('button', { name: /Segunda tarefa isolada/i }));
+    expect(screen.queryByText(/Tudo certo\./)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/resumo/i)).toHaveValue('');
+    expect(screen.getByLabelText(/ref base/i)).toHaveValue('');
+  });
 });

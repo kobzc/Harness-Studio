@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { AlertTriangle, Check, Copy, FileText, RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { coreCall } from '../../lib/core';
 import { translate } from '../../lib/i18n';
 import { useUiStore } from '../../store/ui';
@@ -30,10 +30,19 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
   const [base, setBase] = useState(baseRef ?? '');
   const [viewMode, setViewMode] = useState<'rendered' | 'raw'>('rendered');
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setBase(baseRef ?? '');
   }, [baseRef]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const buildMutation = useMutation({
     mutationFn: async () => {
@@ -61,7 +70,13 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
     try {
       await navigator.clipboard?.writeText(reportData.markdown);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
     } catch {
       // Clipboard may be unavailable in headless environments
     }

@@ -49,6 +49,11 @@ function detectLanguage(filePath: string): SymbolLanguage {
   return 'unknown';
 }
 
+/** Returns true when `filePath` has a file extension supported by heuristic regex symbol extraction. */
+export function isSupportedSymbolFile(filePath: string): boolean {
+  return detectLanguage(filePath) !== 'unknown';
+}
+
 const TS_FUNCTION_RE =
   /^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\b/;
 const TS_CLASS_RE = /^\s*(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)\b/;

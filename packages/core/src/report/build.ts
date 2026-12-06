@@ -1,7 +1,12 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import type { FileChange, SpecItemStatus, Task, VerifyResult } from '@hs/protocol';
-import { buildReport, type ReportJson } from '@hs/scripts';
+import {
+  buildReport,
+  isSupportedSymbolFile,
+  type ReportJson,
+  selectTaskChanges,
+} from '@hs/scripts';
 import type { Repositories } from '../db/repos/index.js';
 import { getDiffNumstat } from '../git/diff.js';
 import {
@@ -52,11 +57,11 @@ export interface ProjectReportResult {
 
 async function readSafeRepoSourceFiles(
   canonicalRoot: string,
-  changes: readonly FileChange[],
+  taskChanges: readonly FileChange[],
 ): Promise<Record<string, string>> {
   const contents: Record<string, string> = {};
-  const candidates = changes
-    .filter((c) => c.kind !== 'deleted' && c.kind !== 'untracked')
+  const candidates = taskChanges
+    .filter((c) => c.kind !== 'deleted' && c.kind !== 'untracked' && isSupportedSymbolFile(c.path))
     .map((c) => c.path)
     .sort(compareCodePoints)
     .slice(0, MAX_SYMBOL_FILES);
@@ -97,7 +102,8 @@ function mergeBaseDiffChanges(
     byPath.set(change.path, change);
   }
   for (const entry of baseDiffEntries) {
-    if (!byPath.has(entry.path)) {
+    const existing = byPath.get(entry.path);
+    if (!existing) {
       byPath.set(entry.path, {
         path: entry.path,
         ...(entry.origPath !== undefined ? { origPath: entry.origPath } : {}),
@@ -105,6 +111,14 @@ function mergeBaseDiffChanges(
         added: entry.added,
         removed: entry.removed,
         lastAgent: null,
+      });
+    } else if (existing.kind !== 'untracked') {
+      const mergedOrigPath = entry.origPath ?? existing.origPath;
+      byPath.set(entry.path, {
+        ...existing,
+        ...(mergedOrigPath !== undefined ? { origPath: mergedOrigPath } : {}),
+        added: entry.added,
+        removed: entry.removed,
       });
     }
   }
@@ -118,7 +132,10 @@ function mergeBaseDiffChanges(
 export async function buildProjectReport(
   options: BuildProjectReportOptions,
 ): Promise<ProjectReportResult> {
-  const validatedBase = options.base !== undefined ? validateGitRef(options.base) : undefined;
+  const validatedBase =
+    options.base !== undefined && options.base !== 'UNBORN'
+      ? validateGitRef(options.base)
+      : undefined;
   const canonicalRoot = await canonicalizeRepoPath(options.repoRoot);
 
   let projectName = options.projectName ?? basename(canonicalRoot);
@@ -158,14 +175,20 @@ export async function buildProjectReport(
     task = foundTask;
   }
 
+  const effectiveBase =
+    validatedBase ??
+    (task !== null && task.baseSha.length > 0 && task.baseSha !== 'UNBORN'
+      ? validateGitRef(task.baseSha)
+      : undefined);
+
   const [headSha, currentTreeHash, workingChanges, untracked, baseDiff, specItems] =
     await Promise.all([
       getHeadSha(canonicalRoot, { env: options.env }),
       treeStateHash(canonicalRoot, { env: options.env }),
       getGitStatus(canonicalRoot, { env: options.env }),
       listUntrackedFiles(canonicalRoot, { env: options.env }),
-      validatedBase !== undefined
-        ? getDiffNumstat(canonicalRoot, { base: validatedBase, env: options.env })
+      effectiveBase !== undefined
+        ? getDiffNumstat(canonicalRoot, { base: effectiveBase, env: options.env })
         : Promise.resolve(undefined),
       resolvedProjectId !== null && options.repos !== undefined
         ? getProjectSpecStatus({
@@ -181,12 +204,13 @@ export async function buildProjectReport(
   const effectiveChanges =
     baseDiff !== undefined ? mergeBaseDiffChanges(workingChanges, baseDiff) : workingChanges;
 
-  const fileContents = await readSafeRepoSourceFiles(canonicalRoot, effectiveChanges);
+  const taskChanges = selectTaskChanges(effectiveChanges, task?.baselineChanges ?? []);
+  const fileContents = await readSafeRepoSourceFiles(canonicalRoot, taskChanges);
 
   const built = buildReport({
     projectName,
     task,
-    baseRef: validatedBase ?? task?.baseSha ?? null,
+    baseRef: effectiveBase ?? null,
     headSha,
     treeStateHash: currentTreeHash,
     changes: effectiveChanges,

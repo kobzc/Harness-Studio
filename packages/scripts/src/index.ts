@@ -9,6 +9,7 @@ export {
   estimateTokens,
   extractSymbols,
   HEURISTIC_REGEX_DISCLAIMER,
+  isSupportedSymbolFile,
   type ReportFromRepoDeps,
   type ReportJson,
   type ReportSpecTotals,
@@ -18,6 +19,7 @@ export {
   type SymbolExtractionResult,
   type SymbolKind,
   type SymbolLanguage,
+  selectTaskChanges,
 } from './report-build/index.js';
 export {
   canonicalizePath,

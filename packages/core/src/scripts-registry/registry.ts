@@ -346,10 +346,11 @@ export function createDefaultScriptRegistry(
       kind: 'handler',
       async run(input: ReportBuildInput, ctx: ScriptExecutionContext) {
         const repos = ctx.repos ?? options.repos;
-        assertProjectExists(input.projectId, repos);
+        const resolvedProjectId = input.projectId ?? ctx.projectId ?? undefined;
+        assertProjectExists(resolvedProjectId, repos);
         const built = await buildProjectReport({
           repoRoot: ctx.cwd,
-          projectId: input.projectId,
+          projectId: resolvedProjectId,
           taskId: input.taskId,
           base: input.base,
           summary: input.summary,

@@ -206,7 +206,12 @@ export function TaskDetail({
         </div>
       </section>
 
-      <ReportView projectId={projectId} taskId={task.id} baseRef={task.baseSha} />
+      <ReportView
+        key={`${projectId}:${task.id}`}
+        projectId={projectId}
+        taskId={task.id}
+        baseRef={task.baseSha !== 'UNBORN' ? task.baseSha : null}
+      />
     </div>
   );
 }

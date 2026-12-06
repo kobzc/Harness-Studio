@@ -222,6 +222,13 @@ describe('report.build JSON-RPC & scripts.run integration', () => {
     expect(freshResp.result?.markdown).toContain('computeReportSummary');
     expect(freshResp.result?.markdown).toContain('heurístico regex');
     expect(freshResp.result?.markdown).toContain('scratch-untracked.txt');
+    // Untouched baseline.ts must NOT leak into task changes section (including symbols)
+    const freshTaskSection =
+      freshResp.result?.markdown
+        .split('## Alterações da tarefa')[1]
+        ?.split('## Alterações do baseline pré-existente')[0] ?? '';
+    expect(freshTaskSection).toContain('feature.ts');
+    expect(freshTaskSection).not.toContain('baseline.ts');
     expect(freshResp.result?.json).toMatchObject({
       verificationStale: false,
       verificationEffectiveStatus: 'passed',
@@ -272,6 +279,114 @@ describe('report.build JSON-RPC & scripts.run integration', () => {
       taskId: 'unknown-task-id',
     });
     expect(badTask.error).toMatchObject({
+      code: RPC_DOMAIN_ERROR_CODE,
+      data: { code: 'TASK_NOT_FOUND' },
+    });
+  }, 15_000);
+
+  it('merges committed changes since task.baseSha with cumulative deltas, handles UNBORN baseSha, and rejects cross-project taskId', async () => {
+    const dataDir = makeTempDir('hs-report-base-data-');
+    const repoA = await initTempGitRepo(makeTempDir('hs-report-base-a-'));
+    const repoUnborn = makeTempDir('hs-report-unborn-');
+    await runGit(repoUnborn, ['init']);
+
+    const server = await startServer({
+      dataDir,
+      pipePath: createUniquePipePath(),
+    });
+    servers.push(server);
+
+    const client = await connectRpcClient(server.pipePath, server.token);
+    clients.push(client);
+
+    const addA = await client.call<Project>('projects.add', { rootPath: repoA });
+    const projectAId = addA.result?.id ?? '';
+
+    const addUnborn = await client.call<Project>('projects.add', { rootPath: repoUnborn });
+    const projectUnbornId = addUnborn.result?.id ?? '';
+
+    // Task created at Commit A
+    const taskA = await client.call<Task>('tasks.create', {
+      projectId: projectAId,
+      title: 'Multi-commit task',
+    });
+    const taskAId = taskA.result?.id ?? '';
+
+    // Commit B adds committed-only.ts (3 lines) and cumulative.ts (2 lines)
+    writeFileSync(
+      join(repoA, 'committed-only.ts'),
+      'export function committedHelper() {\n  return 1;\n}\n',
+      'utf8',
+    );
+    writeFileSync(
+      join(repoA, 'cumulative.ts'),
+      'export const a = 1;\nexport const b = 2;\n',
+      'utf8',
+    );
+    await runGit(repoA, ['add', 'committed-only.ts', 'cumulative.ts']);
+    await runGit(repoA, ['commit', '-m', 'commit B']);
+
+    // Further working-tree edit to cumulative.ts (+2 more lines -> 4 lines total since baseSha)
+    writeFileSync(
+      join(repoA, 'cumulative.ts'),
+      'export const a = 1;\nexport const b = 2;\nexport const c = 3;\nexport const d = 4;\n',
+      'utf8',
+    );
+
+    // Call report.build WITHOUT explicit `base` -> must use task.baseSha automatically
+    const resp = await client.call<{
+      markdown: string;
+      json: {
+        taskChanges: Array<{
+          path: string;
+          kind: string;
+          added: number | null;
+          removed: number | null;
+        }>;
+      };
+    }>('report.build', {
+      projectId: projectAId,
+      taskId: taskAId,
+    });
+    expect(resp.error).toBeUndefined();
+    const changesByPath = new Map((resp.result?.json.taskChanges ?? []).map((c) => [c.path, c]));
+    expect(changesByPath.get('committed-only.ts')).toMatchObject({
+      path: 'committed-only.ts',
+      added: 3,
+      removed: 0,
+    });
+    expect(changesByPath.get('cumulative.ts')).toMatchObject({
+      path: 'cumulative.ts',
+      kind: 'modified',
+      added: 4,
+      removed: 0,
+    });
+    expect(resp.result?.markdown).toContain('committedHelper');
+
+    // Task on UNBORN repository (baseSha === 'UNBORN') must not crash report.build
+    const unbornTask = await client.call<Task>('tasks.create', {
+      projectId: projectUnbornId,
+      title: 'Unborn task',
+    });
+    expect(unbornTask.result?.baseSha).toBe('UNBORN');
+    writeFileSync(join(repoUnborn, 'first.ts'), 'export const first = true;\n', 'utf8');
+
+    const unbornReport = await client.call<{ markdown: string; json: Record<string, unknown> }>(
+      'report.build',
+      {
+        projectId: projectUnbornId,
+        taskId: unbornTask.result?.id,
+      },
+    );
+    expect(unbornReport.error).toBeUndefined();
+    expect(unbornReport.result?.markdown).toContain('Unborn task');
+
+    // Cross-project taskId must be rejected with TASK_NOT_FOUND
+    const crossProjectResp = await client.call('report.build', {
+      projectId: projectAId,
+      taskId: unbornTask.result?.id,
+    });
+    expect(crossProjectResp.error).toMatchObject({
       code: RPC_DOMAIN_ERROR_CODE,
       data: { code: 'TASK_NOT_FOUND' },
     });

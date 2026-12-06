@@ -238,4 +238,33 @@ describe('report-build deterministic builder', () => {
     expect(baselineSection).toContain('pre-existing-untouched.ts');
     expect(untrackedSection).toContain('untracked-only.txt');
   });
+
+  it('never leaks untouched pre-existing baseline file symbols into task changes section', () => {
+    const built = buildReport({
+      projectName: 'Demo',
+      headSha: '5555555555555555555555555555555555555555',
+      treeStateHash: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+      baselineChanges: [
+        { path: 'baseline.ts', kind: 'modified', added: 1, removed: 0, lastAgent: null },
+      ],
+      changes: [
+        { path: 'baseline.ts', kind: 'modified', added: 1, removed: 0, lastAgent: null },
+        { path: 'task-feature.ts', kind: 'added', added: 3, removed: 0, lastAgent: null },
+      ],
+      fileContents: {
+        'baseline.ts': 'export const untouchedBaselineSymbol = 1;\n',
+        'task-feature.ts': 'export function taskFeatureSymbol() { return true; }\n',
+      },
+      generatedAt: '2026-12-06T13:15:00.000Z',
+    });
+
+    expect(built.json.symbols.map((s) => s.filePath)).toEqual(['task-feature.ts']);
+    const taskSection =
+      built.markdown
+        .split('## Alterações da tarefa')[1]
+        ?.split('## Alterações do baseline pré-existente')[0] ?? '';
+    expect(taskSection).toContain('taskFeatureSymbol');
+    expect(taskSection).not.toContain('baseline.ts');
+    expect(taskSection).not.toContain('untouchedBaselineSymbol');
+  });
 });

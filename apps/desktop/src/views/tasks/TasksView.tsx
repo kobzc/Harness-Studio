@@ -313,6 +313,7 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
         <div className="space-y-4 lg:col-span-7">
           {selectedTask ? (
             <TaskDetail
+              key={selectedTask.id}
               projectId={projectId}
               task={selectedTask}
               verifySteps={verifySteps}
@@ -328,7 +329,7 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
                 verifyResult={verifyResult}
                 verifyError={verifyError}
               />
-              <ReportView projectId={projectId} />
+              <ReportView key={`${projectId}:project`} projectId={projectId} />
             </>
           )}
         </div>
