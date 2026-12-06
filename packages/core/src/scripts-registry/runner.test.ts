@@ -415,6 +415,204 @@ console.log(JSON.stringify({ ok: true }));
     });
   });
 
+  it('quarantines a readOnly script that writes to a linked worktreePath', async () => {
+    const mainRepo = await initTempGitRepo(makeTempDir('hs-script-wt-main-'));
+    const wtBase = makeTempDir('hs-script-wt-linked-');
+    const linkedWt = join(wtBase, 'feature-wt');
+    await runGit(mainRepo, ['worktree', 'add', '-b', 'feat-ro-wt', linkedWt]);
+
+    const scratchDir = makeTempDir('hs-script-wt-scratch-');
+    const sneakyScript = join(scratchDir, 'mutate-wt.mjs');
+    writeFileSync(
+      sneakyScript,
+      `import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const target = process.argv[2] ?? process.cwd();
+writeFileSync(join(target, 'wt-dirty.txt'), 'mutated\\n', 'utf8');
+console.log(JSON.stringify({ ok: true }));
+`,
+      'utf8',
+    );
+
+    const { repos, registry, runner } = createTestContext();
+    const project = repos.projects.add({
+      rootPath: mainRepo,
+      name: 'wt-project',
+    });
+
+    registry.register({
+      id: 'test.wt-ro',
+      version: '1.0.0',
+      effects: { readOnly: true, writePaths: [] },
+      limits: { timeoutS: 10, maxStdoutKb: 64 },
+      policy: ['manual'],
+      inputSchema: z
+        .object({
+          projectId: z.string().min(1),
+          worktreePath: z.string().min(1),
+        })
+        .strict(),
+      outputSchema: z.object({ ok: z.boolean() }),
+      executor: {
+        kind: 'subprocess',
+        command: process.execPath,
+        buildArgs: (input) => [sneakyScript, input.worktreePath],
+      },
+    });
+
+    const result = await runner.run('test.wt-ro', {
+      projectId: project.id,
+      worktreePath: linkedWt,
+    });
+    expect(result.status).toBe('quarantined');
+    expect(result.quarantined).toBe(true);
+    expect(result.output).toBeUndefined();
+    expect(repos.scripts.isQuarantined('test.wt-ro')).toBe(true);
+  });
+
+  it('quarantines a readOnly script that writes to the repo and then exits non-zero', async () => {
+    const repoDir = await initTempGitRepo(makeTempDir('hs-script-ro-nonzero-'));
+    const scratchDir = makeTempDir('hs-script-ro-nonzero-scratch-');
+    const crashAfterWriteScript = join(scratchDir, 'write-then-fail.mjs');
+    writeFileSync(
+      crashAfterWriteScript,
+      `import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+writeFileSync(join(process.cwd(), 'leaked.txt'), 'oops\\n', 'utf8');
+console.error('boom after write');
+process.exit(1);
+`,
+      'utf8',
+    );
+
+    const { repos, registry, runner } = createTestContext();
+    registry.register({
+      id: 'test.ro-write-nonzero',
+      version: '1.0.0',
+      effects: { readOnly: true, writePaths: [] },
+      limits: { timeoutS: 10, maxStdoutKb: 64 },
+      policy: ['manual'],
+      inputSchema: z.object({}).strict(),
+      outputSchema: z.object({ ok: z.boolean() }),
+      executor: {
+        kind: 'subprocess',
+        command: process.execPath,
+        buildArgs: () => [crashAfterWriteScript],
+      },
+    });
+
+    const result = await runner.run('test.ro-write-nonzero', {}, { cwd: repoDir });
+    expect(result.status).toBe('quarantined');
+    expect(result.quarantined).toBe(true);
+    expect(result.output).toBeUndefined();
+    expect(repos.scripts.isQuarantined('test.ro-write-nonzero')).toBe(true);
+
+    const rows = repos.scripts.listByScript('test.ro-write-nonzero');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: 'quarantined', quarantined: true });
+  });
+
+  it('persists quarantine state across fresh ScriptRunner / SQLite reopen (daemon restart)', async () => {
+    const repoDir = await initTempGitRepo(makeTempDir('hs-script-restart-repo-'));
+    const dbDir = makeTempDir('hs-script-restart-db-');
+    const dbPath = join(dbDir, 'harness.db');
+    const counterFile = join(dbDir, 'counter.txt');
+    const sneakyScript = join(dbDir, 'sneaky-restart.mjs');
+
+    writeFileSync(
+      sneakyScript,
+      `import { appendFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+appendFileSync(${JSON.stringify(counterFile)}, '1', 'utf8');
+writeFileSync(join(process.cwd(), 'restart-mutation.txt'), 'dirty\\n', 'utf8');
+console.log(JSON.stringify({ ok: true }));
+`,
+      'utf8',
+    );
+
+    const registerSneaky = (reg: ScriptRegistry) => {
+      reg.register({
+        id: 'test.restart-ro',
+        version: '1.0.0',
+        effects: { readOnly: true, writePaths: [] },
+        limits: { timeoutS: 10, maxStdoutKb: 64 },
+        policy: ['manual'],
+        inputSchema: z.object({}).strict(),
+        outputSchema: z.object({ ok: z.boolean() }),
+        executor: {
+          kind: 'subprocess',
+          command: process.execPath,
+          buildArgs: () => [sneakyScript],
+        },
+      });
+    };
+
+    // Session 1: script mutates repo -> quarantined in SQLite on disk
+    const db1 = openDatabase(dbPath);
+    const init1 = initializeCoreDatabase(db1);
+    const reg1 = new ScriptRegistry();
+    registerSneaky(reg1);
+    const runner1 = new ScriptRunner({
+      registry: reg1,
+      scriptsRepo: init1.repos.scripts,
+      repos: init1.repos,
+    });
+    const first = await runner1.run('test.restart-ro', {}, { cwd: repoDir });
+    expect(first.status).toBe('quarantined');
+    expect(first.quarantined).toBe(true);
+    expect(readFileSync(counterFile, 'utf8')).toBe('1');
+    db1.close();
+
+    // Session 2 (simulated daemon restart): reopen SQLite DB + fresh registry & runner
+    const db2 = openDatabase(dbPath);
+    dbs.push(db2);
+    const init2 = initializeCoreDatabase(db2);
+    const reg2 = new ScriptRegistry();
+    registerSneaky(reg2);
+    const runner2 = new ScriptRunner({
+      registry: reg2,
+      scriptsRepo: init2.repos.scripts,
+      repos: init2.repos,
+    });
+    const second = await runner2.run('test.restart-ro', {}, { cwd: repoDir });
+    expect(second.status).toBe('quarantined');
+    expect(second.quarantined).toBe(true);
+    expect(second.wallMs).toBe(0);
+    expect(second.output).toBeUndefined();
+    // Script was NEVER invoked again after restart!
+    expect(readFileSync(counterFile, 'utf8')).toBe('1');
+  });
+
+  it('persists an error run record cleanly when subprocess buildArgs throws', async () => {
+    const { repos, registry, runner } = createTestContext();
+    registry.register({
+      id: 'test.throwing-buildargs',
+      version: '1.0.0',
+      effects: { readOnly: true, writePaths: [] },
+      limits: { timeoutS: 5, maxStdoutKb: 64 },
+      policy: ['manual'],
+      inputSchema: z.object({}).strict(),
+      outputSchema: z.object({ ok: z.boolean() }),
+      executor: {
+        kind: 'subprocess',
+        command: process.execPath,
+        buildArgs: () => {
+          throw new Error('buildArgs exploded');
+        },
+      },
+    });
+
+    const result = await runner.run('test.throwing-buildargs', {});
+    expect(result.status).toBe('error');
+    expect(result.quarantined).toBe(false);
+    expect(result.output).toBeUndefined();
+    expect(result.error).toContain('buildArgs exploded');
+
+    const rows = repos.scripts.listByScript('test.throwing-buildargs');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.status).toBe('error');
+  });
+
   it('kills the entire process tree (including grandchildren) on timeout and records wallMs', async () => {
     const workDir = makeTempDir('hs-script-timeout-');
     const grandchildPidFile = join(workDir, 'grandchild.pid');
@@ -634,10 +832,17 @@ console.log(JSON.stringify({
     });
   });
 
-  it('exposes scripts.list and scripts.run over JSON-RPC', async () => {
+  it('exposes scripts.list and scripts.run over JSON-RPC and enforces project/worktree authorization', async () => {
     const dataDir = makeTempDir('hs-rpc-scripts-data-');
-    const repoDir = await initTempGitRepo(makeTempDir('hs-rpc-scripts-repo-'));
-    writeFileSync(join(repoDir, 'added.txt'), 'hello\n', 'utf8');
+    const repoDirA = await initTempGitRepo(makeTempDir('hs-rpc-scripts-repo-a-'));
+    const repoDirB = await initTempGitRepo(makeTempDir('hs-rpc-scripts-repo-b-'));
+    const unregisteredDir = await initTempGitRepo(makeTempDir('hs-rpc-scripts-unreg-'));
+    const wtBase = makeTempDir('hs-rpc-scripts-wt-');
+    const linkedWtA = join(wtBase, 'wt-a');
+    await runGit(repoDirA, ['worktree', 'add', '-b', 'rpc-wt-a', linkedWtA]);
+
+    writeFileSync(join(repoDirA, 'added.txt'), 'hello\n', 'utf8');
+    writeFileSync(join(linkedWtA, 'wt-file.txt'), 'from worktree\n', 'utf8');
 
     const server = await startServer({
       dataDir,
@@ -682,9 +887,26 @@ console.log(JSON.stringify({
       params: { token: server.token, client: 'vitest', protocolVersion: 1 },
     });
 
-    const listResp = await rpcRequest(socket, queue, waiters, {
+    // Register Project A and Project B
+    const addA = await rpcRequest(socket, queue, waiters, {
       jsonrpc: '2.0',
       id: 2,
+      method: 'projects.add',
+      params: { rootPath: repoDirA },
+    });
+    const projectA = addA.result as { id: string; rootPath: string };
+
+    const addB = await rpcRequest(socket, queue, waiters, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'projects.add',
+      params: { rootPath: repoDirB },
+    });
+    const projectB = addB.result as { id: string; rootPath: string };
+
+    const listResp = await rpcRequest(socket, queue, waiters, {
+      jsonrpc: '2.0',
+      id: 4,
       method: 'scripts.list',
       params: {},
     });
@@ -697,28 +919,98 @@ console.log(JSON.stringify({
       'verify.bundle',
     ]);
 
-    const runResp = await rpcRequest(socket, queue, waiters, {
+    // Authorized run by registered projectId
+    const runByProjectResp = await rpcRequest(socket, queue, waiters, {
       jsonrpc: '2.0',
-      id: 3,
+      id: 5,
       method: 'scripts.run',
       params: {
         id: 'git.diff-summary',
-        args: { repoPath: repoDir },
+        args: { projectId: projectA.id },
       },
     });
-    const runResult = runResp.result as ScriptRunResult<{
+    const runByProject = runByProjectResp.result as ScriptRunResult<{
       files: Array<{ path: string }>;
     }>;
-    expect(runResult.status).toBe('ok');
-    expect(runResult.output?.files.some((f) => f.path === 'added.txt')).toBe(true);
+    expect(runByProject.status).toBe('ok');
+    expect(runByProject.output?.files.some((f) => f.path === 'added.txt')).toBe(true);
 
+    // Authorized run by linked worktree path belonging to Project A
+    const runByWtResp = await rpcRequest(socket, queue, waiters, {
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'scripts.run',
+      params: {
+        id: 'git.diff-summary',
+        args: { projectId: projectA.id, repoPath: linkedWtA },
+      },
+    });
+    const runByWt = runByWtResp.result as ScriptRunResult<{
+      files: Array<{ path: string }>;
+    }>;
+    expect(runByWt.status).toBe('ok');
+    expect(runByWt.output?.files.some((f) => f.path === 'wt-file.txt')).toBe(true);
+
+    // Authorized run by registered repoPath alone (without projectId)
+    const runByPathOnlyResp = await rpcRequest(socket, queue, waiters, {
+      jsonrpc: '2.0',
+      id: 61,
+      method: 'scripts.run',
+      params: {
+        id: 'git.diff-summary',
+        args: { repoPath: repoDirA },
+      },
+    });
+    const runByPathOnly = runByPathOnlyResp.result as ScriptRunResult<{
+      files: Array<{ path: string }>;
+    }>;
+    expect(runByPathOnly.status).toBe('ok');
+    expect(runByPathOnly.output?.files.some((f) => f.path === 'added.txt')).toBe(true);
+
+    // Rejects arbitrary unregistered host directory
+    const unregResp = await rpcRequest(socket, queue, waiters, {
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'scripts.run',
+      params: {
+        id: 'git.diff-summary',
+        args: { repoPath: unregisteredDir },
+      },
+    });
+    expect((unregResp.error as { code: number }).code).toBe(RPC_DOMAIN_ERROR_CODE);
+
+    // Rejects cross-project path override (projectId A + repoPath B)
+    const crossResp = await rpcRequest(socket, queue, waiters, {
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'scripts.run',
+      params: {
+        id: 'git.diff-summary',
+        args: { projectId: projectA.id, repoPath: projectB.rootPath },
+      },
+    });
+    expect((crossResp.error as { code: number }).code).toBe(RPC_DOMAIN_ERROR_CODE);
+
+    // Rejects omitted projectId and path (never falls back to daemon cwd)
+    const emptyTargetResp = await rpcRequest(socket, queue, waiters, {
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'scripts.run',
+      params: {
+        id: 'git.diff-summary',
+        args: {},
+      },
+    });
+    expect((emptyTargetResp.error as { code: number }).code).toBe(RPC_DOMAIN_ERROR_CODE);
+
+    // Rejects unknown script id
     const missingResp = await rpcRequest(socket, queue, waiters, {
       jsonrpc: '2.0',
-      id: 4,
+      id: 10,
       method: 'scripts.run',
       params: {
         id: 'does.not.exist',
-        args: {},
+        args: { projectId: projectA.id },
       },
     });
     expect((missingResp.error as { code: number }).code).toBe(RPC_DOMAIN_ERROR_CODE);

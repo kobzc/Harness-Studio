@@ -130,6 +130,9 @@ function resolveEffectiveCwd(
   if (options?.cwd && options.cwd.trim().length > 0) {
     return options.cwd;
   }
+  if (typeof parsedArgs.worktreePath === 'string' && parsedArgs.worktreePath.trim().length > 0) {
+    return parsedArgs.worktreePath;
+  }
   if (typeof parsedArgs.repoPath === 'string' && parsedArgs.repoPath.trim().length > 0) {
     return parsedArgs.repoPath;
   }
@@ -477,8 +480,16 @@ export class ScriptRunner {
         return { status: 'error', error: message };
       }
 
-      const cmdArgs = executor.buildArgs(input, ctx);
-      const stdinPayload = executor.stdin?.(input, ctx);
+      let cmdArgs: string[];
+      let stdinPayload: string | undefined;
+      try {
+        cmdArgs = executor.buildArgs(input, ctx);
+        stdinPayload = executor.stdin?.(input, ctx);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        recorder?.record('err', message);
+        return { status: 'error', error: message };
+      }
 
       let childResult: Awaited<ReturnType<typeof spawnSafe>['result']>;
       let childPid: number | undefined;

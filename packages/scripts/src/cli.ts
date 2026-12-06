@@ -24,14 +24,19 @@ interface ParsedCliArgs {
   argsJson?: string;
   cwd?: string;
   envelope: boolean;
+  help: boolean;
   error?: string;
 }
+
+const CLI_USAGE =
+  'Usage: hs-scripts <list | script-id> [--args <json>] [--cwd <path>] [--envelope]';
 
 function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let command: string | null = null;
   let argsJson: string | undefined;
   let cwd: string | undefined;
   let envelope = false;
+  let help = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -39,10 +44,15 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       continue;
     }
 
+    if (token === '--help' || token === '-h') {
+      help = true;
+      continue;
+    }
+
     if (token === '--args') {
       const next = argv[i + 1];
       if (next === undefined) {
-        return { command, envelope, error: 'Missing JSON value for --args' };
+        return { command, envelope, help, error: 'Missing JSON value for --args' };
       }
       argsJson = next;
       i += 1;
@@ -57,7 +67,7 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     if (token === '--cwd') {
       const next = argv[i + 1];
       if (next === undefined) {
-        return { command, envelope, error: 'Missing path value for --cwd' };
+        return { command, envelope, help, error: 'Missing path value for --cwd' };
       }
       cwd = next;
       i += 1;
@@ -74,18 +84,18 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       continue;
     }
 
-    if (token.startsWith('--')) {
-      return { command, envelope, error: `Unknown option: ${token}` };
+    if (token.startsWith('-')) {
+      return { command, envelope, help, error: `Unknown option: ${token}` };
     }
 
     if (command === null) {
       command = token;
     } else {
-      return { command, envelope, error: `Unexpected positional argument: ${token}` };
+      return { command, envelope, help, error: `Unexpected positional argument: ${token}` };
     }
   }
 
-  return { command, argsJson, cwd, envelope };
+  return { command, argsJson, cwd, envelope, help };
 }
 
 async function readProcessStdin(): Promise<string> {
@@ -120,12 +130,13 @@ export async function runScriptsCli(
     return 1;
   }
 
-  if (!parsed.command || parsed.command === 'help' || parsed.command === '--help') {
-    writeErr(
-      `${JSON.stringify({
-        error: 'Usage: hs-scripts <list | script-id> [--args <json>] [--cwd <path>] [--envelope]',
-      })}\n`,
-    );
+  if (parsed.help || parsed.command === 'help') {
+    writeOut(`${CLI_USAGE}\n`);
+    return 0;
+  }
+
+  if (!parsed.command) {
+    writeErr(`${JSON.stringify({ error: CLI_USAGE })}\n`);
     return 1;
   }
 

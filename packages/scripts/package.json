@@ -17,8 +17,7 @@
   },
   "dependencies": {
     "@hs/core": "workspace:*",
-    "@hs/protocol": "workspace:*",
-    "zod": "^4.6.7"
+    "@hs/protocol": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.11"

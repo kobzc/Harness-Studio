@@ -125,6 +125,24 @@ describe('packages/scripts CLI', () => {
     expect(parsed.summary).toMatchObject({ total: 1, pending: 1 });
   });
 
+  it('prints usage and exits 0 for --help and -h', async () => {
+    for (const flag of ['--help', '-h']) {
+      let stdout = '';
+      let stderr = '';
+      const code = await runScriptsCli([flag], {
+        stdout(chunk) {
+          stdout += chunk;
+        },
+        stderr(chunk) {
+          stderr += chunk;
+        },
+      });
+      expect(code).toBe(0);
+      expect(stderr).toBe('');
+      expect(stdout).toMatch(/Usage:\s*hs-scripts/i);
+    }
+  });
+
   it('returns non-zero and writes JSON error to stderr for unknown script or invalid JSON args', async () => {
     let stdout = '';
     let stderr = '';

@@ -543,12 +543,177 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     handler: () => scriptRegistry.list(),
   });
 
+  const SCRIPT_TARGET_PATH_KEYS = ['worktreePath', 'repoPath', 'projectRoot'] as const;
+
+  const authorizeScriptRunTarget = async (
+    rawArgs: Record<string, unknown>,
+  ): Promise<{
+    cwd: string;
+    projectId: string;
+    taskId: string | null;
+    sanitizedArgs: Record<string, unknown>;
+  }> => {
+    const rawProjectId = rawArgs.projectId;
+    if (
+      rawProjectId !== undefined &&
+      (typeof rawProjectId !== 'string' || rawProjectId.trim().length === 0)
+    ) {
+      throw new RpcError(RPC_ERROR_CODES.INVALID_PARAMS, 'projectId must be a non-empty string');
+    }
+
+    const providedPathEntries: Array<{
+      key: (typeof SCRIPT_TARGET_PATH_KEYS)[number];
+      value: string;
+    }> = [];
+    for (const key of SCRIPT_TARGET_PATH_KEYS) {
+      const value = rawArgs[key];
+      if (value === undefined) {
+        continue;
+      }
+      if (typeof value !== 'string' || value.trim().length === 0) {
+        throw new RpcError(RPC_ERROR_CODES.INVALID_PARAMS, `${key} must be a non-empty string`);
+      }
+      providedPathEntries.push({ key, value });
+    }
+
+    const taskId =
+      typeof rawArgs.taskId === 'string' && rawArgs.taskId.trim().length > 0
+        ? rawArgs.taskId
+        : null;
+
+    let authorizedProjectId: string;
+    let authorizedCwd: string;
+
+    if (typeof rawProjectId === 'string') {
+      const project = requireProject(rawProjectId);
+      authorizedProjectId = project.id;
+      try {
+        if (providedPathEntries.length === 0) {
+          authorizedCwd = await canonicalizeRepoPath(project.rootPath);
+        } else {
+          let resolvedFirst: string | null = null;
+          for (const entry of providedPathEntries) {
+            const candidate = await resolveAuthorizedWorktree(project.rootPath, entry.value);
+            if (resolvedFirst === null) {
+              resolvedFirst = candidate;
+            } else if (!sameFilesystemPath(resolvedFirst, candidate)) {
+              throw new RpcError(
+                RPC_DOMAIN_ERROR_CODE,
+                'Conflicting target paths in scripts.run arguments',
+                { code: 'INVALID_WORKTREE' },
+              );
+            }
+          }
+          authorizedCwd = resolvedFirst ?? (await canonicalizeRepoPath(project.rootPath));
+        }
+      } catch (err) {
+        if (err instanceof RpcError) {
+          throw err;
+        }
+        throw rethrowGitRpcError(err);
+      }
+    } else if (providedPathEntries.length > 0) {
+      let candidatePath: string;
+      try {
+        let resolvedFirst: string | null = null;
+        for (const entry of providedPathEntries) {
+          const canonical = await canonicalizeRepoPath(entry.value);
+          if (resolvedFirst === null) {
+            resolvedFirst = canonical;
+          } else if (!sameFilesystemPath(resolvedFirst, canonical)) {
+            throw new RpcError(
+              RPC_DOMAIN_ERROR_CODE,
+              'Conflicting target paths in scripts.run arguments',
+              { code: 'INVALID_WORKTREE' },
+            );
+          }
+        }
+        candidatePath = resolvedFirst ?? '';
+      } catch (err) {
+        if (err instanceof RpcError) {
+          throw err;
+        }
+        throw rethrowGitRpcError(err);
+      }
+
+      let matchedProjectId: string | null = null;
+      let matchedCwd: string | null = null;
+      for (const project of deps.repos.projects.list()) {
+        let canonicalRoot: string;
+        try {
+          canonicalRoot = await canonicalizeRepoPath(project.rootPath);
+        } catch {
+          continue;
+        }
+        if (sameFilesystemPath(candidatePath, canonicalRoot)) {
+          matchedProjectId = project.id;
+          matchedCwd = canonicalRoot;
+          break;
+        }
+        try {
+          const worktrees = await listWorktrees(canonicalRoot);
+          for (const wt of worktrees) {
+            const canonicalWt = await canonicalizeRepoPath(wt.path);
+            if (sameFilesystemPath(candidatePath, canonicalWt)) {
+              matchedProjectId = project.id;
+              matchedCwd = canonicalWt;
+              break;
+            }
+          }
+        } catch {
+          // Ignore projects whose worktree listing cannot be inspected
+        }
+        if (matchedProjectId !== null) {
+          break;
+        }
+      }
+
+      if (matchedProjectId === null || matchedCwd === null) {
+        throw new RpcError(
+          RPC_DOMAIN_ERROR_CODE,
+          `Target path is not associated with any registered project: ${providedPathEntries[0]?.value ?? ''}`,
+          { code: 'UNAUTHORIZED_PATH' },
+        );
+      }
+      authorizedProjectId = matchedProjectId;
+      authorizedCwd = matchedCwd;
+    } else {
+      throw new RpcError(
+        RPC_DOMAIN_ERROR_CODE,
+        'scripts.run requires a registered projectId or an authorized project/worktree path',
+        { code: 'PROJECT_REQUIRED' },
+      );
+    }
+
+    const sanitizedArgs: Record<string, unknown> = { ...rawArgs };
+    for (const entry of providedPathEntries) {
+      sanitizedArgs[entry.key] = authorizedCwd;
+    }
+
+    return {
+      cwd: authorizedCwd,
+      projectId: authorizedProjectId,
+      taskId,
+      sanitizedArgs,
+    };
+  };
+
   registry.register('scripts.run', {
     paramsSchema: ScriptsRunParamsSchema,
     handler: async (rawParams) => {
       const { id, args } = rawParams as z.infer<typeof ScriptsRunParamsSchema>;
+      if (!scriptRegistry.has(id)) {
+        throw new RpcError(RPC_DOMAIN_ERROR_CODE, `Script not found: ${id}`, {
+          code: 'SCRIPT_NOT_FOUND',
+        });
+      }
+      const target = await authorizeScriptRunTarget(args);
       try {
-        return await scriptRunner.run(id, args);
+        return await scriptRunner.run(id, target.sanitizedArgs, {
+          cwd: target.cwd,
+          projectId: target.projectId,
+          taskId: target.taskId,
+        });
       } catch (err) {
         if (err instanceof ScriptRunnerError) {
           throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });

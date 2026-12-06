@@ -274,18 +274,14 @@ async function runStandaloneSpecStatus(
   });
 }
 
-function resolveProjectRootFromRepos(
-  projectId: string | undefined,
-  repos: Repositories | undefined,
-): string | null {
+function assertProjectExists(projectId: string | undefined, repos: Repositories | undefined): void {
   if (!projectId || !repos) {
-    return null;
+    return;
   }
   const project = repos.projects.getById(projectId);
   if (!project) {
     throw new Error(`Project not found: ${projectId}`);
   }
-  return project.rootPath;
 }
 
 function createUnattachedExecutor<TInput extends Record<string, unknown>, TOutput>(
@@ -371,8 +367,9 @@ export function createDefaultScriptRegistry(
       kind: 'handler',
       async run(input: GitDiffSummaryInput, ctx: ScriptExecutionContext) {
         const repos = ctx.repos ?? options.repos;
-        const targetRepo =
-          input.repoPath ?? resolveProjectRootFromRepos(input.projectId, repos) ?? ctx.cwd;
+        assertProjectExists(input.projectId, repos);
+        // Always execute against ctx.cwd so the executed directory matches the runner's read-only snapshot.
+        const targetRepo = ctx.cwd;
 
         const [headSha, files, diffStats] = await Promise.all([
           getHeadSha(targetRepo, { env: ctx.env }),
@@ -435,16 +432,16 @@ export function createDefaultScriptRegistry(
           if (!project) {
             throw new Error(`Project not found: ${input.projectId}`);
           }
+          // Always execute against ctx.cwd so the executed directory matches the runner's read-only snapshot.
           items = await getProjectSpecStatus({
-            projectRoot: project.rootPath,
+            projectRoot: ctx.cwd,
             projectId: project.id,
             verificationRepo: repos.verification,
             tasksRepo: repos.tasks,
             env: ctx.env,
           });
         } else {
-          const targetRoot = input.projectRoot ?? ctx.cwd;
-          items = await runStandaloneSpecStatus(targetRoot, ctx.env);
+          items = await runStandaloneSpecStatus(ctx.cwd, ctx.env);
         }
 
         return {
