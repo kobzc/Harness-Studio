@@ -1,5 +1,7 @@
 import DOMPurify from 'dompurify';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { translate } from '../../lib/i18n';
+import { useUiStore } from '../../store/ui';
 
 export interface MermaidBlockProps {
   code: string;
@@ -9,13 +11,18 @@ export interface MermaidBlockProps {
 let mermaidInitialized = false;
 
 export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
+  const locale = useUiStore((s) => s.locale);
+  const t = (key: string) => translate(locale, key);
+
   const rawId = useId();
   const diagramId = `hs-mermaid-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const renderSeqRef = useRef(0);
   const [svgMarkup, setSvgMarkup] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    const renderId = `${diagramId}-${++renderSeqRef.current}`;
     setSvgMarkup(null);
     setError(null);
 
@@ -28,10 +35,13 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
             startOnLoad: false,
             securityLevel: 'strict',
             theme: 'dark',
+            htmlLabels: false,
+            flowchart: { htmlLabels: false },
+            class: { htmlLabels: false },
           });
           mermaidInitialized = true;
         }
-        const rendered = await mermaid.render(diagramId, code);
+        const rendered = await mermaid.render(renderId, code);
         if (cancelled) {
           return;
         }
@@ -41,7 +51,7 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
         setSvgMarkup(safeSvg);
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Unable to render Mermaid diagram');
+          setError(err instanceof Error ? err.message : '');
         }
       }
     })();
@@ -51,14 +61,15 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
     };
   }, [code, diagramId]);
 
-  if (error) {
+  if (error !== null) {
     return (
       <div
         data-testid="mermaid-block-fallback"
         className={`my-3 rounded-lg border border-amber-500/30 bg-slate-900/90 p-3 ${className}`}
       >
         <div className="mb-2 text-xs font-medium text-amber-300">
-          Mermaid diagram preview unavailable ({error})
+          {t('explorer.mermaid.unavailable')}
+          {error ? ` (${error})` : ''}
         </div>
         <pre className="overflow-x-auto rounded bg-slate-950 p-2.5 font-mono text-xs text-slate-300">
           <code>{code}</code>
@@ -73,7 +84,7 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
         data-testid="mermaid-block-loading"
         className={`my-3 rounded-lg border border-slate-800 bg-slate-900/60 p-4 text-xs text-slate-400 ${className}`}
       >
-        Rendering Mermaid diagram...
+        {t('explorer.mermaid.loading')}
       </div>
     );
   }
@@ -82,7 +93,7 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
     <div
       data-testid="mermaid-block"
       className={`my-3 overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/70 p-3 ${className}`}
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG is strictly rendered with Mermaid securityLevel='strict' and sanitized with DOMPurify SVG profile.
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG is strictly rendered with Mermaid securityLevel='strict', pure SVG labels (htmlLabels=false), and sanitized with DOMPurify SVG profile.
       dangerouslySetInnerHTML={{ __html: svgMarkup }}
     />
   );

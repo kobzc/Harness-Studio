@@ -19,7 +19,7 @@ export function joinProjectPath(rootPath: string, relPath: string): string {
 }
 
 export function buildVsCodeFileUri(absPath: string, line?: number, col?: number): string {
-  const normalized = absPath.replaceAll('\\', '/');
+  const normalized = absPath.replaceAll('\\', '/').replace(/^\/\/\?\//, '');
   const isWindowsDrive = /^[A-Za-z]:(?:\/|$)/.test(normalized);
 
   let encodedPath: string;

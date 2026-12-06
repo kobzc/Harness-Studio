@@ -33,6 +33,15 @@ describe('buildVsCodeFileUri', () => {
       'vscode://file/home/dev/Harness%20Studio/Relat%C3%B3rios/resumo.md:10',
     );
   });
+
+  it('strips Windows extended-length path prefixes (\\\\?\\ and //?/) before drive-letter handling', () => {
+    expect(
+      buildVsCodeFileUri('\\\\?\\C:\\Users\\PrgLu\\Projetos\\Harness Studio\\ação.md', 8),
+    ).toBe('vscode://file/C:/Users/PrgLu/Projetos/Harness%20Studio/a%C3%A7%C3%A3o.md:8');
+    expect(buildVsCodeFileUri('//?/D:/Work/Harness Studio/file.ts')).toBe(
+      'vscode://file/D:/Work/Harness%20Studio/file.ts',
+    );
+  });
 });
 
 describe('joinProjectPath', () => {

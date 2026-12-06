@@ -162,6 +162,8 @@ export const EN_MESSAGES: MessageCatalog = {
   'explorer.role.tests': 'Tests & Fixtures',
   'explorer.role.config': 'Configuration',
   'explorer.role.other': 'Other Assets',
+  'explorer.mermaid.loading': 'Rendering Mermaid diagram...',
+  'explorer.mermaid.unavailable': 'Mermaid diagram preview unavailable',
 };
 
 export const PT_BR_MESSAGES: Partial<MessageCatalog> = {
@@ -324,6 +326,8 @@ export const PT_BR_MESSAGES: Partial<MessageCatalog> = {
   'explorer.role.tests': 'Testes & Fixtures',
   'explorer.role.config': 'Configurações',
   'explorer.role.other': 'Outros Arquivos',
+  'explorer.mermaid.loading': 'Renderizando diagrama Mermaid...',
+  'explorer.mermaid.unavailable': 'Pré-visualização do diagrama Mermaid indisponível',
 };
 
 export function translateWithCatalogs(

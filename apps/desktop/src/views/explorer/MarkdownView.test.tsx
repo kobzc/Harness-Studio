@@ -73,4 +73,13 @@ describe('MarkdownView', () => {
     expect(mermaidBlockSpy).toHaveBeenCalledWith('flowchart LR\n  A[Desktop] --> B[Core]');
     expect(screen.getByTestId('mock-mermaid-block')).toHaveTextContent('flowchart LR');
   });
+
+  it('adds target="_blank" and rel="noopener noreferrer" to rendered links', () => {
+    render(<MarkdownView content="Read [Harness Docs](https://example.com/docs) for details." />);
+
+    const link = screen.getByRole('link', { name: 'Harness Docs' });
+    expect(link).toHaveAttribute('href', 'https://example.com/docs');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
 });

@@ -131,20 +131,26 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
   }, [changes]);
 
   const selectedChange = selectedPath ? (changesByPath.get(selectedPath) ?? null) : null;
+  const effectiveViewerMode: ViewerPaneMode =
+    viewerMode === 'diff' && !selectedChange ? 'file' : viewerMode;
+  const activeProjectIdValue = activeProject?.id ?? null;
 
   const fileVersionsQuery = useQuery<{ head: string | null; working: string | null }>({
-    queryKey: ['git', 'fileVersions', activeProject?.id, selectedPath],
+    queryKey: ['git', 'fileVersions', activeProjectIdValue, selectedPath],
     queryFn: () => {
-      if (!activeProject || !selectedPath) {
+      if (!activeProjectIdValue || !selectedPath) {
         return Promise.resolve({ head: null, working: null });
       }
       return coreCall('git.fileVersions', {
-        projectId: activeProject.id,
+        projectId: activeProjectIdValue,
         path: selectedPath,
       });
     },
     enabled:
-      isCoreReady && activeProject !== null && selectedPath !== null && viewerMode === 'diff',
+      isCoreReady &&
+      activeProjectIdValue !== null &&
+      selectedPath !== null &&
+      effectiveViewerMode === 'diff',
   });
 
   const readFileQuery = useQuery<ReadFileResult>({
@@ -155,12 +161,13 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
       }
       return fsReadFile(effectiveRootPath, selectedPath);
     },
-    enabled: effectiveRootPath.length > 0 && selectedPath !== null && viewerMode === 'file',
+    enabled:
+      effectiveRootPath.length > 0 && selectedPath !== null && effectiveViewerMode === 'file',
   });
 
   // Watch active project/worktree via Rust FS watcher and invalidate queries on fs://changed.
   useEffect(() => {
-    if (!effectiveRootPath || !activeProject) {
+    if (!effectiveRootPath || !activeProjectIdValue) {
       return;
     }
     let active = true;
@@ -173,9 +180,11 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
         return;
       }
       void queryClient.invalidateQueries({ queryKey: ['fs', 'list', effectiveRootPath] });
-      void queryClient.invalidateQueries({ queryKey: ['git', 'status', activeProject.id] });
+      void queryClient.invalidateQueries({ queryKey: ['git', 'status', activeProjectIdValue] });
       void queryClient.invalidateQueries({ queryKey: ['fs', 'read', effectiveRootPath] });
-      void queryClient.invalidateQueries({ queryKey: ['git', 'fileVersions', activeProject.id] });
+      void queryClient.invalidateQueries({
+        queryKey: ['git', 'fileVersions', activeProjectIdValue],
+      });
     }).then((dispose) => {
       if (active) {
         unlisten = dispose;
@@ -188,7 +197,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
       active = false;
       unlisten?.();
     };
-  }, [activeProject, effectiveRootPath, queryClient]);
+  }, [activeProjectIdValue, effectiveRootPath, queryClient]);
 
   // Global Ctrl+P shortcut for fuzzy file finder.
   useEffect(() => {
@@ -464,7 +473,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
               )}
 
               <div className="min-h-0 flex-1 overflow-hidden">
-                {viewerMode === 'diff' ? (
+                {effectiveViewerMode === 'diff' ? (
                   <DiffViewer
                     path={selectedPath}
                     rootPath={effectiveRootPath}

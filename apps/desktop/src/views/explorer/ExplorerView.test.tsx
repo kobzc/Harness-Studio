@@ -260,4 +260,93 @@ describe('ExplorerView', () => {
     renderWithQueryClient(<ExplorerView projects={[project]} />);
     expect(screen.getByTestId('explorer-empty-project')).toBeInTheDocument();
   });
+
+  it('falls back to FileViewer when selected changed file becomes clean after git.status refresh', async () => {
+    const user = userEvent.setup();
+    let currentChanges = [...gitChanges];
+    const fsChangeRef: {
+      current: ((payload: { rootPath: string; changedPaths: string[] }) => void) | null;
+    } = { current: null };
+
+    coreInvokeMock.mockImplementation(
+      async (command: string, args?: { method: string; params: Record<string, unknown> }) => {
+        if (command !== 'core_call' || !args) {
+          return {};
+        }
+        switch (args.method) {
+          case 'git.worktrees':
+            return worktrees;
+          case 'git.status':
+            return currentChanges;
+          case 'git.fileVersions':
+            return {
+              head: 'export const version = 1;\n',
+              working: 'export const version = 2;\n',
+            };
+          default:
+            return {};
+        }
+      },
+    );
+
+    setFsTransport({
+      invoke: fsInvokeMock,
+      listen: vi.fn(async (event: string, handler: (payload: unknown) => void) => {
+        if (event === 'fs://changed') {
+          fsChangeRef.current = handler as (payload: {
+            rootPath: string;
+            changedPaths: string[];
+          }) => void;
+        }
+        return () => {
+          fsChangeRef.current = null;
+        };
+      }),
+    });
+
+    renderWithQueryClient(<ExplorerView projects={[project]} />);
+
+    const modifiedRow = await screen.findByTestId('change-item-packages/core/src/index.ts');
+    await user.click(modifiedRow);
+    expect(await screen.findByTestId('diff-viewer')).toBeInTheDocument();
+
+    // File is committed/cleaned -> git.status no longer lists it
+    currentChanges = [];
+    fsChangeRef.current?.({
+      rootPath: project.rootPath,
+      changedPaths: ['packages/core/src/index.ts'],
+    });
+
+    // Viewer should transition cleanly to FileViewer instead of staying stuck in DiffViewer
+    const viewer = await screen.findByTestId('file-viewer');
+    expect(viewer).toBeInTheDocument();
+    expect(screen.queryByTestId('diff-viewer')).not.toBeInTheDocument();
+  });
+
+  it('does not re-invoke fs_watch_project when projects array reference changes for the same project', async () => {
+    const { rerender, client } = renderWithQueryClient(<ExplorerView projects={[project]} />);
+
+    await waitFor(() => {
+      expect(fsInvokeMock).toHaveBeenCalledWith('fs_watch_project', {
+        rootPath: project.rootPath,
+      });
+    });
+
+    const watchCountBefore = fsInvokeMock.mock.calls.filter(
+      ([cmd]) => cmd === 'fs_watch_project',
+    ).length;
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <ExplorerView projects={[{ ...project }]} />
+      </QueryClientProvider>,
+    );
+
+    // Wait a tick to ensure no extra effect ran
+    await Promise.resolve();
+    const watchCountAfter = fsInvokeMock.mock.calls.filter(
+      ([cmd]) => cmd === 'fs_watch_project',
+    ).length;
+    expect(watchCountAfter).toBe(watchCountBefore);
+  });
 });
