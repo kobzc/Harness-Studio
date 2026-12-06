@@ -11,6 +11,8 @@ import { getSchemaVersion } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repos/index.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import { ProjectsService } from '../projects/service.js';
+import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
+import { ScriptRunner } from '../scripts-registry/runner.js';
 import { TasksService } from '../tasks/service.js';
 import type { QuotaScheduler } from '../telemetry/quota/scheduler.js';
 import {
@@ -43,6 +45,8 @@ export interface StartServerOptions {
   schemaVersion?: number;
   maxLineBytes?: number;
   quotaScheduler?: QuotaScheduler;
+  scriptRegistry?: ScriptRegistry;
+  scriptRunner?: ScriptRunner;
   onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
   onError?: (error: Error) => void;
 }
@@ -58,6 +62,8 @@ export interface RpcServerHandle {
   readonly db: DatabaseHandle;
   readonly projects: ProjectsService;
   readonly tasks: TasksService;
+  readonly scriptRegistry: ScriptRegistry;
+  readonly scriptRunner: ScriptRunner;
   clientCount(): number;
   authenticatedClientCount(): number;
   broadcast<N extends RpcNotificationName>(method: N, params: RpcNotifications[N]): void;
@@ -170,6 +176,16 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     projectsRepo: repos.projects,
   });
 
+  const scriptRegistry = options.scriptRegistry ?? createDefaultScriptRegistry({ repos });
+  const scriptRunner =
+    options.scriptRunner ??
+    new ScriptRunner({
+      registry: scriptRegistry,
+      scriptsRepo: repos.scripts,
+      repos,
+      rawDir: paths.rawDir,
+    });
+
   const quotaScheduler = options.quotaScheduler;
   const registry =
     options.registry ??
@@ -177,6 +193,9 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       repos,
       projects,
       tasks,
+      scriptRegistry,
+      scriptRunner,
+      rawDir: paths.rawDir,
       onQuotaRefresh: quotaScheduler ? (provider) => quotaScheduler.refresh(provider) : undefined,
       onPerfMark: options.onPerfMark,
     });
@@ -452,6 +471,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     db,
     projects,
     tasks,
+    scriptRegistry,
+    scriptRunner,
     clientCount(): number {
       return clients.size;
     },

@@ -21,6 +21,8 @@ import { listWorktrees } from '../git/worktrees.js';
 import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
 import { ProjectConfigError } from '../project/config.js';
 import { ProjectServiceError, type ProjectsService } from '../projects/service.js';
+import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
+import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
 import { getProjectSpecStatus } from '../spec/status.js';
 import { TasksService, TasksServiceError } from '../tasks/service.js';
 
@@ -83,6 +85,9 @@ export interface CoreMethodDeps {
   repos: Repositories;
   projects: ProjectsService;
   tasks?: TasksService;
+  scriptRegistry?: ScriptRegistry;
+  scriptRunner?: ScriptRunner;
+  rawDir?: string;
   onQuotaRefresh?: (provider?: ProviderId) => Promise<QuotaWindow[]> | QuotaWindow[];
   onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
 }
@@ -156,6 +161,11 @@ const TasksCreateParamsSchema = z.object({
 
 const TasksListParamsSchema = z.object({
   projectId: z.string().min(1),
+});
+
+const ScriptsRunParamsSchema = z.object({
+  id: z.string().min(1),
+  args: z.record(z.string(), z.unknown()).default({}),
 });
 
 const GeminiDockSettingsPatchSchema = z
@@ -511,6 +521,36 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         return tasksService.list(projectId);
       } catch (err) {
         if (err instanceof TasksServiceError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+        }
+        throw err;
+      }
+    },
+  });
+
+  const scriptRegistry = deps.scriptRegistry ?? createDefaultScriptRegistry({ repos: deps.repos });
+  const scriptRunner =
+    deps.scriptRunner ??
+    new ScriptRunner({
+      registry: scriptRegistry,
+      scriptsRepo: deps.repos.scripts,
+      repos: deps.repos,
+      rawDir: deps.rawDir,
+    });
+
+  registry.register('scripts.list', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => scriptRegistry.list(),
+  });
+
+  registry.register('scripts.run', {
+    paramsSchema: ScriptsRunParamsSchema,
+    handler: async (rawParams) => {
+      const { id, args } = rawParams as z.infer<typeof ScriptsRunParamsSchema>;
+      try {
+        return await scriptRunner.run(id, args);
+      } catch (err) {
+        if (err instanceof ScriptRunnerError) {
           throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
         }
         throw err;
