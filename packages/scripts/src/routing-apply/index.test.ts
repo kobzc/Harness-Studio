@@ -211,6 +211,69 @@ describe('packages/scripts/routing-apply', () => {
     expect(listTmpFiles(hsDir)).toEqual([]);
   });
 
+  it('rolls back routing.yaml and leaves zero .tmp files when second rename (active-routing.md) fails', async () => {
+    const basePolicy = parseRoutingYaml(DEFAULT_POLICY_YAML);
+    const v2Policy: RoutingPolicy = {
+      ...basePolicy,
+      classes: {
+        ...basePolicy.classes,
+        N1: {
+          ...basePolicy.classes.N1,
+          codex: { model: 'gpt-6-luna', effort: 'low' },
+        },
+      },
+    };
+
+    // Case A: brand-new repo (routing.yaml did not previously exist)
+    const freshRoot = makeTempDir('hs-routing-rollback-fresh-');
+    const freshHsDir = join(freshRoot, '.harness-studio');
+    await expect(
+      applyRoutingFiles({
+        projectRoot: freshRoot,
+        policy: basePolicy,
+        version: 1,
+        beforeRename: (relPath) => {
+          if (relPath === '.harness-studio/active-routing.md') {
+            throw new Error('simulated failure on second file rename');
+          }
+        },
+      }),
+    ).rejects.toThrow(/simulated failure on second file rename/);
+
+    expect(existsSync(join(freshHsDir, 'routing.yaml'))).toBe(false);
+    expect(existsSync(join(freshHsDir, 'active-routing.md'))).toBe(false);
+    expect(listTmpFiles(freshHsDir)).toEqual([]);
+
+    // Case B: previously-applied repo (v1 exists, v2 fails on active-routing.md rename)
+    const existingRoot = makeTempDir('hs-routing-rollback-existing-');
+    const existingHsDir = join(existingRoot, '.harness-studio');
+    const v1 = await applyRoutingFiles({
+      projectRoot: existingRoot,
+      policy: basePolicy,
+      version: 1,
+    });
+    const priorYamlBytes = readFileSync(join(existingHsDir, 'routing.yaml'), 'utf8');
+    const priorMdBytes = readFileSync(join(existingHsDir, 'active-routing.md'), 'utf8');
+    expect(priorMdBytes).toBe(v1.activeRoutingMd);
+
+    await expect(
+      applyRoutingFiles({
+        projectRoot: existingRoot,
+        policy: v2Policy,
+        version: 2,
+        beforeRename: (relPath) => {
+          if (relPath === '.harness-studio/active-routing.md') {
+            throw new Error('simulated v2 failure on second file rename');
+          }
+        },
+      }),
+    ).rejects.toThrow(/simulated v2 failure on second file rename/);
+
+    expect(readFileSync(join(existingHsDir, 'routing.yaml'), 'utf8')).toBe(priorYamlBytes);
+    expect(readFileSync(join(existingHsDir, 'active-routing.md'), 'utf8')).toBe(priorMdBytes);
+    expect(listTmpFiles(existingHsDir)).toEqual([]);
+  });
+
   it('guards against symlink escape on .harness-studio directory', async () => {
     const baseDir = makeTempDir('hs-routing-symlink-');
     const projectRoot = join(baseDir, 'repo');

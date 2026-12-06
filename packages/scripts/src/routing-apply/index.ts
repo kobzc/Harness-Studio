@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { type RoutingPolicy, RoutingPolicySchema } from '@hs/protocol';
 import yaml from 'yaml';
@@ -150,20 +150,32 @@ async function assertNotSymlinkEscape(canonicalRoot: string, targetPath: string,
   }
 }
 
-async function stageTempFile(dir: string, targetName: string, content: string): Promise<string> {
+async function stageTempFile(
+  dir: string,
+  targetName: string,
+  content: string | Buffer,
+): Promise<string> {
   const nonce = randomBytes(8).toString('hex');
   const tmpName = `.${targetName}.${process.pid}.${nonce}.tmp`;
   const tmpPath = join(dir, tmpName);
   const handle = await open(tmpPath, 'wx');
+  let closed = false;
   try {
-    await handle.writeFile(content, 'utf8');
+    if (typeof content === 'string') {
+      await handle.writeFile(content, 'utf8');
+    } else {
+      await handle.writeFile(content);
+    }
     await handle.sync();
+    await handle.close();
+    closed = true;
   } catch (err) {
-    await handle.close().catch(() => {});
+    if (!closed) {
+      await handle.close().catch(() => {});
+    }
     await rm(tmpPath, { force: true }).catch(() => {});
     throw err;
   }
-  await handle.close();
   return tmpPath;
 }
 
@@ -225,14 +237,21 @@ export async function applyRoutingFiles(
   const routingYamlPath = join(hsDir, ROUTING_YAML_FILENAME);
   const activeRoutingMdPath = join(hsDir, ACTIVE_ROUTING_MD_FILENAME);
 
+  let priorYamlBytes: Buffer | null = null;
   if (hsDirStat !== null) {
     const yamlStat = await assertNotSymlinkEscape(
       canonicalRoot,
       routingYamlPath,
       `${HARNESS_STUDIO_DIR_NAME}/${ROUTING_YAML_FILENAME}`,
     );
-    if (yamlStat !== null && !yamlStat.isFile()) {
-      throw new RoutingApplyError('PATH_ESCAPES', `${ROUTING_YAML_FILENAME} is not a regular file`);
+    if (yamlStat !== null) {
+      if (!yamlStat.isFile()) {
+        throw new RoutingApplyError(
+          'PATH_ESCAPES',
+          `${ROUTING_YAML_FILENAME} is not a regular file`,
+        );
+      }
+      priorYamlBytes = await readFile(routingYamlPath);
     }
     const mdStat = await assertNotSymlinkEscape(
       canonicalRoot,
@@ -256,8 +275,11 @@ export async function applyRoutingFiles(
     }
   }
 
-  // 5. Stage both temp files with fsync, then rename atomically; always clean un-renamed .tmp files.
+  // 5. Stage both temp files with fsync, then rename atomically.
+  // If the second rename fails after routing.yaml succeeded, roll back routing.yaml best-effort
+  // and always clean up all un-renamed .tmp files in finally.
   const pendingTemps = new Set<string>();
+  let yamlRenamed = false;
   try {
     const yamlTmpPath = await stageTempFile(hsDir, ROUTING_YAML_FILENAME, routingYaml);
     pendingTemps.add(yamlTmpPath);
@@ -273,6 +295,7 @@ export async function applyRoutingFiles(
     }
     await rename(yamlTmpPath, routingYamlPath);
     pendingTemps.delete(yamlTmpPath);
+    yamlRenamed = true;
 
     if (options.beforeRename) {
       await options.beforeRename(
@@ -282,6 +305,22 @@ export async function applyRoutingFiles(
     }
     await rename(mdTmpPath, activeRoutingMdPath);
     pendingTemps.delete(mdTmpPath);
+  } catch (err) {
+    if (yamlRenamed) {
+      if (priorYamlBytes !== null) {
+        try {
+          const rollbackTmp = await stageTempFile(hsDir, ROUTING_YAML_FILENAME, priorYamlBytes);
+          pendingTemps.add(rollbackTmp);
+          await rename(rollbackTmp, routingYamlPath);
+          pendingTemps.delete(rollbackTmp);
+        } catch {
+          // Best-effort rollback; preserve original error.
+        }
+      } else {
+        await rm(routingYamlPath, { force: true }).catch(() => {});
+      }
+    }
+    throw err;
   } finally {
     for (const leftoverTmp of pendingTemps) {
       await rm(leftoverTmp, { force: true }).catch(() => {});

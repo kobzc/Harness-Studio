@@ -21,7 +21,7 @@ export function RoutingView() {
 
   const [draft, setDraft] = useState<RoutingPolicy | null>(null);
   const [isDirty, setIsDirty] = useState(false);
-  const [appliedVersion, setAppliedVersion] = useState<number | null>(null);
+  const [appliedBannerVersion, setAppliedBannerVersion] = useState<number | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
 
   const routingQuery = useQuery({
@@ -40,7 +40,7 @@ export function RoutingView() {
   useEffect(() => {
     setDraft(null);
     setIsDirty(false);
-    setAppliedVersion(null);
+    setAppliedBannerVersion(null);
     setApplyError(null);
   }, [activeProjectId]);
 
@@ -64,6 +64,7 @@ export function RoutingView() {
         notification.method === 'policy.updated' &&
         notification.params.projectId === activeProjectId
       ) {
+        setAppliedBannerVersion(null);
         void queryClient.invalidateQueries({ queryKey: ['routing.get', activeProjectId] });
       }
     }).then((fn) => {
@@ -90,13 +91,20 @@ export function RoutingView() {
         policy: policyToApply,
       });
     },
-    onSuccess: (result) => {
+    onSuccess: (result, appliedPolicy) => {
+      const nextPolicy = structuredClone(appliedPolicy);
       setApplyError(null);
-      setIsDirty(false);
-      setAppliedVersion(result.policyVersion);
       if (activeProjectId) {
-        void queryClient.invalidateQueries({ queryKey: ['routing.get', activeProjectId] });
+        void queryClient.cancelQueries({ queryKey: ['routing.get', activeProjectId] });
+        queryClient.setQueryData(['routing.get', activeProjectId], {
+          policyVersion: result.policyVersion,
+          policy: nextPolicy,
+          activeRoutingMd: result.activeRoutingMd,
+        });
       }
+      setDraft(nextPolicy);
+      setIsDirty(false);
+      setAppliedBannerVersion(result.policyVersion);
     },
     onError: (err) => {
       const message = err instanceof Error ? err.message : String(err);
@@ -105,7 +113,7 @@ export function RoutingView() {
   });
 
   const effectivePolicy = draft ?? routingQuery.data?.policy ?? DEFAULT_ROUTING_POLICY;
-  const currentVersion = appliedVersion ?? routingQuery.data?.policyVersion ?? 0;
+  const currentVersion = routingQuery.data?.policyVersion ?? 0;
   const previewVersion = isDirty ? currentVersion + 1 : Math.max(1, currentVersion);
 
   const previewMd = useMemo(
@@ -198,14 +206,14 @@ export function RoutingView() {
         </div>
       )}
 
-      {appliedVersion !== null && !isDirty && !applyError && (
+      {appliedBannerVersion !== null && !isDirty && !applyError && (
         <div
           data-testid="routing-apply-success"
           className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-3.5 py-2 text-xs text-emerald-200"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>
-            {t('routing.appliedSuccess')} v{appliedVersion}
+            {t('routing.appliedSuccess')} v{appliedBannerVersion}
           </span>
         </div>
       )}

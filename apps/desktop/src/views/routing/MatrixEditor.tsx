@@ -23,7 +23,7 @@ export interface MatrixEditorProps {
   disabled?: boolean;
 }
 
-const EDITABLE_CLASSES = ['N1', 'N2', 'N2+', 'N3', 'N3+', 'EXC'] as const;
+const EDITABLE_CLASSES = ['N1', 'N1+', 'N2', 'N2+', 'N3', 'N3+', 'EXC'] as const;
 type EditableClassKey = (typeof EDITABLE_CLASSES)[number];
 
 const PROVIDER_LABELS: Readonly<Record<ProviderId, string>> = {
@@ -294,10 +294,13 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
       <section
         data-testid="matrix-cell-orchestrator"
         data-invalid={orchAssessment.valid ? 'false' : 'true'}
+        data-warning={orchAssessment.warningCode ?? undefined}
         className={`rounded-xl border p-4 ${
           !orchAssessment.valid
             ? 'border-rose-500/80 bg-rose-950/25 ring-1 ring-rose-500/60'
-            : 'border-slate-800 bg-slate-900/50'
+            : orchAssessment.warningCode !== null
+              ? 'border-amber-500/40 bg-slate-900/50'
+              : 'border-slate-800 bg-slate-900/50'
         }`}
       >
         <div className="flex items-center justify-between gap-2">
@@ -308,6 +311,16 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
               {orchAssessment.errorCode}
             </span>
           )}
+          {orchAssessment.valid &&
+            orchAssessment.warningCode === 'codex_default_priority_model' && (
+              <span
+                className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200"
+                title={t('routing.codexPriorityHint')}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                priority→standard
+              </span>
+            )}
         </div>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
           <label className="flex flex-col gap-1 text-xs text-slate-400">
@@ -406,6 +419,9 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
 
             {EDITABLE_CLASSES.map((classKey) => {
               const row = policy.classes[classKey];
+              if (!row) {
+                return null;
+              }
               return (
                 <tr key={classKey} className="align-top">
                   <td className="px-3 py-3 font-mono font-semibold text-slate-100">{classKey}</td>
