@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ScriptInfo, ScriptRunResult } from '@hs/protocol';
 import { z } from 'zod';
+import { buildReportFromRepo } from './report-build/index.js';
 import { VerifyConfigError } from './verify-bundle/config.js';
 import { runVerifyBundle } from './verify-bundle/index.js';
 
@@ -42,8 +43,49 @@ const VerifyBundleCliArgsSchema = z
   })
   .strict();
 
+const ReportBuildCliArgsSchema = z
+  .object({
+    projectId: z.string().min(1).optional(),
+    worktreePath: z.string().min(1).optional(),
+    repoRoot: z.string().min(1).optional(),
+    projectName: z.string().min(1).optional(),
+    base: z.string().min(1).optional(),
+    summary: z.string().optional(),
+  })
+  .strict();
+
 function createBuiltinCliScripts(): CliScriptDefinition[] {
   return [
+    {
+      info: {
+        id: 'report.build',
+        version: '0.1.0',
+        description: 'Builds deterministic post-task markdown and JSON verification report',
+        effects: { readOnly: true, writePaths: [] },
+        limits: { timeoutS: 60, maxStdoutKb: 512 },
+        policy: ['manual', 'n0'],
+      },
+      async run(rawArgs, ctx) {
+        const parsed = ReportBuildCliArgsSchema.safeParse(rawArgs);
+        if (!parsed.success) {
+          const issues = parsed.error.issues
+            .map((issue) => {
+              const path = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
+              return `${path}${issue.message}`;
+            })
+            .join('; ');
+          throw new Error(`Invalid input arguments for "report.build": ${issues}`);
+        }
+
+        const repoRoot = parsed.data.worktreePath ?? parsed.data.repoRoot ?? ctx.cwd;
+        return buildReportFromRepo({
+          repoRoot,
+          projectName: parsed.data.projectName,
+          baseRef: parsed.data.base,
+          summary: parsed.data.summary,
+        });
+      },
+    },
     {
       info: {
         id: 'verify.bundle',

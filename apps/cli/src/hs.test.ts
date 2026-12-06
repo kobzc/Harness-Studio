@@ -283,7 +283,18 @@ describe('hs CLI', () => {
       error: { code: -32002 },
     });
 
-    const unimpl = await execCli(['report', '--project', 'proj-1', '--json', ...pipeArgs]);
+    const policyFile = join(missingDir, 'routing.yaml');
+    writeFileSync(policyFile, 'version: 1\nallowed_providers:\n  - codex\n', 'utf8');
+    const unimpl = await execCli([
+      'routing',
+      'apply',
+      '--project',
+      'proj-1',
+      '--file',
+      policyFile,
+      '--json',
+      ...pipeArgs,
+    ]);
     expect(unimpl.exitCode).not.toBe(0);
     const unimplErr = JSON.parse(unimpl.stderr) as {
       ok: boolean;

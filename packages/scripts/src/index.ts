@@ -1,5 +1,25 @@
 export { type CliScriptDefinition, runScriptsCli, type ScriptsCliIo } from './cli.js';
 export {
+  type BuildReportFromRepoOptions,
+  type BuildReportInput,
+  type BuiltReport,
+  buildReport,
+  buildReportFromRepo,
+  type ExtractedSymbol,
+  estimateTokens,
+  extractSymbols,
+  HEURISTIC_REGEX_DISCLAIMER,
+  type ReportFromRepoDeps,
+  type ReportJson,
+  type ReportSpecTotals,
+  type ReportTaskMetadata,
+  renderReportMarkdown,
+  SUMMARY_TOKEN_TARGET,
+  type SymbolExtractionResult,
+  type SymbolKind,
+  type SymbolLanguage,
+} from './report-build/index.js';
+export {
   canonicalizePath,
   DEFAULT_STEP_TIMEOUT_S,
   isPathInsideRepo,

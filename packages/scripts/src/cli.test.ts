@@ -64,6 +64,38 @@ describe('packages/scripts CLI', () => {
     expect(stderr).toBe('');
     const parsed = JSON.parse(stdout) as ScriptInfo[];
     expect(parsed.map((s) => s.id)).toContain('verify.bundle');
+    expect(parsed.map((s) => s.id)).toContain('report.build');
+  });
+
+  it('executes report.build via --args JSON and outputs deterministic markdown + json', async () => {
+    const repoDir = createTempRepo(makeTempDir('hs-cli-report-'));
+    writeFileSync(join(repoDir, 'untracked-cli.txt'), 'hello\n', 'utf8');
+
+    let stdout = '';
+    let stderr = '';
+    const code = await runScriptsCli(
+      [
+        'report.build',
+        '--args',
+        JSON.stringify({ repoRoot: repoDir, projectName: 'CLI Demo', summary: 'CLI summary' }),
+      ],
+      {
+        stdout(chunk) {
+          stdout += chunk;
+        },
+        stderr(chunk) {
+          stderr += chunk;
+        },
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(stderr).toBe('');
+    const parsed = JSON.parse(stdout) as { markdown: string; json: Record<string, unknown> };
+    expect(parsed.markdown).toContain('CLI Demo');
+    expect(parsed.markdown).toContain('CLI summary');
+    expect(parsed.markdown).toContain('untracked-cli.txt');
+    expect(parsed.json.untracked).toEqual(['untracked-cli.txt']);
   });
 
   it('executes verify.bundle via --args JSON and outputs strict VerifyResult JSON to stdout', async () => {

@@ -25,6 +25,7 @@ import { listWorktrees } from '../git/worktrees.js';
 import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
 import { ProjectConfigError } from '../project/config.js';
 import { ProjectServiceError, type ProjectsService } from '../projects/service.js';
+import { buildProjectReport, ReportBuildError } from '../report/build.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
 import { getProjectSpecStatus } from '../spec/status.js';
@@ -178,6 +179,13 @@ const VerifyRunParamsSchema = z.object({
   projectId: z.string().min(1),
   worktreePath: z.string().min(1).optional(),
   taskId: z.string().min(1).optional(),
+});
+
+const ReportBuildParamsSchema = z.object({
+  projectId: z.string().min(1),
+  taskId: z.string().min(1).optional(),
+  base: z.string().min(1).optional(),
+  summary: z.string().optional(),
 });
 
 const GeminiDockSettingsPatchSchema = z
@@ -789,6 +797,40 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         return result;
       } catch (err) {
         if (err instanceof VerifyConfigError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+        }
+        if (err instanceof GitError) {
+          rethrowGitRpcError(err);
+        }
+        throw err;
+      }
+    },
+  });
+
+  registry.register('report.build', {
+    paramsSchema: ReportBuildParamsSchema,
+    handler: async (rawParams) => {
+      const { projectId, taskId, base, summary } = rawParams as z.infer<
+        typeof ReportBuildParamsSchema
+      >;
+      const project = requireProject(projectId);
+
+      try {
+        const built = await buildProjectReport({
+          repoRoot: project.rootPath,
+          projectId: project.id,
+          projectName: project.name,
+          taskId,
+          base,
+          summary,
+          repos: deps.repos,
+        });
+        return {
+          markdown: built.markdown,
+          json: built.json,
+        };
+      } catch (err) {
+        if (err instanceof ReportBuildError || err instanceof ProjectConfigError) {
           throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
         }
         if (err instanceof GitError) {

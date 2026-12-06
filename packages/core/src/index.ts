@@ -22,6 +22,7 @@ export * from './project/config.js';
 export * from './projects/service.js';
 export * from './raw/ndjson-recorder.js';
 export * from './raw/redact.js';
+export * from './report/build.js';
 export * from './rpc/auth.js';
 export * from './rpc/methods.js';
 export * from './rpc/server.js';

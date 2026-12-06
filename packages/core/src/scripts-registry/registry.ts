@@ -14,6 +14,7 @@ import {
 import { getGitStatus } from '../git/status.js';
 import { treeStateHash } from '../git/tree-hash.js';
 import { loadProjectConfig, ProjectConfigError, resolveSpecFiles } from '../project/config.js';
+import { buildProjectReport } from '../report/build.js';
 import { type ParsedSpecItem, parseSpecMarkdown } from '../spec/parse.js';
 import { evaluateSpecStatus, getProjectSpecStatus } from '../spec/status.js';
 import { createCoreVerifyDeps } from '../verify/adapter.js';
@@ -341,9 +342,26 @@ export function createDefaultScriptRegistry(
     policy: ['manual', 'n0'],
     inputSchema: ReportBuildInputSchema,
     outputSchema: ReportBuildOutputSchema,
-    executor:
-      options.executors?.['report.build'] ??
-      createUnattachedExecutor<ReportBuildInput, ReportBuildOutput>('report.build'),
+    executor: options.executors?.['report.build'] ?? {
+      kind: 'handler',
+      async run(input: ReportBuildInput, ctx: ScriptExecutionContext) {
+        const repos = ctx.repos ?? options.repos;
+        assertProjectExists(input.projectId, repos);
+        const built = await buildProjectReport({
+          repoRoot: ctx.cwd,
+          projectId: input.projectId,
+          taskId: input.taskId,
+          base: input.base,
+          summary: input.summary,
+          repos,
+          env: ctx.env,
+        });
+        return {
+          markdown: built.markdown,
+          json: built.json,
+        };
+      },
+    },
   });
 
   registry.register({
