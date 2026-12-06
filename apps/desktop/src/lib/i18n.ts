@@ -215,6 +215,31 @@ export const EN_MESSAGES: MessageCatalog = {
     'Summary exceeds the 120-token target and was preserved in full without truncation.',
   'tasks.reportStaleWarning':
     'Verification evidence in this report is stale — the tree changed since the last verification run.',
+
+  'routing.noActiveProject':
+    'Select or add a project in the sidebar to edit its declarative routing policy and apply with zero tokens.',
+  'routing.loading': 'Loading routing policy...',
+  'routing.apply': 'Apply (0 tokens)',
+  'routing.applying': 'Applying...',
+  'routing.resetDefault': 'Reset to default',
+  'routing.plansTitle': 'Allowed Providers & Subscription Plans',
+  'routing.allowProvider': 'Allow provider',
+  'routing.planLabel': 'Subscription plan for',
+  'routing.orchestratorTitle': 'Active Orchestrator',
+  'routing.providerLabel': 'Provider',
+  'routing.modelLabel': 'Model',
+  'routing.effortLabel': 'Effort',
+  'routing.modeLabel': 'Mode',
+  'routing.classColumn': 'Class',
+  'routing.n0Description': 'Deterministic Script Registry (0 LLM tokens)',
+  'routing.splitLocalized': 'Localized',
+  'routing.splitCrossModule': 'Cross-module',
+  'routing.codexPriorityHint':
+    'Codex defaults to priority serviceTier for this model; harness-core forces standard unless confirmed.',
+  'routing.invalidCellsWarning':
+    'One or more cells violate subscription coverage and will be blocked by routing.apply.',
+  'routing.appliedSuccess': 'Routing policy applied with 0 tokens:',
+  'routing.previewTitle': 'Live preview: .harness-studio/active-routing.md',
 };
 
 export const PT_BR_MESSAGES: Partial<MessageCatalog> = {
@@ -430,6 +455,31 @@ export const PT_BR_MESSAGES: Partial<MessageCatalog> = {
     'Resumo acima do alvo de 120 tokens — preservado integralmente, sem truncamento.',
   'tasks.reportStaleWarning':
     'Aviso: verificação stale — a árvore foi alterada desde a última execução verificada.',
+
+  'routing.noActiveProject':
+    'Selecione ou adicione um projeto na barra lateral para editar a política de roteamento e aplicar com zero tokens.',
+  'routing.loading': 'Carregando política de roteamento...',
+  'routing.apply': 'Aplicar (0 tokens)',
+  'routing.applying': 'Aplicando...',
+  'routing.resetDefault': 'Restaurar padrão',
+  'routing.plansTitle': 'Provedores Permitidos e Planos de Assinatura',
+  'routing.allowProvider': 'Permitir provedor',
+  'routing.planLabel': 'Plano de assinatura para',
+  'routing.orchestratorTitle': 'Orquestrador Ativo',
+  'routing.providerLabel': 'Provedor',
+  'routing.modelLabel': 'Modelo',
+  'routing.effortLabel': 'Esforço',
+  'routing.modeLabel': 'Modo',
+  'routing.classColumn': 'Classe',
+  'routing.n0Description': 'Script Registry determinístico (0 tokens de LLM)',
+  'routing.splitLocalized': 'Localizado',
+  'routing.splitCrossModule': 'Entre módulos',
+  'routing.codexPriorityHint':
+    'Este modelo Codex usa serviceTier priority por padrão; o harness-core força standard salvo confirmação.',
+  'routing.invalidCellsWarning':
+    'Uma ou mais células violam a cobertura do plano e serão bloqueadas pelo routing.apply.',
+  'routing.appliedSuccess': 'Política de roteamento aplicada com 0 tokens:',
+  'routing.previewTitle': 'Prévia ao vivo: .harness-studio/active-routing.md',
 };
 
 export function translateWithCatalogs(

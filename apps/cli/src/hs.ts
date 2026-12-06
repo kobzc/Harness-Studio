@@ -169,9 +169,23 @@ async function resolveProjectId(
 
 function loadPolicyFile(filePath: string): RoutingPolicy {
   const resolvedPath = resolve(filePath);
-  const raw = readFileSync(resolvedPath, 'utf8');
+  let raw: string;
+  try {
+    raw = readFileSync(resolvedPath, 'utf8');
+  } catch (err) {
+    throw new CliUsageError(
+      `Could not read routing policy file ${resolvedPath}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
   const ext = extname(resolvedPath).toLowerCase();
-  const parsed = ext === '.json' ? (JSON.parse(raw) as unknown) : (parseYaml(raw) as unknown);
+  let parsed: unknown;
+  try {
+    parsed = ext === '.json' ? (JSON.parse(raw) as unknown) : (parseYaml(raw) as unknown);
+  } catch (err) {
+    throw new CliUsageError(
+      `Invalid ${ext === '.json' ? 'JSON' : 'YAML'} in routing policy file ${resolvedPath}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new CliUsageError(`Routing policy file ${resolvedPath} must contain a YAML/JSON object`);
   }

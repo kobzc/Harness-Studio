@@ -1,7 +1,7 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ScriptInfo, SpecItemStatus } from '@hs/protocol';
-import { runVerifyBundle } from '@hs/scripts';
+import { applyRoutingFiles, runVerifyBundle } from '@hs/scripts';
 import { z } from 'zod';
 import type { Repositories } from '../db/repos/index.js';
 import { getDiffNumstat } from '../git/diff.js';
@@ -15,6 +15,11 @@ import { getGitStatus } from '../git/status.js';
 import { treeStateHash } from '../git/tree-hash.js';
 import { loadProjectConfig, ProjectConfigError, resolveSpecFiles } from '../project/config.js';
 import { buildProjectReport } from '../report/build.js';
+import {
+  evaluateRoutingPolicyCoverage,
+  RoutingService,
+  RoutingServiceError,
+} from '../routing/service.js';
 import { type ParsedSpecItem, parseSpecMarkdown } from '../spec/parse.js';
 import { evaluateSpecStatus, getProjectSpecStatus } from '../spec/status.js';
 import { createCoreVerifyDeps } from '../verify/adapter.js';
@@ -208,6 +213,7 @@ export type SpecStatusOutput = z.infer<typeof SpecStatusOutputSchema>;
 export interface DefaultScriptRegistryOptions {
   repos?: Repositories;
   rawDir?: string;
+  routingService?: RoutingService;
   executors?: {
     'verify.bundle'?: ScriptExecutor<VerifyBundleInput, VerifyBundleOutput>;
     'report.build'?: ScriptExecutor<ReportBuildInput, ReportBuildOutput>;
@@ -286,17 +292,6 @@ function assertProjectExists(projectId: string | undefined, repos: Repositories 
   if (!project) {
     throw new Error(`Project not found: ${projectId}`);
   }
-}
-
-function createUnattachedExecutor<TInput extends Record<string, unknown>, TOutput>(
-  scriptId: string,
-): ScriptExecutor<TInput, TOutput> {
-  return {
-    kind: 'handler',
-    run() {
-      throw new Error(`Script "${scriptId}" executor is not attached`);
-    },
-  };
 }
 
 /**
@@ -382,9 +377,56 @@ export function createDefaultScriptRegistry(
     policy: ['manual'],
     inputSchema: RoutingApplyInputSchema,
     outputSchema: RoutingApplyOutputSchema,
-    executor:
-      options.executors?.['routing.apply'] ??
-      createUnattachedExecutor<RoutingApplyInput, RoutingApplyOutput>('routing.apply'),
+    executor: options.executors?.['routing.apply'] ?? {
+      kind: 'handler',
+      async run(input: RoutingApplyInput, ctx: ScriptExecutionContext) {
+        const repos = ctx.repos ?? options.repos;
+        const resolvedProjectId = input.projectId ?? ctx.projectId ?? undefined;
+        assertProjectExists(resolvedProjectId, repos);
+
+        if (resolvedProjectId !== undefined && (options.routingService || repos)) {
+          const routingService =
+            options.routingService ??
+            (repos
+              ? new RoutingService({
+                  projectsRepo: repos.projects,
+                  routingPoliciesRepo: repos.routingPolicies,
+                  settingsRepo: repos.settings,
+                })
+              : null);
+          if (routingService) {
+            return routingService.apply(resolvedProjectId, input.policy);
+          }
+        }
+
+        const applied = await applyRoutingFiles({
+          projectRoot: ctx.cwd,
+          policy: input.policy,
+          version: 1,
+          validateCoverage: (policyToCheck) => {
+            const evaluation = evaluateRoutingPolicyCoverage(policyToCheck, {
+              projectRoot: ctx.cwd,
+              allowAdditionalBilling: false,
+            });
+            if (!evaluation.ok) {
+              const primary = evaluation.violations[0];
+              throw new RoutingServiceError(
+                primary?.reason ?? 'coverage_unknown',
+                primary?.message ?? 'Routing policy failed billing coverage check',
+                {
+                  reason: primary?.reason ?? 'coverage_unknown',
+                  violations: evaluation.violations,
+                },
+              );
+            }
+          },
+        });
+        return {
+          policyVersion: applied.policyVersion,
+          activeRoutingMd: applied.activeRoutingMd,
+        };
+      },
+    },
   });
 
   registry.register({

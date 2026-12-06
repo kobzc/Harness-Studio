@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ScriptInfo, VerifyResult } from '@hs/protocol';
+import { DEFAULT_POLICY_YAML, type ScriptInfo, type VerifyResult } from '@hs/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runScriptsCli } from './cli.js';
 
@@ -65,6 +65,35 @@ describe('packages/scripts CLI', () => {
     const parsed = JSON.parse(stdout) as ScriptInfo[];
     expect(parsed.map((s) => s.id)).toContain('verify.bundle');
     expect(parsed.map((s) => s.id)).toContain('report.build');
+    expect(parsed.map((s) => s.id)).toContain('routing.apply');
+  });
+
+  it('executes routing.apply via --args JSON and writes active-routing.md <= 1200 chars', async () => {
+    const repoDir = createTempRepo(makeTempDir('hs-cli-routing-'));
+    let stdout = '';
+    let stderr = '';
+    const code = await runScriptsCli(
+      [
+        'routing.apply',
+        '--args',
+        JSON.stringify({ projectRoot: repoDir, version: 1, policy: DEFAULT_POLICY_YAML }),
+      ],
+      {
+        stdout(chunk) {
+          stdout += chunk;
+        },
+        stderr(chunk) {
+          stderr += chunk;
+        },
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(stderr).toBe('');
+    const parsed = JSON.parse(stdout) as { policyVersion: number; activeRoutingMd: string };
+    expect(parsed.policyVersion).toBe(1);
+    expect(parsed.activeRoutingMd).toContain('v1');
+    expect(parsed.activeRoutingMd.length).toBeLessThanOrEqual(1200);
   });
 
   it('executes report.build via --args JSON and outputs deterministic markdown + json', async () => {

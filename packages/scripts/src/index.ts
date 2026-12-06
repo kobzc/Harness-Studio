@@ -22,6 +22,22 @@ export {
   selectTaskChanges,
 } from './report-build/index.js';
 export {
+  ACTIVE_ROUTING_MD_FILENAME,
+  type ApplyRoutingFilesOptions,
+  type ApplyRoutingFilesResult,
+  applyRoutingFiles,
+  HARNESS_STUDIO_DIR_NAME,
+  isSplitRouteTarget,
+  MAX_ACTIVE_ROUTING_CHARS,
+  parseRoutingYaml,
+  ROUTING_YAML_FILENAME,
+  RoutingApplyError,
+  type RoutingApplyErrorCode,
+  renderActiveRoutingMd,
+  serializeRoutingYaml,
+  validateRoutingPolicy,
+} from './routing-apply/index.js';
+export {
   canonicalizePath,
   DEFAULT_STEP_TIMEOUT_S,
   isPathInsideRepo,

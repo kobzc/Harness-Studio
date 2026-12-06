@@ -6,6 +6,7 @@ import {
   type ProviderId,
   ProviderIdSchema,
   type QuotaWindow,
+  RoutingPolicySchema,
   RPC_ERROR_CODES,
   type RpcNotificationName,
   type RpcNotifications,
@@ -26,6 +27,7 @@ import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
 import { ProjectConfigError } from '../project/config.js';
 import { ProjectServiceError, type ProjectsService } from '../projects/service.js';
 import { buildProjectReport, ReportBuildError } from '../report/build.js';
+import { RoutingService, RoutingServiceError } from '../routing/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
 import { getProjectSpecStatus } from '../spec/status.js';
@@ -91,6 +93,7 @@ export interface CoreMethodDeps {
   repos: Repositories;
   projects: ProjectsService;
   tasks?: TasksService;
+  routing?: RoutingService;
   scriptRegistry?: ScriptRegistry;
   scriptRunner?: ScriptRunner;
   rawDir?: string;
@@ -186,6 +189,15 @@ const ReportBuildParamsSchema = z.object({
   taskId: z.string().min(1).optional(),
   base: z.string().min(1).optional(),
   summary: z.string().optional(),
+});
+
+const RoutingGetParamsSchema = z.object({
+  projectId: z.string().min(1),
+});
+
+const RoutingApplyParamsSchema = z.object({
+  projectId: z.string().min(1),
+  policy: RoutingPolicySchema,
 });
 
 const GeminiDockSettingsPatchSchema = z
@@ -548,8 +560,24 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     },
   });
 
+  const routingService =
+    deps.routing ??
+    new RoutingService({
+      projectsRepo: deps.repos.projects,
+      routingPoliciesRepo: deps.repos.routingPolicies,
+      settingsRepo: deps.repos.settings,
+      onPolicyUpdated: (payload) => {
+        deps.broadcast?.('policy.updated', payload);
+      },
+    });
+
   const scriptRegistry =
-    deps.scriptRegistry ?? createDefaultScriptRegistry({ repos: deps.repos, rawDir: deps.rawDir });
+    deps.scriptRegistry ??
+    createDefaultScriptRegistry({
+      repos: deps.repos,
+      rawDir: deps.rawDir,
+      routingService,
+    });
   const scriptRunner =
     deps.scriptRunner ??
     new ScriptRunner({
@@ -837,6 +865,41 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           rethrowGitRpcError(err);
         }
         throw err;
+      }
+    },
+  });
+
+  const rethrowRoutingRpcError = (err: unknown): never => {
+    if (err instanceof RoutingServiceError) {
+      throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, {
+        code: err.code,
+        ...(err.reason !== null ? { reason: err.reason } : {}),
+        ...(err.violations.length > 0 ? { violations: err.violations } : {}),
+      });
+    }
+    throw err;
+  };
+
+  registry.register('routing.get', {
+    paramsSchema: RoutingGetParamsSchema,
+    handler: async (rawParams) => {
+      const { projectId } = rawParams as z.infer<typeof RoutingGetParamsSchema>;
+      try {
+        return await routingService.get(projectId);
+      } catch (err) {
+        rethrowRoutingRpcError(err);
+      }
+    },
+  });
+
+  registry.register('routing.apply', {
+    paramsSchema: RoutingApplyParamsSchema,
+    handler: async (rawParams) => {
+      const { projectId, policy } = rawParams as z.infer<typeof RoutingApplyParamsSchema>;
+      try {
+        return await routingService.apply(projectId, policy);
+      } catch (err) {
+        rethrowRoutingRpcError(err);
       }
     },
   });

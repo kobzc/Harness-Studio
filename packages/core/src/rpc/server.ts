@@ -11,6 +11,7 @@ import { getSchemaVersion } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repos/index.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import { ProjectsService } from '../projects/service.js';
+import { RoutingService } from '../routing/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner } from '../scripts-registry/runner.js';
 import { TasksService } from '../tasks/service.js';
@@ -62,6 +63,7 @@ export interface RpcServerHandle {
   readonly db: DatabaseHandle;
   readonly projects: ProjectsService;
   readonly tasks: TasksService;
+  readonly routing: RoutingService;
   readonly scriptRegistry: ScriptRegistry;
   readonly scriptRunner: ScriptRunner;
   clientCount(): number;
@@ -196,8 +198,18 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     broadcastRaw(method, params);
   };
 
+  const routing = new RoutingService({
+    projectsRepo: repos.projects,
+    routingPoliciesRepo: repos.routingPolicies,
+    settingsRepo: repos.settings,
+    onPolicyUpdated: (payload) => {
+      broadcast('policy.updated', payload);
+    },
+  });
+
   const scriptRegistry =
-    options.scriptRegistry ?? createDefaultScriptRegistry({ repos, rawDir: paths.rawDir });
+    options.scriptRegistry ??
+    createDefaultScriptRegistry({ repos, rawDir: paths.rawDir, routingService: routing });
   const scriptRunner =
     options.scriptRunner ??
     new ScriptRunner({
@@ -214,6 +226,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       repos,
       projects,
       tasks,
+      routing,
       scriptRegistry,
       scriptRunner,
       rawDir: paths.rawDir,
@@ -479,6 +492,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     db,
     projects,
     tasks,
+    routing,
     scriptRegistry,
     scriptRunner,
     clientCount(): number {

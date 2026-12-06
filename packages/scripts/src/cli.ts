@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { ScriptInfo, ScriptRunResult } from '@hs/protocol';
 import { z } from 'zod';
 import { buildReportFromRepo } from './report-build/index.js';
+import { applyRoutingFiles, RoutingApplyError } from './routing-apply/index.js';
 import { VerifyConfigError } from './verify-bundle/config.js';
 import { runVerifyBundle } from './verify-bundle/index.js';
 
@@ -54,6 +55,17 @@ const ReportBuildCliArgsSchema = z
   })
   .strict();
 
+const RoutingApplyCliArgsSchema = z
+  .object({
+    projectId: z.string().min(1).optional(),
+    projectRoot: z.string().min(1).optional(),
+    worktreePath: z.string().min(1).optional(),
+    repoRoot: z.string().min(1).optional(),
+    version: z.number().int().positive().default(1),
+    policy: z.union([z.string().min(1), z.record(z.string(), z.unknown())]),
+  })
+  .strict();
+
 function createBuiltinCliScripts(): CliScriptDefinition[] {
   return [
     {
@@ -84,6 +96,48 @@ function createBuiltinCliScripts(): CliScriptDefinition[] {
           baseRef: parsed.data.base,
           summary: parsed.data.summary,
         });
+      },
+    },
+    {
+      info: {
+        id: 'routing.apply',
+        version: '0.1.0',
+        description: 'Applies validated routing policy and regenerates active-routing.md',
+        effects: {
+          readOnly: false,
+          writePaths: [
+            '.harness-studio/active-routing.md',
+            'AGENTS.md',
+            'CLAUDE.md',
+            '.gemini/GEMINI.md',
+          ],
+        },
+        limits: { timeoutS: 30, maxStdoutKb: 128 },
+        policy: ['manual'],
+      },
+      async run(rawArgs, ctx) {
+        const parsed = RoutingApplyCliArgsSchema.safeParse(rawArgs);
+        if (!parsed.success) {
+          const issues = parsed.error.issues
+            .map((issue) => {
+              const path = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
+              return `${path}${issue.message}`;
+            })
+            .join('; ');
+          throw new Error(`Invalid input arguments for "routing.apply": ${issues}`);
+        }
+
+        const projectRoot =
+          parsed.data.projectRoot ?? parsed.data.worktreePath ?? parsed.data.repoRoot ?? ctx.cwd;
+        const applied = await applyRoutingFiles({
+          projectRoot,
+          policy: parsed.data.policy,
+          version: parsed.data.version,
+        });
+        return {
+          policyVersion: applied.policyVersion,
+          activeRoutingMd: applied.activeRoutingMd,
+        };
       },
     },
     {
@@ -304,7 +358,8 @@ export async function runScriptsCli(
   } catch (err) {
     const wallMs = Math.max(0, Math.round(performance.now() - startedAt));
     const message = err instanceof Error ? err.message : String(err);
-    const errorCode = err instanceof VerifyConfigError ? err.code : undefined;
+    const errorCode =
+      err instanceof VerifyConfigError || err instanceof RoutingApplyError ? err.code : undefined;
 
     if (parsed.envelope) {
       const envelope: ScriptRunResult = {

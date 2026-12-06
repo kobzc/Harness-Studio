@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type RpcServerHandle, startServer } from '@hs/core';
+import { DEFAULT_POLICY_YAML } from '@hs/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { runCli } from './hs.js';
@@ -274,8 +275,8 @@ describe('hs CLI', () => {
     expect(argErr.ok).toBe(false);
     expect(argErr.error.code).toBe('INVALID_ARGS');
 
-    // Domain RPC errors (verify.run on unknown project) and unimplemented RPC methods surface JSON-RPC codes cleanly
-    const { pipeArgs } = await startTestServer();
+    // Domain RPC errors (verify.run on unknown project) and invalid routing policy params surface JSON-RPC codes cleanly
+    const { server, pipeArgs } = await startTestServer();
     const verifyDomainErr = await execCli(['verify', '--project', 'proj-1', '--json', ...pipeArgs]);
     expect(verifyDomainErr.exitCode).not.toBe(0);
     expect(JSON.parse(verifyDomainErr.stderr)).toMatchObject({
@@ -283,24 +284,71 @@ describe('hs CLI', () => {
       error: { code: -32002 },
     });
 
-    const policyFile = join(missingDir, 'routing.yaml');
-    writeFileSync(policyFile, 'version: 1\nallowed_providers:\n  - codex\n', 'utf8');
-    const unimpl = await execCli([
+    // Incomplete policy YAML -> JSON-RPC INVALID_PARAMS (-32602)
+    const badPolicyFile = join(missingDir, 'bad-routing.yaml');
+    writeFileSync(badPolicyFile, 'version: 1\nallowed_providers:\n  - codex\n', 'utf8');
+    const invalidParams = await execCli([
       'routing',
       'apply',
       '--project',
       'proj-1',
       '--file',
-      policyFile,
+      badPolicyFile,
       '--json',
       ...pipeArgs,
     ]);
-    expect(unimpl.exitCode).not.toBe(0);
-    const unimplErr = JSON.parse(unimpl.stderr) as {
-      ok: boolean;
-      error: { code: number; message: string };
-    };
-    expect(unimplErr.ok).toBe(false);
-    expect(unimplErr.error.code).toBe(-32601);
+    expect(invalidParams.exitCode).not.toBe(0);
+    expect(JSON.parse(invalidParams.stderr)).toMatchObject({
+      ok: false,
+      error: { code: -32602 },
+    });
+
+    // Valid policy YAML against real project -> succeeds with v1, and fable on claude:pro -> -32002 (fable_on_pro)
+    const gitRepo = join(missingDir, 'real-routing-repo');
+    initGitRepo(gitRepo);
+    const project = await server.projects.add(gitRepo);
+
+    const validPolicyFile = join(missingDir, 'valid-routing.yaml');
+    writeFileSync(validPolicyFile, DEFAULT_POLICY_YAML, 'utf8');
+    const validApply = await execCli([
+      'routing',
+      'apply',
+      '--project',
+      project.id,
+      '--file',
+      validPolicyFile,
+      '--json',
+      ...pipeArgs,
+    ]);
+    expect(validApply.exitCode).toBe(0);
+    expect(JSON.parse(validApply.stdout)).toMatchObject({
+      ok: true,
+      result: { policyVersion: 1 },
+    });
+
+    const fablePolicyFile = join(missingDir, 'fable-routing.yaml');
+    writeFileSync(
+      fablePolicyFile,
+      DEFAULT_POLICY_YAML.replace('claude-opus-5-5', 'claude-fable-5-2'),
+      'utf8',
+    );
+    const fableApply = await execCli([
+      'routing',
+      'apply',
+      '--project',
+      project.id,
+      '--file',
+      fablePolicyFile,
+      '--json',
+      ...pipeArgs,
+    ]);
+    expect(fableApply.exitCode).not.toBe(0);
+    expect(JSON.parse(fableApply.stderr)).toMatchObject({
+      ok: false,
+      error: {
+        code: -32002,
+        data: expect.objectContaining({ code: 'fable_on_pro' }),
+      },
+    });
   });
 });
