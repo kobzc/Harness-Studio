@@ -6,7 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { CommandPalette } from './components/CommandPalette';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
@@ -17,15 +17,16 @@ import {
   subscribeCoreNotification,
   subscribeCoreStatus,
 } from './lib/core';
-import type { Locale } from './lib/i18n';
+import { type Locale, translate } from './lib/i18n';
 import { type ThemeMode, useUiStore } from './store/ui';
 import { DispatcherView } from './views/dispatcher';
-import { ExplorerView } from './views/explorer';
 import { OverviewView } from './views/overview';
 import { PromptLabView } from './views/promptlab';
 import { RoutingView } from './views/routing';
 import { SessionsView } from './views/sessions';
 import { TasksView } from './views/tasks';
+
+const ExplorerView = lazy(() => import('./views/explorer'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -43,6 +44,7 @@ function DesktopShell() {
   const setCoreStatus = useUiStore((s) => s.setCoreStatus);
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
+  const locale = useUiStore((s) => s.locale);
   const setLocale = useUiStore((s) => s.setLocale);
   const setActiveProjectId = useUiStore((s) => s.setActiveProjectId);
   const setGeminiDock = useUiStore((s) => s.setGeminiDock);
@@ -176,7 +178,17 @@ function DesktopShell() {
       case 'dispatcher':
         return <DispatcherView />;
       case 'explorer':
-        return <ExplorerView />;
+        return (
+          <Suspense
+            fallback={
+              <div className="p-6 text-xs text-slate-400">
+                {translate(locale, 'explorer.loadingFiles')}
+              </div>
+            }
+          >
+            <ExplorerView projects={projectsQuery.data} />
+          </Suspense>
+        );
       case 'tasks':
         return <TasksView />;
       case 'routing':
