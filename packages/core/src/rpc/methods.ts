@@ -7,6 +7,7 @@ import {
   ProviderIdSchema,
   type QuotaWindow,
   RPC_ERROR_CODES,
+  TaskClassSchema,
 } from '@hs/protocol';
 import { z } from 'zod';
 import { CAPABILITY_SEED } from '../capabilities/seed.js';
@@ -18,7 +19,10 @@ import { canonicalizeRepoPath, GitError, sameFilesystemPath } from '../git/git.j
 import { getGitStatus } from '../git/status.js';
 import { listWorktrees } from '../git/worktrees.js';
 import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
+import { ProjectConfigError } from '../project/config.js';
 import { ProjectServiceError, type ProjectsService } from '../projects/service.js';
+import { getProjectSpecStatus } from '../spec/status.js';
+import { TasksService, TasksServiceError } from '../tasks/service.js';
 
 export const CORE_VERSION = '0.1.0';
 export const RPC_DOMAIN_ERROR_CODE = -32002;
@@ -78,6 +82,7 @@ export class RpcMethodRegistry {
 export interface CoreMethodDeps {
   repos: Repositories;
   projects: ProjectsService;
+  tasks?: TasksService;
   onQuotaRefresh?: (provider?: ProviderId) => Promise<QuotaWindow[]> | QuotaWindow[];
   onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
 }
@@ -135,6 +140,21 @@ const GitFileVersionsParamsSchema = z.object({
 });
 
 const GitWorktreesParamsSchema = z.object({
+  projectId: z.string().min(1),
+});
+
+const SpecStatusParamsSchema = z.object({
+  projectId: z.string().min(1),
+});
+
+const TasksCreateParamsSchema = z.object({
+  projectId: z.string().min(1),
+  title: z.string().trim().min(1),
+  specRef: z.string().trim().min(1).optional(),
+  class: TaskClassSchema.optional(),
+});
+
+const TasksListParamsSchema = z.object({
   projectId: z.string().min(1),
 });
 
@@ -426,6 +446,74 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         return await listWorktrees(project.rootPath);
       } catch (err) {
         rethrowGitRpcError(err);
+      }
+    },
+  });
+
+  const tasksService =
+    deps.tasks ??
+    new TasksService({
+      tasksRepo: deps.repos.tasks,
+      projectsRepo: deps.repos.projects,
+    });
+
+  registry.register('spec.status', {
+    paramsSchema: SpecStatusParamsSchema,
+    handler: async (rawParams) => {
+      const { projectId } = rawParams as z.infer<typeof SpecStatusParamsSchema>;
+      const project = requireProject(projectId);
+      try {
+        return await getProjectSpecStatus({
+          projectRoot: project.rootPath,
+          projectId: project.id,
+          verificationRepo: deps.repos.verification,
+          tasksRepo: deps.repos.tasks,
+        });
+      } catch (err) {
+        if (err instanceof ProjectConfigError || err instanceof GitError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+        }
+        throw err;
+      }
+    },
+  });
+
+  registry.register('tasks.create', {
+    paramsSchema: TasksCreateParamsSchema,
+    handler: async (rawParams) => {
+      const {
+        projectId,
+        title,
+        specRef,
+        class: taskClass,
+      } = rawParams as z.infer<typeof TasksCreateParamsSchema>;
+      try {
+        return await tasksService.create({
+          projectId,
+          title,
+          specRef,
+          class: taskClass,
+        });
+      } catch (err) {
+        if (err instanceof TasksServiceError || err instanceof GitError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+        }
+        throw err;
+      }
+    },
+  });
+
+  registry.register('tasks.list', {
+    paramsSchema: TasksListParamsSchema,
+    handler: (rawParams) => {
+      const { projectId } = rawParams as z.infer<typeof TasksListParamsSchema>;
+      try {
+        return tasksService.list(projectId);
+      } catch (err) {
+        if (err instanceof TasksServiceError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+        }
+        throw err;
       }
     },
   });

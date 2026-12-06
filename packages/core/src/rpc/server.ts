@@ -11,6 +11,7 @@ import { getSchemaVersion } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repos/index.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import { ProjectsService } from '../projects/service.js';
+import { TasksService } from '../tasks/service.js';
 import type { QuotaScheduler } from '../telemetry/quota/scheduler.js';
 import {
   CORE_PROTOCOL_VERSION,
@@ -56,6 +57,7 @@ export interface RpcServerHandle {
   readonly repos: Repositories;
   readonly db: DatabaseHandle;
   readonly projects: ProjectsService;
+  readonly tasks: TasksService;
   clientCount(): number;
   authenticatedClientCount(): number;
   broadcast<N extends RpcNotificationName>(method: N, params: RpcNotifications[N]): void;
@@ -163,12 +165,18 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     settingsRepo: repos.settings,
   });
 
+  const tasks = new TasksService({
+    tasksRepo: repos.tasks,
+    projectsRepo: repos.projects,
+  });
+
   const quotaScheduler = options.quotaScheduler;
   const registry =
     options.registry ??
     createCoreMethodRegistry({
       repos,
       projects,
+      tasks,
       onQuotaRefresh: quotaScheduler ? (provider) => quotaScheduler.refresh(provider) : undefined,
       onPerfMark: options.onPerfMark,
     });
@@ -443,6 +451,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     repos,
     db,
     projects,
+    tasks,
     clientCount(): number {
       return clients.size;
     },
