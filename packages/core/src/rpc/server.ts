@@ -176,7 +176,28 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     projectsRepo: repos.projects,
   });
 
-  const scriptRegistry = options.scriptRegistry ?? createDefaultScriptRegistry({ repos });
+  const clients = new Set<ClientSession>();
+  const broadcastRaw = (method: string, params: unknown): void => {
+    const wire = `${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`;
+    for (const session of clients) {
+      if (!session.authenticated) {
+        continue;
+      }
+      if (session.socket.destroyed || session.socket.writableEnded) {
+        continue;
+      }
+      session.socket.write(wire);
+    }
+  };
+  const broadcast = <N extends RpcNotificationName>(
+    method: N,
+    params: RpcNotifications[N],
+  ): void => {
+    broadcastRaw(method, params);
+  };
+
+  const scriptRegistry =
+    options.scriptRegistry ?? createDefaultScriptRegistry({ repos, rawDir: paths.rawDir });
   const scriptRunner =
     options.scriptRunner ??
     new ScriptRunner({
@@ -196,6 +217,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       scriptRegistry,
       scriptRunner,
       rawDir: paths.rawDir,
+      broadcast,
       onQuotaRefresh: quotaScheduler ? (provider) => quotaScheduler.refresh(provider) : undefined,
       onPerfMark: options.onPerfMark,
     });
@@ -207,7 +229,6 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
 
   writeTokenFile(paths.tokenPath, token);
 
-  const clients = new Set<ClientSession>();
   const server = createServer();
 
   const reportError = (err: unknown): void => {
@@ -443,19 +464,6 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
 
   let closed = false;
 
-  const broadcastRaw = (method: string, params: unknown): void => {
-    const wire = `${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`;
-    for (const session of clients) {
-      if (!session.authenticated) {
-        continue;
-      }
-      if (session.socket.destroyed || session.socket.writableEnded) {
-        continue;
-      }
-      session.socket.write(wire);
-    }
-  };
-
   const unsubscribeQuota = options.quotaScheduler?.onUpdated((payload) => {
     broadcastRaw('quota.updated', payload);
   });
@@ -485,9 +493,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       }
       return count;
     },
-    broadcast<N extends RpcNotificationName>(method: N, params: RpcNotifications[N]): void {
-      broadcastRaw(method, params);
-    },
+    broadcast,
     broadcastRaw,
     async close(): Promise<void> {
       if (closed) {

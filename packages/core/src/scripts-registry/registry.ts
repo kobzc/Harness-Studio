@@ -1,6 +1,7 @@
 import { readFile, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ScriptInfo, SpecItemStatus } from '@hs/protocol';
+import { runVerifyBundle } from '@hs/scripts';
 import { z } from 'zod';
 import type { Repositories } from '../db/repos/index.js';
 import { getDiffNumstat } from '../git/diff.js';
@@ -15,6 +16,7 @@ import { treeStateHash } from '../git/tree-hash.js';
 import { loadProjectConfig, ProjectConfigError, resolveSpecFiles } from '../project/config.js';
 import { type ParsedSpecItem, parseSpecMarkdown } from '../spec/parse.js';
 import { evaluateSpecStatus, getProjectSpecStatus } from '../spec/status.js';
+import { createCoreVerifyDeps } from '../verify/adapter.js';
 import {
   type RegisteredScriptManifest,
   type ScriptExecutionContext,
@@ -204,6 +206,7 @@ export type SpecStatusOutput = z.infer<typeof SpecStatusOutputSchema>;
 
 export interface DefaultScriptRegistryOptions {
   repos?: Repositories;
+  rawDir?: string;
   executors?: {
     'verify.bundle'?: ScriptExecutor<VerifyBundleInput, VerifyBundleOutput>;
     'report.build'?: ScriptExecutor<ReportBuildInput, ReportBuildOutput>;
@@ -313,9 +316,20 @@ export function createDefaultScriptRegistry(
     policy: ['manual', 'event'],
     inputSchema: VerifyBundleInputSchema,
     outputSchema: VerifyBundleOutputSchema,
-    executor:
-      options.executors?.['verify.bundle'] ??
-      createUnattachedExecutor<VerifyBundleInput, VerifyBundleOutput>('verify.bundle'),
+    executor: options.executors?.['verify.bundle'] ?? {
+      kind: 'handler',
+      async run(input: VerifyBundleInput, ctx: ScriptExecutionContext) {
+        const repos = ctx.repos ?? options.repos;
+        assertProjectExists(input.projectId, repos);
+        return runVerifyBundle({
+          repoRoot: ctx.cwd,
+          runId: ctx.runId,
+          rawDir: options.rawDir,
+          baseEnv: ctx.env,
+          deps: createCoreVerifyDeps(options.rawDir),
+        });
+      },
+    },
   });
 
   registry.register({

@@ -7,8 +7,12 @@ import {
   ProviderIdSchema,
   type QuotaWindow,
   RPC_ERROR_CODES,
+  type RpcNotificationName,
+  type RpcNotifications,
   TaskClassSchema,
 } from '@hs/protocol';
+import { runVerifyBundle, VerifyConfigError } from '@hs/scripts';
+import { ulid } from 'ulid';
 import { z } from 'zod';
 import { CAPABILITY_SEED } from '../capabilities/seed.js';
 import { migrate } from '../db/migrate.js';
@@ -25,6 +29,7 @@ import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-reg
 import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
 import { getProjectSpecStatus } from '../spec/status.js';
 import { TasksService, TasksServiceError } from '../tasks/service.js';
+import { createCoreVerifyDeps } from '../verify/adapter.js';
 
 export const CORE_VERSION = '0.1.0';
 export const RPC_DOMAIN_ERROR_CODE = -32002;
@@ -88,6 +93,7 @@ export interface CoreMethodDeps {
   scriptRegistry?: ScriptRegistry;
   scriptRunner?: ScriptRunner;
   rawDir?: string;
+  broadcast?: <N extends RpcNotificationName>(method: N, params: RpcNotifications[N]) => void;
   onQuotaRefresh?: (provider?: ProviderId) => Promise<QuotaWindow[]> | QuotaWindow[];
   onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
 }
@@ -166,6 +172,12 @@ const TasksListParamsSchema = z.object({
 const ScriptsRunParamsSchema = z.object({
   id: z.string().min(1),
   args: z.record(z.string(), z.unknown()).default({}),
+});
+
+const VerifyRunParamsSchema = z.object({
+  projectId: z.string().min(1),
+  worktreePath: z.string().min(1).optional(),
+  taskId: z.string().min(1).optional(),
 });
 
 const GeminiDockSettingsPatchSchema = z
@@ -528,7 +540,8 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     },
   });
 
-  const scriptRegistry = deps.scriptRegistry ?? createDefaultScriptRegistry({ repos: deps.repos });
+  const scriptRegistry =
+    deps.scriptRegistry ?? createDefaultScriptRegistry({ repos: deps.repos, rawDir: deps.rawDir });
   const scriptRunner =
     deps.scriptRunner ??
     new ScriptRunner({
@@ -717,6 +730,69 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       } catch (err) {
         if (err instanceof ScriptRunnerError) {
           throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+        }
+        throw err;
+      }
+    },
+  });
+
+  registry.register('verify.run', {
+    paramsSchema: VerifyRunParamsSchema,
+    handler: async (rawParams) => {
+      const { projectId, worktreePath, taskId } = rawParams as z.infer<
+        typeof VerifyRunParamsSchema
+      >;
+      const project = requireProject(projectId);
+
+      if (taskId !== undefined) {
+        const task = deps.repos.tasks.getById(taskId);
+        if (!task || task.projectId !== project.id) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, `Task not found in project: ${taskId}`, {
+            code: 'TASK_NOT_FOUND',
+          });
+        }
+      }
+
+      let targetWorktree: string;
+      try {
+        targetWorktree = await resolveAuthorizedWorktree(project.rootPath, worktreePath);
+      } catch (err) {
+        if (err instanceof RpcError) {
+          throw err;
+        }
+        throw rethrowGitRpcError(err);
+      }
+
+      try {
+        const result = await runVerifyBundle({
+          repoRoot: targetWorktree,
+          runId: ulid(),
+          rawDir: deps.rawDir,
+          onProgress: (event) => {
+            deps.broadcast?.('verify.progress', {
+              projectId: project.id,
+              ...(taskId !== undefined ? { taskId } : {}),
+              stepId: event.stepId,
+              status: event.status,
+            });
+          },
+          deps: createCoreVerifyDeps(deps.rawDir),
+        });
+
+        deps.repos.verification.insert({
+          projectId: project.id,
+          taskId: taskId ?? null,
+          worktreePath: targetWorktree,
+          result,
+        });
+
+        return result;
+      } catch (err) {
+        if (err instanceof VerifyConfigError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+        }
+        if (err instanceof GitError) {
+          rethrowGitRpcError(err);
         }
         throw err;
       }

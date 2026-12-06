@@ -325,6 +325,9 @@ importers:
       '@hs/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@hs/scripts':
+        specifier: workspace:*
+        version: link:../scripts
       ulid:
         specifier: ^3.0.2
         version: 3.0.2
@@ -357,12 +360,15 @@ importers:
 
   packages/scripts:
     dependencies:
-      '@hs/core':
-        specifier: workspace:*
-        version: link:../core
       '@hs/protocol':
         specifier: workspace:*
         version: link:../protocol
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^26.6.11

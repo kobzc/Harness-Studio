@@ -44,3 +44,4 @@ export * from './telemetry/quota/reader.js';
 export * from './telemetry/quota/scheduler.js';
 export * from './telemetry/replay.js';
 export type { NormalizedTokenDelta } from './telemetry/shared.js';
+export * from './verify/adapter.js';

@@ -1,22 +1,23 @@
 #!/usr/bin/env node
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  createDefaultScriptRegistry,
-  initializeCoreDatabase,
-  openDatabase,
-  type ScriptRegistry,
-  ScriptRunner,
-  ScriptRunnerError,
-} from '@hs/core';
+import type { ScriptInfo, ScriptRunResult } from '@hs/protocol';
+import { z } from 'zod';
+import { VerifyConfigError } from './verify-bundle/config.js';
+import { runVerifyBundle } from './verify-bundle/index.js';
+
+export interface CliScriptDefinition {
+  readonly info: ScriptInfo;
+  run(args: Record<string, unknown>, ctx: { cwd: string }): Promise<unknown>;
+}
 
 export interface ScriptsCliIo {
   stdin?: string;
   stdout?: (chunk: string) => void;
   stderr?: (chunk: string) => void;
   cwd?: string;
-  registry?: ScriptRegistry;
-  runner?: ScriptRunner;
+  scripts?: readonly CliScriptDefinition[];
 }
 
 interface ParsedCliArgs {
@@ -30,6 +31,49 @@ interface ParsedCliArgs {
 
 const CLI_USAGE =
   'Usage: hs-scripts <list | script-id> [--args <json>] [--cwd <path>] [--envelope]';
+
+const VerifyBundleCliArgsSchema = z
+  .object({
+    projectId: z.string().min(1).optional(),
+    worktreePath: z.string().min(1).optional(),
+    repoRoot: z.string().min(1).optional(),
+    taskId: z.string().min(1).optional(),
+    rawDir: z.string().min(1).optional(),
+  })
+  .strict();
+
+function createBuiltinCliScripts(): CliScriptDefinition[] {
+  return [
+    {
+      info: {
+        id: 'verify.bundle',
+        version: '0.1.0',
+        description: 'Runs deterministic verification steps bound to HEAD SHA and treeStateHash',
+        effects: { readOnly: true, writePaths: [] },
+        limits: { timeoutS: 300, maxStdoutKb: 512 },
+        policy: ['manual', 'event'],
+      },
+      async run(rawArgs, ctx) {
+        const parsed = VerifyBundleCliArgsSchema.safeParse(rawArgs);
+        if (!parsed.success) {
+          const issues = parsed.error.issues
+            .map((issue) => {
+              const path = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
+              return `${path}${issue.message}`;
+            })
+            .join('; ');
+          throw new Error(`Invalid input arguments for "verify.bundle": ${issues}`);
+        }
+
+        const repoRoot = parsed.data.worktreePath ?? parsed.data.repoRoot ?? ctx.cwd;
+        return runVerifyBundle({
+          repoRoot,
+          rawDir: parsed.data.rawDir,
+        });
+      },
+    },
+  ];
+}
 
 function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let command: string | null = null;
@@ -114,7 +158,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * CLI dispatcher for built-in Harness Studio deterministic scripts (`hs-scripts`).
+ * CLI dispatcher for `@hs/scripts` standalone deterministic scripts (`hs-scripts`).
  * Outputs strict JSON on stdout on success (exit code 0) and structured JSON on stderr on failure.
  */
 export async function runScriptsCli(
@@ -140,14 +184,22 @@ export async function runScriptsCli(
     return 1;
   }
 
-  const registry = io.registry ?? createDefaultScriptRegistry();
+  const scriptsList = io.scripts ?? createBuiltinCliScripts();
+  const scriptMap = new Map<string, CliScriptDefinition>();
+  for (const script of scriptsList) {
+    scriptMap.set(script.info.id, script);
+  }
 
   if (parsed.command === 'list') {
-    writeOut(`${JSON.stringify(registry.list())}\n`);
+    const listed = Array.from(scriptMap.values())
+      .map((entry) => entry.info)
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    writeOut(`${JSON.stringify(listed)}\n`);
     return 0;
   }
 
-  if (!registry.has(parsed.command)) {
+  const definition = scriptMap.get(parsed.command);
+  if (!definition) {
     writeErr(
       `${JSON.stringify({
         code: 'SCRIPT_NOT_FOUND',
@@ -182,56 +234,58 @@ export async function runScriptsCli(
     scriptArgs = decoded;
   }
 
-  const ownsDb = io.runner === undefined;
-  const db = ownsDb ? openDatabase(':memory:') : null;
-  try {
-    const runner =
-      io.runner ??
-      (() => {
-        if (!db) {
-          throw new Error('Internal error: missing in-memory database');
-        }
-        const { repos } = initializeCoreDatabase(db);
-        return new ScriptRunner({
-          registry,
-          scriptsRepo: repos.scripts,
-          repos,
-          defaultCwd: parsed.cwd ?? io.cwd ?? process.cwd(),
-        });
-      })();
+  const effectiveCwd = parsed.cwd ?? io.cwd ?? process.cwd();
+  const startedAt = performance.now();
+  const runId = randomUUID();
 
-    const result = await runner.run(parsed.command, scriptArgs, {
-      cwd: parsed.cwd ?? io.cwd,
-    });
+  try {
+    const output = await definition.run(scriptArgs, { cwd: effectiveCwd });
+    const wallMs = Math.max(0, Math.round(performance.now() - startedAt));
 
     if (parsed.envelope) {
-      writeOut(`${JSON.stringify(result)}\n`);
-      return result.status === 'ok' ? 0 : 1;
+      const envelope: ScriptRunResult = {
+        runId,
+        scriptId: definition.info.id,
+        scriptVersion: definition.info.version,
+        status: 'ok',
+        quarantined: false,
+        wallMs,
+        output,
+        rawRef: null,
+      };
+      writeOut(`${JSON.stringify(envelope)}\n`);
+      return 0;
     }
 
-    if (result.status !== 'ok') {
-      writeErr(
-        `${JSON.stringify({
-          status: result.status,
-          quarantined: result.quarantined,
-          error: result.error ?? `Script "${parsed.command}" failed with status ${result.status}`,
-        })}\n`,
-      );
-      return 1;
-    }
-
-    writeOut(`${JSON.stringify(result.output)}\n`);
+    writeOut(`${JSON.stringify(output)}\n`);
     return 0;
   } catch (err) {
-    if (err instanceof ScriptRunnerError) {
-      writeErr(`${JSON.stringify({ code: err.code, error: err.message })}\n`);
+    const wallMs = Math.max(0, Math.round(performance.now() - startedAt));
+    const message = err instanceof Error ? err.message : String(err);
+    const errorCode = err instanceof VerifyConfigError ? err.code : undefined;
+
+    if (parsed.envelope) {
+      const envelope: ScriptRunResult = {
+        runId,
+        scriptId: definition.info.id,
+        scriptVersion: definition.info.version,
+        status: 'error',
+        quarantined: false,
+        wallMs,
+        error: message,
+        rawRef: null,
+      };
+      writeOut(`${JSON.stringify(envelope)}\n`);
       return 1;
     }
-    const message = err instanceof Error ? err.message : String(err);
-    writeErr(`${JSON.stringify({ error: message })}\n`);
+
+    writeErr(
+      `${JSON.stringify({
+        ...(errorCode !== undefined ? { code: errorCode } : {}),
+        error: message,
+      })}\n`,
+    );
     return 1;
-  } finally {
-    db?.close();
   }
 }
 

@@ -274,9 +274,16 @@ describe('hs CLI', () => {
     expect(argErr.ok).toBe(false);
     expect(argErr.error.code).toBe('INVALID_ARGS');
 
-    // Unimplemented RPC method surfaces JSON-RPC -32601 cleanly
+    // Domain RPC errors (verify.run on unknown project) and unimplemented RPC methods surface JSON-RPC codes cleanly
     const { pipeArgs } = await startTestServer();
-    const unimpl = await execCli(['verify', '--project', 'proj-1', '--json', ...pipeArgs]);
+    const verifyDomainErr = await execCli(['verify', '--project', 'proj-1', '--json', ...pipeArgs]);
+    expect(verifyDomainErr.exitCode).not.toBe(0);
+    expect(JSON.parse(verifyDomainErr.stderr)).toMatchObject({
+      ok: false,
+      error: { code: -32002 },
+    });
+
+    const unimpl = await execCli(['report', '--project', 'proj-1', '--json', ...pipeArgs]);
     expect(unimpl.exitCode).not.toBe(0);
     const unimplErr = JSON.parse(unimpl.stderr) as {
       ok: boolean;

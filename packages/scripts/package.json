@@ -8,6 +8,10 @@
   },
   "exports": {
     ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./cli": {
       "types": "./src/cli.ts",
       "default": "./src/cli.ts"
     }
@@ -16,8 +20,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@hs/core": "workspace:*",
-    "@hs/protocol": "workspace:*"
+    "@hs/protocol": "workspace:*",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11"
