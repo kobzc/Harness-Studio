@@ -248,6 +248,52 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
     expect(codexRow?.join(' ')).toContain('42%');
   });
 
+  it('renders lastValid details for an unavailable quota window without ever showing 0%', async () => {
+    const { repos, project } = setupWorkspace();
+
+    repos.quota.insertSnapshot({
+      providerId: 'claude',
+      plan: 'claude:pro',
+      bucket: 'claude',
+      window: '5h',
+      state: 'observed',
+      usedPct: 68,
+      readAt: '2026-12-06T19:30:00.000Z',
+      source: 'claude.usage',
+    });
+    repos.quota.insertSnapshot({
+      providerId: 'claude',
+      plan: 'claude:pro',
+      bucket: 'claude',
+      window: '5h',
+      state: 'unavailable',
+      usedPct: null,
+      remainingFraction: null,
+      reason: 'timeout',
+      readAt: '2026-12-06T20:05:00.000Z',
+      source: 'claude.usage',
+    });
+
+    const answer = await answerChatLayer0({
+      projectId: project.id,
+      text: 'quanto tenho disponível?',
+      repos,
+      now: '2026-12-06T20:10:00.000Z',
+    });
+
+    expect(answer.intent).toBe('quota');
+    assertValidMetadata(answer);
+    const tableBlock = answer.blocks.find((b) => b.kind === 'table');
+    const table = tableBlock?.data as { headers: string[]; rows: string[][] };
+    expect(table.rows).toHaveLength(1);
+    const rowText = table.rows[0]?.join(' ') ?? '';
+    expect(rowText).toMatch(/indisponível/i);
+    expect(rowText).toContain('timeout');
+    expect(rowText).toContain('68%');
+    expect(rowText).toContain('2026-12-06T19:30:00.000Z');
+    expect(rowText).not.toContain('0%');
+  });
+
   it('answers changes intent using live git status from a real temp repo', async () => {
     const { repoDir, repos, project } = setupWorkspace();
     writeFileSync(join(repoDir, 'README.md'), '# Sample Repo\nUpdated line\n', 'utf8');
@@ -375,6 +421,43 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
     expect(dirtyWarning).toBeDefined();
     const dirtyWarningData = dirtyWarning?.data as { text?: string } | undefined;
     expect(dirtyWarningData?.text).toMatch(/stale|difere/i);
+
+    // Also test an in-flight stale run where treeStateHash !== treeStateHashAfter
+    // and currentTreeStateHash === treeStateHashAfter: must explain mid-run mutation
+    // and MUST NOT emit a self-contradictory "hash X differs from hash X" message.
+    const currentHashNow = await treeStateHash(repoDir);
+    const earlierHash = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    repos.verification.insert({
+      projectId: project.id,
+      worktreePath: repoDir,
+      result: {
+        ...verifyResult,
+        headSha: head2,
+        treeStateHash: earlierHash,
+        treeStateHashAfter: currentHashNow,
+        status: 'stale',
+        endedAt: '2026-12-06T19:10:00.000Z',
+      },
+    });
+
+    const inFlightStaleAnswer = await answerChatLayer0({
+      projectId: project.id,
+      text: 'o que foi validado?',
+      repos,
+    });
+    const inFlightWarning = inFlightStaleAnswer.blocks.find(
+      (b) =>
+        b.kind === 'text' &&
+        typeof b.data === 'object' &&
+        b.data !== null &&
+        (b.data as { tone?: string }).tone === 'warning',
+    );
+    expect(inFlightWarning).toBeDefined();
+    const inFlightText = (inFlightWarning?.data as { text?: string } | undefined)?.text ?? '';
+    expect(inFlightText).toMatch(/durante a execução|stale/i);
+    expect(inFlightText).not.toContain(
+      `(${currentHashNow.slice(0, 7)}) difere do estado verificado (${currentHashNow.slice(0, 7)})`,
+    );
   });
 
   it('answers pending intent with pending and done_unverified items from SPEC.md', async () => {

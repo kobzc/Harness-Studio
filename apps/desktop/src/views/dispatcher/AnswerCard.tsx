@@ -139,43 +139,59 @@ function renderTextBlock(data: unknown) {
   );
 }
 
+function nextUniqueKey(base: string, seen: Map<string, number>): string {
+  const count = (seen.get(base) ?? 0) + 1;
+  seen.set(base, count);
+  return count === 1 ? base : `${base}#${count}`;
+}
+
 function renderTableBlock(data: unknown) {
   if (!isPlainRecord(data) || !Array.isArray(data.headers) || !Array.isArray(data.rows)) {
     return null;
   }
   const payload = data as unknown as TableBlockPayload;
-  const headers = payload.headers.map(String);
-  const rows = payload.rows.map((row) => (Array.isArray(row) ? row.map(String) : [String(row)]));
+  const headerCounts = new Map<string, number>();
+  const headerEntries = payload.headers.map((rawHeader) => {
+    const label = String(rawHeader);
+    return {
+      key: nextUniqueKey(label, headerCounts),
+      label,
+    };
+  });
+
+  const rowCounts = new Map<string, number>();
+  const rowEntries = payload.rows.map((rawRow) => {
+    const values = Array.isArray(rawRow) ? rawRow.map(String) : [String(rawRow)];
+    const rowKey = nextUniqueKey(values.join('|'), rowCounts);
+    const cells = headerEntries.map((headerEntry, colOffset) => ({
+      key: `${rowKey}::${headerEntry.key}`,
+      value: values[colOffset] ?? '',
+    }));
+    return { rowKey, cells };
+  });
 
   return (
     <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/50">
       <table className="min-w-full border-collapse text-left text-xs">
         <thead className="border-b border-slate-800 bg-slate-900/80 text-slate-400">
           <tr>
-            {headers.map((header) => (
-              <th key={header} className="px-3 py-2 font-medium">
-                {header}
+            {headerEntries.map((header) => (
+              <th key={header.key} className="px-3 py-2 font-medium">
+                {header.label}
               </th>
             ))}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-800/70 text-slate-200">
-          {rows.map((row) => {
-            const rowKey = row.join('|');
-            const cells = headers.map((header, colOffset) => ({
-              key: `${rowKey}::${header}`,
-              value: row[colOffset] ?? '',
-            }));
-            return (
-              <tr key={rowKey} className="hover:bg-slate-900/40">
-                {cells.map((cell) => (
-                  <td key={cell.key} className="px-3 py-2 align-top">
-                    {cell.value}
-                  </td>
-                ))}
-              </tr>
-            );
-          })}
+          {rowEntries.map((row) => (
+            <tr key={row.rowKey} className="hover:bg-slate-900/40">
+              {row.cells.map((cell) => (
+                <td key={cell.key} className="px-3 py-2 align-top">
+                  {cell.value}
+                </td>
+              ))}
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
@@ -203,6 +219,8 @@ function renderListBlock(
   const isSuggestionList =
     intent === 'unknown' || items.some((item) => typeof item.prompt === 'string');
 
+  const keyCounts = new Map<string, number>();
+
   return (
     <div className="space-y-2">
       {payload.title ? <p className="text-xs font-medium text-slate-400">{payload.title}</p> : null}
@@ -211,9 +229,10 @@ function renderListBlock(
         <div className="flex flex-wrap gap-2">
           {items.map((item) => {
             const promptText = item.prompt ?? item.label;
+            const buttonKey = nextUniqueKey(promptText, keyCounts);
             return (
               <button
-                key={promptText}
+                key={buttonKey}
                 type="button"
                 disabled={disabled}
                 onClick={() => onAskSuggestion?.(promptText)}
@@ -228,7 +247,10 @@ function renderListBlock(
         <ul className="divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-slate-950/40">
           {items.map((item) => {
             const tone = parseTone(item.tone);
-            const itemKey = `${item.label}-${item.detail ?? ''}`;
+            const itemKey = nextUniqueKey(
+              `${item.label}-${item.detail ?? ''}-${item.badge ?? ''}`,
+              keyCounts,
+            );
             return (
               <li
                 key={itemKey}

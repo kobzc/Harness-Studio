@@ -30,11 +30,16 @@ export function ChatCentral() {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const prevProjectIdRef = useRef<string | null>(activeProjectId);
+  const requestGenRef = useRef(0);
+  const inFlightRef = useRef(false);
 
-  // Clear thread when switching active project so answers stay bound to the active workspace
+  // Reset thread and cancel in-flight generation when switching active project
   useEffect(() => {
     if (prevProjectIdRef.current !== activeProjectId) {
       prevProjectIdRef.current = activeProjectId;
+      requestGenRef.current += 1;
+      inFlightRef.current = false;
+      setIsSubmitting(false);
       setTurns([]);
       setInput('');
     }
@@ -42,11 +47,14 @@ export function ChatCentral() {
 
   const submitQuestion = async (rawText: string) => {
     const text = rawText.trim();
-    if (!activeProjectId || text.length === 0 || isSubmitting) {
+    if (!activeProjectId || text.length === 0 || inFlightRef.current) {
       return;
     }
 
     const turnId = nextTurnId();
+    inFlightRef.current = true;
+    const gen = requestGenRef.current + 1;
+    requestGenRef.current = gen;
     setIsSubmitting(true);
     setTurns((prev) => [...prev, { id: turnId, question: text, pending: true }]);
 
@@ -55,10 +63,16 @@ export function ChatCentral() {
         projectId: activeProjectId,
         text,
       });
+      if (gen !== requestGenRef.current) {
+        return;
+      }
       setTurns((prev) =>
         prev.map((turn) => (turn.id === turnId ? { ...turn, answer, pending: false } : turn)),
       );
     } catch (err) {
+      if (gen !== requestGenRef.current) {
+        return;
+      }
       const message = err instanceof Error ? err.message : String(err);
       setTurns((prev) =>
         prev.map((turn) =>
@@ -66,14 +80,17 @@ export function ChatCentral() {
         ),
       );
     } finally {
-      setIsSubmitting(false);
+      if (gen === requestGenRef.current) {
+        inFlightRef.current = false;
+        setIsSubmitting(false);
+      }
     }
   };
 
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const text = input.trim();
-    if (text.length === 0) {
+    if (!activeProjectId || text.length === 0 || inFlightRef.current) {
       return;
     }
     setInput('');

@@ -1,5 +1,5 @@
 import type { ChatAnswer } from '@hs/protocol';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCoreTransport } from '../../lib/core';
@@ -169,5 +169,84 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
       },
     });
     expect(await screen.findByText('Mudanças no repositório')).toBeInTheDocument();
+  });
+
+  it('unlocks UI immediately when switching activeProjectId mid-request and ignores late responses from the old project', async () => {
+    const user = userEvent.setup();
+    let resolveStaleRequest: ((value: ChatAnswer) => void) | null = null;
+
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<ChatAnswer>((resolve) => {
+          resolveStaleRequest = resolve;
+        }),
+    );
+
+    render(<ChatCentral />);
+
+    // Start an in-flight query on proj-chat-1
+    await user.click(screen.getByRole('button', { name: 'O que mudou?' }));
+
+    const quickChip = screen.getByRole('button', { name: 'O que mudou?' });
+    expect(quickChip).toBeDisabled();
+
+    // Switch active project while the first request is still pending
+    act(() => {
+      useUiStore.getState().setActiveProjectId('proj-chat-2');
+    });
+
+    // New project UI must be unlocked immediately (isSubmitting reset) and thread cleared
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'O que mudou?' })).toBeEnabled();
+    });
+    expect(screen.queryByText(/Consultando/i)).not.toBeInTheDocument();
+
+    // Resolve the stale project's request late — it must be ignored completely
+    const staleAnswer: ChatAnswer = {
+      intent: 'changes',
+      title: 'Resposta obsoleta do projeto 1',
+      asOf: '2026-12-06T20:40:00.000Z',
+      sources: ['git.status'],
+      blocks: [{ kind: 'text', data: { text: 'Não deve aparecer no projeto 2' } }],
+    };
+    await act(async () => {
+      resolveStaleRequest?.(staleAnswer);
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText('Resposta obsoleta do projeto 1')).not.toBeInTheDocument();
+    expect(screen.queryByText('Não deve aparecer no projeto 2')).not.toBeInTheDocument();
+
+    // Submitting a fresh query on proj-chat-2 works cleanly
+    const freshAnswer: ChatAnswer = {
+      intent: 'quota',
+      title: 'Cotas do projeto 2',
+      asOf: '2026-12-06T20:41:00.000Z',
+      sources: ['quota.list'],
+      blocks: [{ kind: 'text', data: { text: 'Tudo ok no projeto 2' } }],
+    };
+    invokeMock.mockResolvedValueOnce(freshAnswer);
+
+    await user.click(screen.getByRole('button', { name: 'Quanto tenho disponível?' }));
+    expect(await screen.findByText('Cotas do projeto 2')).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenLastCalledWith('core_call', {
+      method: 'chat.ask',
+      params: {
+        projectId: 'proj-chat-2',
+        text: 'Quanto tenho disponível?',
+      },
+    });
+  });
+
+  it('renders an accessible alert banner when chat.ask rejects', async () => {
+    const user = userEvent.setup();
+    invokeMock.mockRejectedValueOnce(new Error('PROJECT_NOT_FOUND: missing workspace'));
+
+    render(<ChatCentral />);
+
+    await user.click(screen.getByRole('button', { name: 'O que mudou?' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/PROJECT_NOT_FOUND: missing workspace/i);
   });
 });

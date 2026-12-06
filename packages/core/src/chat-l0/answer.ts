@@ -277,17 +277,15 @@ function buildStaleVerificationWarning(
     latestRun.treeStateHashAfter.length > 0
       ? latestRun.treeStateHashAfter
       : latestRun.treeStateHash;
-  const treeDiffers =
-    latestRun.treeStateHash !== currentTreeStateHash || afterHash !== currentTreeStateHash;
 
   if (headDiffers) {
     return `Aviso (stale): o HEAD atual (${shortSha(normalizedCurrentHead)}) difere do HEAD da última verificação (${shortSha(latestRun.headSha)}). Reexecute verify-bundle antes de confiar no resultado.`;
   }
-  if (treeDiffers) {
+  if (afterHash !== currentTreeStateHash) {
     return `Aviso (stale): a árvore de trabalho atual (${shortSha(currentTreeStateHash)}) difere do estado verificado (${shortSha(afterHash)}) no HEAD ${shortSha(normalizedCurrentHead)}. Reexecute verify-bundle.`;
   }
-  if (latestRun.status === 'stale') {
-    return `Aviso (stale): a última verificação no HEAD ${shortSha(latestRun.headSha)} foi marcada como stale porque a árvore mudou durante a execução.`;
+  if (latestRun.status === 'stale' || latestRun.treeStateHash !== afterHash) {
+    return `Aviso (stale): a última verificação no HEAD ${shortSha(latestRun.headSha)} foi invalidada porque a árvore mudou durante a execução (${shortSha(latestRun.treeStateHash)} → ${shortSha(afterHash)}). Reexecute verify-bundle.`;
   }
   return null;
 }
