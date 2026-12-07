@@ -230,6 +230,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       scriptRegistry,
       scriptRunner,
       rawDir: paths.rawDir,
+      logsDir: paths.logsDir,
       broadcast,
       onQuotaRefresh: quotaScheduler ? (provider) => quotaScheduler.refresh(provider) : undefined,
       onPerfMark: options.onPerfMark,

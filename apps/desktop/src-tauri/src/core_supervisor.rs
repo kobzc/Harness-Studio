@@ -123,6 +123,20 @@ pub fn is_denied_env_key(key: &str) -> bool {
         )
 }
 
+/// Strips Windows verbatim extended-length prefixes (`\\?\` / `\\?\UNC\`) returned by
+/// `Path::canonicalize` or Tauri `resource_dir()`, because Node.js fails with `EISDIR`
+/// when passed a `\\?\C:\...` entry script path on Windows.
+pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc_rest) = raw.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc_rest}"));
+    }
+    if let Some(drive_rest) = raw.strip_prefix(r"\\?\") {
+        return PathBuf::from(drive_rest);
+    }
+    path.to_path_buf()
+}
+
 pub fn resolve_core_script_path(
     resource_dir: Option<&Path>,
     dev_workspace_root: Option<&Path>,
@@ -134,7 +148,7 @@ pub fn resolve_core_script_path(
         ];
         for candidate in candidates {
             if candidate.is_file() {
-                return Some(candidate);
+                return Some(strip_windows_verbatim_prefix(&candidate));
             }
         }
     }
@@ -146,7 +160,7 @@ pub fn resolve_core_script_path(
             .join("dist")
             .join("main.mjs");
         if dev_candidate.is_file() {
-            return Some(dev_candidate);
+            return Some(strip_windows_verbatim_prefix(&dev_candidate));
         }
     }
 
@@ -664,5 +678,23 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn strips_windows_verbatim_prefix_for_node_cli_compatibility() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(
+                r"\\?\C:\Program Files\Harness Studio\core\main.mjs"
+            )),
+            PathBuf::from(r"C:\Program Files\Harness Studio\core\main.mjs")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\core\main.mjs")),
+            PathBuf::from(r"\\server\share\core\main.mjs")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"C:\Users\PrgLu\core\main.mjs")),
+            PathBuf::from(r"C:\Users\PrgLu\core\main.mjs")
+        );
     }
 }

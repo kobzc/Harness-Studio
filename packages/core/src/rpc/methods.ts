@@ -1,3 +1,5 @@
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   GeminiDockOnUndockSchema,
   type GeminiDockSettings,
@@ -98,6 +100,7 @@ export interface CoreMethodDeps {
   scriptRegistry?: ScriptRegistry;
   scriptRunner?: ScriptRunner;
   rawDir?: string;
+  logsDir?: string;
   broadcast?: <N extends RpcNotificationName>(method: N, params: RpcNotifications[N]) => void;
   onQuotaRefresh?: (provider?: ProviderId) => Promise<QuotaWindow[]> | QuotaWindow[];
   onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
@@ -407,6 +410,19 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     paramsSchema: PerfMarkParamsSchema,
     handler: (rawParams) => {
       const mark = rawParams as z.infer<typeof PerfMarkParamsSchema>;
+      if (deps.logsDir) {
+        try {
+          mkdirSync(deps.logsDir, { recursive: true });
+          const entry = JSON.stringify({
+            t: new Date().toISOString(),
+            name: mark.name,
+            ms: mark.ms,
+          });
+          appendFileSync(join(deps.logsDir, 'perf.ndjson'), `${entry}\n`, 'utf8');
+        } catch {
+          // Best-effort observability log; never fail perf.mark RPC on I/O errors.
+        }
+      }
       deps.onPerfMark?.(mark);
       return {};
     },

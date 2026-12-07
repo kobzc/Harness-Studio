@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -508,6 +508,53 @@ describe('rpc/server', () => {
     const pingResp = await client.nextMessage();
     expect(pingResp.id).toBe(2);
     expect(pingResp.result).toEqual({ ok: true });
+  });
+
+  it('appends perf.mark entries to <dataDir>/logs/perf.ndjson best-effort and recreates logs dir', async () => {
+    const { server, dataDir } = await createTestServer();
+    const client = await connectRawClient(server.pipePath);
+    clients.push(client);
+
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'core.hello',
+      params: { token: server.token, client: 'vitest', protocolVersion: 1 },
+    });
+    await client.nextMessage();
+
+    // Remove logs dir to verify perf.mark recreates it safely.
+    const logsDir = join(dataDir, 'logs');
+    rmSync(logsDir, { recursive: true, force: true });
+
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'perf.mark',
+      params: { name: 'first-useful-data', ms: 345 },
+    });
+    expect((await client.nextMessage()).result).toEqual({});
+
+    const perfFile = join(logsDir, 'perf.ndjson');
+    expect(existsSync(perfFile)).toBe(true);
+    const lines = readFileSync(perfFile, 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line) as { t: string; name: string; ms: number });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ name: 'first-useful-data', ms: 345 });
+    expect(Number.isNaN(Date.parse(lines[0]?.t ?? ''))).toBe(false);
+
+    // Replace logs dir with a regular file so appending fails; perf.mark must stay non-fatal.
+    rmSync(logsDir, { recursive: true, force: true });
+    writeFileSync(logsDir, 'blocked', 'utf8');
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'perf.mark',
+      params: { name: 'first-useful-data', ms: 500 },
+    });
+    expect((await client.nextMessage()).result).toEqual({});
   });
 
   it('runCoreMain emits a token-free ready line on stdout', async () => {

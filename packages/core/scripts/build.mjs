@@ -18,6 +18,11 @@ await build({
   packages: 'bundle',
   external: ['node:*'],
   banner: {
-    js: '// Bundled @hs/core daemon — standalone Node >= 24.14 ESM\n',
+    js: [
+      '// Bundled @hs/core daemon — standalone Node >= 24.14 ESM',
+      "import { createRequire as __hsCreateRequire } from 'node:module';",
+      'const require = __hsCreateRequire(import.meta.url);',
+      '',
+    ].join('\n'),
   },
 });
