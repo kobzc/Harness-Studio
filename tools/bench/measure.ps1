@@ -36,6 +36,11 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+function Write-Log {
+  param([string]$Message = "")
+  [Console]::Error.WriteLine($Message)
+}
+
 function Get-RepoRoot {
   $scriptDir = Split-Path -Parent $PSCommandPath
   return (Resolve-Path (Join-Path (Join-Path $scriptDir "..") "..")).Path
@@ -326,15 +331,15 @@ $totalRamGb = [math]::Round(([double]$osInfo.TotalVisibleMemorySize * 1KB) / 1GB
 # With downloadBootstrapper on Windows 11 (WebView2 Evergreen preinstalled), clean download equals installer size.
 $cleanDownloadBytes = $installerBytes
 
-Write-Host "=== Harness Studio Lightness Benchmark ===" -ForegroundColor Cyan
-Write-Host ("Host         : {0} ({1} {2})" -f $env:COMPUTERNAME, $osInfo.Caption.Trim(), $osInfo.Version)
-Write-Host ("CPU / RAM    : {0} / {1} GB" -f $cpuInfo.Name.Trim(), $totalRamGb)
-Write-Host ("Node / WV2   : {0} / WebView2 {1} (mode: {2})" -f $nodeVersion, $webview2Version, $webviewMode)
-Write-Host ("Installer    : {0} ({1:N0} bytes / {2:N2} MiB)" -f $installerItem.Name, $installerBytes, ($installerBytes / 1MB))
-Write-Host ("SHA-256      : {0}" -f $installerSha256)
-Write-Host ("App Binary   : {0}" -f $resolvedAppExe)
-Write-Host ("Config       : Runs={0}, IdleSeconds={1}, ColdStartTimeoutSeconds={2}" -f $Runs, $IdleSeconds, $ColdStartTimeoutSeconds)
-Write-Host ""
+Write-Log "=== Harness Studio Lightness Benchmark ==="
+Write-Log ("Host         : {0} ({1} {2})" -f $env:COMPUTERNAME, $osInfo.Caption.Trim(), $osInfo.Version)
+Write-Log ("CPU / RAM    : {0} / {1} GB" -f $cpuInfo.Name.Trim(), $totalRamGb)
+Write-Log ("Node / WV2   : {0} / WebView2 {1} (mode: {2})" -f $nodeVersion, $webview2Version, $webviewMode)
+Write-Log ("Installer    : {0} ({1:N0} bytes / {2:N2} MiB)" -f $installerItem.Name, $installerBytes, ($installerBytes / 1MB))
+Write-Log ("SHA-256      : {0}" -f $installerSha256)
+Write-Log ("App Binary   : {0}" -f $resolvedAppExe)
+Write-Log ("Config       : Runs={0}, IdleSeconds={1}, ColdStartTimeoutSeconds={2}" -f $Runs, $IdleSeconds, $ColdStartTimeoutSeconds)
+Write-Log ""
 
 $runResults = @()
 
@@ -346,7 +351,7 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
 
   New-Item -ItemType Directory -Path $tempDataDir -Force | Out-Null
 
-  Write-Host ("--- Run {0}/{1} ---" -f $runIndex, $Runs) -ForegroundColor Yellow
+  Write-Log ("--- Run {0}/{1} ---" -f $runIndex, $Runs)
 
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $resolvedAppExe
@@ -393,24 +398,40 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
       $sw.Stop()
     }
 
-    Write-Host ("  Cold start : status={0}, wall={1} ms, webview_mark={2} ms" -f $coldStartStatus, $coldStartMs, $webviewMarkMs)
-    Write-Host ("  Waiting {0}s idle before sampling full process tree RAM..." -f $IdleSeconds)
+    Write-Log ("  Cold start : status={0}, wall={1} ms, webview_mark={2} ms" -f $coldStartStatus, $coldStartMs, $webviewMarkMs)
 
-    Start-Sleep -Seconds $IdleSeconds
+    if ($proc.HasExited) {
+      Write-Log ("  WARNING    : Process exited before idle wait (exit code {0}); skipping {1}s idle sleep." -f $proc.ExitCode, $IdleSeconds)
+    } else {
+      Write-Log ("  Waiting {0}s idle before sampling full process tree RAM..." -f $IdleSeconds)
+      Start-Sleep -Seconds $IdleSeconds
 
-    $treeSnapshot = Get-ProcessTreeSnapshot -RootPid $proc.Id
-    Write-Host ("  RAM tree   : {0:N2} MiB WorkingSet ({1:N2} MiB Private) across {2} processes" -f $treeSnapshot.ram_tree_mb, $treeSnapshot.ram_private_mb, $treeSnapshot.process_count)
-    foreach ($p in $treeSnapshot.processes) {
-      Write-Host ("    - {0} (PID {1}, PPID {2}): WS={3:N2} MiB, Private={4:N2} MiB" -f $p.name, $p.pid, $p.parent_pid, $p.working_set_mb, $p.private_mb)
+      $treeSnapshot = Get-ProcessTreeSnapshot -RootPid $proc.Id
+      Write-Log ("  RAM tree   : {0:N2} MiB WorkingSet ({1:N2} MiB Private) across {2} processes" -f $treeSnapshot.ram_tree_mb, $treeSnapshot.ram_private_mb, $treeSnapshot.process_count)
+      foreach ($p in $treeSnapshot.processes) {
+        Write-Log ("    - {0} (PID {1}, PPID {2}): WS={3:N2} MiB, Private={4:N2} MiB" -f $p.name, $p.pid, $p.parent_pid, $p.working_set_mb, $p.private_mb)
+      }
     }
   } finally {
     if ($null -ne $proc) {
-      $knownPids = @()
+      $knownPidSet = New-Object 'System.Collections.Generic.HashSet[int]'
       if ($null -ne $treeSnapshot) {
-        $knownPids = @($treeSnapshot.pids)
+        foreach ($tp in $treeSnapshot.pids) {
+          [void]$knownPidSet.Add([int]$tp)
+        }
       }
-      $cleanupResult = Stop-ProcessTreeAndVerify -RootPid $proc.Id -KnownPids $knownPids
-      Write-Host ("  Cleanup    : zero_orphans={0}" -f $cleanupResult.clean)
+      try {
+        $freshSnapshot = Get-ProcessTreeSnapshot -RootPid $proc.Id
+        if ($null -ne $freshSnapshot) {
+          foreach ($fp in $freshSnapshot.pids) {
+            [void]$knownPidSet.Add([int]$fp)
+          }
+        }
+      } catch {
+        # Best-effort descendant snapshot during teardown
+      }
+      $cleanupResult = Stop-ProcessTreeAndVerify -RootPid $proc.Id -KnownPids @($knownPidSet)
+      Write-Log ("  Cleanup    : zero_orphans={0}" -f $cleanupResult.clean)
       $proc.Dispose()
     }
 
@@ -419,7 +440,7 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
       try {
         Remove-Item -LiteralPath $tempDataDir -Recurse -Force -ErrorAction Stop
       } catch {
-        Write-Warning ("Could not remove temp data dir {0}: {1}" -f $tempDataDir, $_.Exception.Message)
+        Write-Log ("  WARNING    : Could not remove temp data dir {0}: {1}" -f $tempDataDir, $_.Exception.Message)
       }
     }
   }
@@ -483,24 +504,24 @@ $summary = [PSCustomObject]@{
   runs = $runResults
 }
 
-Write-Host ""
-Write-Host "=== Summary (Medians across $Runs runs) ===" -ForegroundColor Green
+Write-Log ""
+Write-Log "=== Summary (Medians across $Runs runs) ==="
 $summaryTable = @(
   [PSCustomObject]@{ Metric = "installer_bytes";      Value = ("{0:N0} bytes ({1:N2} MiB)" -f $summary.medians.installer_bytes, $summary.medians.installer_mb) }
   [PSCustomObject]@{ Metric = "clean_download_bytes"; Value = ("{0:N0} bytes ({1:N2} MiB)" -f $summary.medians.clean_download_bytes, $summary.medians.clean_download_mb) }
   [PSCustomObject]@{ Metric = "cold_start_ms";        Value = ("{0} ms (webview_mark: {1} ms)" -f $summary.medians.cold_start_ms, $summary.medians.webview_mark_ms) }
   [PSCustomObject]@{ Metric = "ram_tree_mb";          Value = ("{0:N2} MiB WS ({1:N2} MiB Private)" -f $summary.medians.ram_tree_mb, $summary.medians.ram_private_mb) }
 )
-$summaryTable | Format-Table -AutoSize
+Write-Log (($summaryTable | Format-Table -AutoSize | Out-String).TrimEnd())
 
-$jsonOutput = $summary | ConvertTo-Json -Depth 6
+$jsonPretty = $summary | ConvertTo-Json -Depth 6
 if (-not [string]::IsNullOrWhiteSpace($OutJson)) {
   $outDir = Split-Path -Parent $OutJson
   if (-not [string]::IsNullOrWhiteSpace($outDir) -and -not (Test-Path -LiteralPath $outDir)) {
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
   }
-  Set-Content -LiteralPath $OutJson -Value $jsonOutput -Encoding UTF8
-  Write-Host ("Saved JSON summary to: {0}" -f $OutJson) -ForegroundColor Cyan
+  Set-Content -LiteralPath $OutJson -Value $jsonPretty -Encoding UTF8
+  Write-Log ("Saved JSON summary to: {0}" -f $OutJson)
 }
 
-Write-Output $jsonOutput
+Write-Output ($summary | ConvertTo-Json -Depth 6 -Compress)

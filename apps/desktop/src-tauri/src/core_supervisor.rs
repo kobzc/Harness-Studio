@@ -123,16 +123,24 @@ pub fn is_denied_env_key(key: &str) -> bool {
         )
 }
 
-/// Strips Windows verbatim extended-length prefixes (`\\?\` / `\\?\UNC\`) returned by
-/// `Path::canonicalize` or Tauri `resource_dir()`, because Node.js fails with `EISDIR`
-/// when passed a `\\?\C:\...` entry script path on Windows.
+/// Strips Windows verbatim extended-length prefixes (`\\?\<Drive>:\...` and case-insensitive
+/// `\\?\UNC\...`) returned by `Path::canonicalize` or Tauri `resource_dir()`, because Node.js
+/// fails with `EISDIR` when passed a `\\?\C:\...` entry script path on Windows. Device paths
+/// such as `\\?\Volume{...}\...` are preserved untouched.
 pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
     let raw = path.to_string_lossy();
-    if let Some(unc_rest) = raw.strip_prefix(r"\\?\UNC\") {
-        return PathBuf::from(format!(r"\\{unc_rest}"));
-    }
-    if let Some(drive_rest) = raw.strip_prefix(r"\\?\") {
-        return PathBuf::from(drive_rest);
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 4 && bytes[..4].eq_ignore_ascii_case(br"UNC\") {
+            return PathBuf::from(format!(r"\\{}", &rest[4..]));
+        }
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\'
+        {
+            return PathBuf::from(rest);
+        }
     }
     path.to_path_buf()
 }
@@ -691,6 +699,16 @@ mod tests {
         assert_eq!(
             strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\core\main.mjs")),
             PathBuf::from(r"\\server\share\core\main.mjs")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\unc\server\share\core\main.mjs")),
+            PathBuf::from(r"\\server\share\core\main.mjs")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(
+                r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\core\main.mjs"
+            )),
+            PathBuf::from(r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\core\main.mjs")
         );
         assert_eq!(
             strip_windows_verbatim_prefix(Path::new(r"C:\Users\PrgLu\core\main.mjs")),
