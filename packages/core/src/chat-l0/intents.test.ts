@@ -111,4 +111,18 @@ describe('classifyChatIntent (Camada 0 deterministic router)', () => {
   it('keeps unrelated Spanish text unknown', () => {
     expect(classifyChatIntent('hola, ¿cómo estás?')).toBe('unknown');
   });
+
+  it('does not route everyday phrases to quota through over-broad synonyms', () => {
+    // Spanish "uso" must not capture the Portuguese verb "usar" ("como uso o Git").
+    expect(classifyChatIntent('como uso o Git')).not.toBe('quota');
+    // "available" alone is not a quota question.
+    expect(classifyChatIntent('is the file available?')).not.toBe('quota');
+  });
+
+  it('still routes quota-context phrasing that used the tightened synonyms', () => {
+    expect(classifyChatIntent('uso de cuota')).toBe('quota');
+    expect(classifyChatIntent('available quota')).toBe('quota');
+    expect(classifyChatIntent('how much do I have available')).toBe('quota');
+    expect(classifyChatIntent('available usage')).toBe('quota');
+  });
 });

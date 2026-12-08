@@ -125,15 +125,18 @@ const INTENT_PATTERNS: Readonly<
     ],
     en: [
       /\bhow\s+much\s+quota\b/,
-      /\bavailable\b/,
-      /\bavailable\s+quota\b/,
+      // Bare "available" is not a quota question ("is the file available?").
+      /\bavailable\s+(quota|quotas|limit|limits|usage)\b/,
+      /\bhow\s+much\b.*\bavailable\b/,
       /\brate\s+limit(s)?\b/,
     ],
     es: [
       /\bcuanto\s+tengo(\s+disponible)?\b/,
       /\bcuanto\s+(me\s+)?queda\b/,
       /\bdisponibles?\b/,
-      /\b(cuota|cuotas|saldo|limite|limites|uso)\b/,
+      // Bare "uso" collides with Portuguese "como uso o Git".
+      /\b(cuota|cuotas|saldo|limite|limites)\b/,
+      /\buso\s+de\s+(la\s+)?(cuota|cuotas)\b/,
     ],
   },
   errors: {
