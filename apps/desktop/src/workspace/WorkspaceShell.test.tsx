@@ -346,7 +346,7 @@ describe('WorkspaceShell', () => {
 
     await user.click(within(nav).getByRole('button', { name: 'Insights' }));
     expect(screen.getByRole('tab', { name: 'Insights' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText(/nenhum número aparece sem fonte real/i)).toBeInTheDocument();
+    expect(screen.getByText(/um número só aparece com fonte real/i)).toBeInTheDocument();
 
     await user.click(within(nav).getByRole('button', { name: 'Routing' }));
     expect(screen.getByRole('tab', { name: 'Routing' })).toHaveAttribute('aria-selected', 'true');
@@ -356,7 +356,7 @@ describe('WorkspaceShell', () => {
       'aria-selected',
       'true',
     );
-    expect(screen.getByLabelText(/tema de cores/i)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Neon Abyss' })).toBeInTheDocument();
   });
 
   it('switching tabs keeps inactive tab content mounted (state preserved)', async () => {
@@ -366,11 +366,11 @@ describe('WorkspaceShell', () => {
     await waitForLayoutLoad(core);
 
     act(() => layout().selectActivity('settings'));
-    await user.selectOptions(screen.getByLabelText(/tema de cores/i), 'neon');
+    await user.click(screen.getByRole('radio', { name: 'Neon Abyss' }));
     await user.click(screen.getByRole('tab', { name: 'Dispatcher' }));
-    expect(screen.getByLabelText(/tema de cores/i)).not.toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Aparência', hidden: true })).not.toBeVisible();
     await user.click(screen.getByRole('tab', { name: 'Configurações' }));
-    expect(screen.getByLabelText(/tema de cores/i)).toHaveValue('neon');
+    expect(screen.getByRole('radio', { name: 'Neon Abyss' })).toBeChecked();
   });
 
   it('mounts at most 8 tab contents', async () => {
