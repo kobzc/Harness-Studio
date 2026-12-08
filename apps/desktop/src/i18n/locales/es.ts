@@ -35,6 +35,7 @@ export const es: Record<MessageKey, string> = {
     'El supervisor de escritorio no pudo mantener harness-core en ejecución tras los reintentos automáticos.',
 
   'palette.groupProjects': 'Proyectos',
+  'palette.toggleFullscreen': 'Alternar pantalla completa',
   'palette.toggleDock': 'Alternar Agent Dock',
   'palette.openDispatcher': 'Abrir el Dispatcher',
   'palette.showExplorer': 'Mostrar Explorer',

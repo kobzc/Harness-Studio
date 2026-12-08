@@ -32,6 +32,7 @@ export const ptBR: Record<MessageKey, string> = {
     'O supervisor desktop não conseguiu manter o harness-core ativo após as tentativas automáticas.',
 
   'palette.groupProjects': 'Projetos',
+  'palette.toggleFullscreen': 'Alternar tela cheia',
   'palette.toggleDock': 'Alternar Agent Dock',
   'palette.openDispatcher': 'Abrir o Dispatcher',
   'palette.showExplorer': 'Mostrar Explorer',

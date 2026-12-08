@@ -13,9 +13,27 @@ export interface AppCloseEvent {
 export interface AppWindowTransport {
   onCloseRequested(handler: (event: AppCloseEvent) => Promise<void> | void): Promise<() => void>;
   destroy(): Promise<void>;
+  isFullscreen(): Promise<boolean>;
+  setFullscreen(enabled: boolean): Promise<void>;
 }
 
 let customTransport: AppWindowTransport | null = null;
+let changingFullscreen = false;
+
+export async function toggleFullscreen(): Promise<void> {
+  const window = getAppWindowTransport();
+  if (!window || changingFullscreen) {
+    return;
+  }
+  changingFullscreen = true;
+  try {
+    await window.setFullscreen(!(await window.isFullscreen()));
+  } catch (error) {
+    console.error('Could not toggle the native fullscreen mode', error);
+  } finally {
+    changingFullscreen = false;
+  }
+}
 
 /** Test hook: a fake window (no Tauri). `null` restores the runtime default. */
 export function setAppWindowTransport(transport: AppWindowTransport | null): void {
@@ -33,5 +51,7 @@ export function getAppWindowTransport(): AppWindowTransport | null {
   return {
     onCloseRequested: (handler) => getCurrentWindow().onCloseRequested(handler),
     destroy: () => getCurrentWindow().destroy(),
+    isFullscreen: () => getCurrentWindow().isFullscreen(),
+    setFullscreen: (enabled) => getCurrentWindow().setFullscreen(enabled),
   };
 }

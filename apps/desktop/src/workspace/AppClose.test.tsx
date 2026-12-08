@@ -24,6 +24,10 @@ import '../views/explorer/FileTab';
 /** Mimics Tauri's `onCloseRequested`: awaits the handler, destroys unless it prevented. */
 function installFakeWindow(log: string[]) {
   let handler: ((event: AppCloseEvent) => Promise<void> | void) | null = null;
+  let fullscreen = false;
+  const setFullscreen = vi.fn(async (enabled: boolean) => {
+    fullscreen = enabled;
+  });
   const destroy = vi.fn(async () => {
     log.push('destroy');
   });
@@ -35,9 +39,12 @@ function installFakeWindow(log: string[]) {
       };
     },
     destroy,
+    isFullscreen: async () => fullscreen,
+    setFullscreen,
   });
   return {
     destroy,
+    setFullscreen,
     listening: () => handler !== null,
     async requestClose(): Promise<boolean> {
       let prevented = false;
@@ -230,6 +237,25 @@ describe('app close guard (I1)', () => {
     });
     expect(dialog).toHaveTextContent('notes.md');
     expect(win.destroy).not.toHaveBeenCalled();
+  });
+
+  it('toggles native fullscreen with F11 and the palette, keeping the active editor and draft', async () => {
+    const { win } = await renderShell();
+    act(() => useLayoutStore.getState().openTab(fileTab('src/a.ts')));
+    const view = await editorOf('file:src/a.ts');
+    type(view, 'draft\n');
+
+    expect(fireEvent.keyDown(view.contentDOM, { key: 'F11' })).toBe(false);
+    await waitFor(() => expect(win.setFullscreen).toHaveBeenNthCalledWith(1, true));
+    fireEvent.keyDown(view.contentDOM, { key: 'F11', repeat: true });
+    expect(win.setFullscreen).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    await userEvent.click(screen.getByRole('option', { name: /alternar tela cheia/i }));
+    await waitFor(() => expect(win.setFullscreen).toHaveBeenNthCalledWith(2, false));
+    expect(await editorOf('file:src/a.ts')).toBe(view);
+    expect(view.state.doc.toString()).toBe('one\ndraft\n');
+    expect(useUiStore.getState().activeProjectId).toBe(PROJECT_A.id);
   });
 
   it('blocks the reload accelerators F5, Ctrl+R and Ctrl+Shift+R', async () => {

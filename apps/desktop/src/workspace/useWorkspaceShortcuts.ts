@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { getAppWindowTransport, toggleFullscreen } from '../lib/appWindow';
 import { useActiveProject, useProjectActions } from '../lib/projects';
 import { bufferKey, saveBuffer } from '../store/editorBuffers';
 import { useLayoutStore } from '../store/layout';
@@ -37,6 +38,20 @@ export function useWorkspaceShortcuts(): void {
   projectRef.current = project;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === 'F11' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        getAppWindowTransport()
+      ) {
+        event.preventDefault();
+        if (!event.repeat) {
+          void toggleFullscreen();
+        }
+        return;
+      }
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
         return;
       }

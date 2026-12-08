@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Gauge,
   ListChecks,
+  Maximize,
   MessageSquareText,
   PanelLeft,
   PanelRight,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { type ComponentType, useEffect, useMemo, useState } from 'react';
 import { type MessageKey, useT } from '../i18n';
+import { getAppWindowTransport, toggleFullscreen } from '../lib/appWindow';
 import { matchFiles } from '../lib/fileMatch';
 import { useActiveProject, useProjectActions, useProjectsList } from '../lib/projects';
 import { type LayoutState, singletonTab, useLayoutStore } from '../store/layout';
@@ -113,6 +115,17 @@ function workspaceCommands(dispatcherInTab: boolean, rootPath: string | null): P
       run: (l) => l.toggleDock(),
       shortcut: 'Ctrl+J',
     },
+    ...(getAppWindowTransport()
+      ? [
+          {
+            id: 'toggle-fullscreen',
+            label: 'palette.toggleFullscreen' as const,
+            icon: Maximize,
+            run: () => void toggleFullscreen(),
+            shortcut: 'F11',
+          },
+        ]
+      : []),
     {
       id: 'close-tab',
       label: 'palette.closeTab',

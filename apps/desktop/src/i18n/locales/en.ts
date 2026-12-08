@@ -31,6 +31,7 @@ export const en = {
     'The desktop supervisor could not keep harness-core running after automatic retries.',
 
   'palette.groupProjects': 'Projects',
+  'palette.toggleFullscreen': 'Toggle fullscreen',
   'palette.toggleDock': 'Toggle Agent Dock',
   'palette.openDispatcher': 'Open the Dispatcher',
   'palette.showExplorer': 'Show Explorer',
