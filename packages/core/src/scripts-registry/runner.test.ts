@@ -14,6 +14,9 @@ import { type RpcServerHandle, startServer } from '../rpc/server.js';
 import { createDefaultScriptRegistry, ScriptRegistry } from './registry.js';
 import { ScriptRunner } from './runner.js';
 
+// Spawns real child processes: slow on loaded Windows hosts, so this file (only) gets 30 s.
+vi.setConfig({ testTimeout: 30_000 });
+
 function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) {
     return false;

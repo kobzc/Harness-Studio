@@ -399,10 +399,12 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     paramsSchema: QuotaListParamsSchema,
     handler: async (rawParams) => {
       const { provider } = rawParams as z.infer<typeof QuotaListParamsSchema>;
-      if (deps.onQuotaRefresh) {
-        return deps.onQuotaRefresh(provider);
+      if (!deps.onQuotaRefresh) {
+        throw new RpcError(RPC_DOMAIN_ERROR_CODE, 'Quota scheduler unavailable', {
+          code: 'E_SCHEDULER_UNAVAILABLE',
+        });
       }
-      return deps.repos.quota.listLatestWindows(provider);
+      return deps.onQuotaRefresh(provider);
     },
   });
 

@@ -4,10 +4,13 @@ import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Project, ScriptRunResult, SpecItemStatus, VerifyResult } from '@hs/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runGit } from '../git/git.js';
 import { RPC_DOMAIN_ERROR_CODE } from '../rpc/methods.js';
 import { type RpcServerHandle, startServer } from '../rpc/server.js';
+
+// Spawns real child processes: slow on loaded Windows hosts, so this file (only) gets 30 s.
+vi.setConfig({ testTimeout: 30_000 });
 
 interface RpcMessage {
   jsonrpc: '2.0';

@@ -46,6 +46,8 @@ export interface StartServerOptions {
   schemaVersion?: number;
   maxLineBytes?: number;
   quotaScheduler?: QuotaScheduler;
+  /** When true, `close()` also stops `quotaScheduler` (the caller handed over its lifecycle). */
+  ownsQuotaScheduler?: boolean;
   scriptRegistry?: ScriptRegistry;
   scriptRunner?: ScriptRunner;
   onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
@@ -516,6 +518,9 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       }
       closed = true;
       unsubscribeQuota?.();
+      if (options.ownsQuotaScheduler) {
+        quotaScheduler?.stop();
+      }
 
       for (const session of clients) {
         session.socket.destroy();

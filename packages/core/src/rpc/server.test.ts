@@ -567,6 +567,8 @@ describe('rpc/server', () => {
       dataDir,
       pipePath,
       installSignalHandlers: false,
+      // Never let a test exercise the real quota CLIs (no-turn guard).
+      readers: {},
       stdout(chunk) {
         stdout += chunk;
       },
