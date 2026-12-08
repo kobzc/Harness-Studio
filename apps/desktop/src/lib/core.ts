@@ -74,6 +74,18 @@ export async function getCoreStatus(): Promise<CoreStatus> {
   return transport.invoke<CoreStatus>('core_status');
 }
 
+/**
+ * Asks the Rust supervisor to restart the core: resets the restart-attempt counter, re-probes
+ * Node.js and spawns a fresh core (shutting down a running one first).
+ */
+export async function restartCore(): Promise<void> {
+  const transport = getActiveTransport();
+  if (!transport) {
+    throw new Error('Core restart unavailable outside Tauri runtime');
+  }
+  await transport.invoke<void>('core_restart');
+}
+
 export async function subscribeCoreStatus(
   handler: (status: CoreStatus) => void,
 ): Promise<() => void> {

@@ -1,13 +1,18 @@
-use crate::pipe_client::PipeClient;
+use crate::pipe_client::{resolve_data_dir, PipeClient};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::fs::{File, OpenOptions};
+use std::future::Future;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use tokio::sync::{watch, RwLock};
 
 pub const MIN_NODE_VERSION: NodeVersion = NodeVersion {
@@ -224,23 +229,363 @@ pub fn kill_process_tree(pid: u32) {
     }
 }
 
+/// Maximum time the supervisor waits for the core's `{"event":"ready"}` stdout line.
+pub const READY_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// First line of the `crashed` status detail when the ready line never arrived.
+pub const READY_TIMEOUT_DETAIL: &str = "ready_timeout";
+
+pub const STDERR_LOG_FILE_NAME: &str = "core-stderr.log";
+
+/// Size cap of `core-stderr.log`; past it the file is rotated to `core-stderr.log.1`.
+pub const STDERR_LOG_MAX_BYTES: u64 = 1024 * 1024;
+
+/// Number of trailing stderr lines carried in the `crashed` status detail.
+pub const STDERR_TAIL_LINES: usize = 20;
+
+const STDERR_MAX_LINE_CHARS: usize = 4096;
+const STDERR_DRAIN_GRACE: Duration = Duration::from_millis(500);
+
+/// `<dataDir>/logs/core-stderr.log`.
+pub fn core_stderr_log_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("logs").join(STDERR_LOG_FILE_NAME)
+}
+
+/// `<path>.1`, the single rotation slot of a capped log file.
+pub fn rotated_log_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".1");
+    PathBuf::from(name)
+}
+
+/// Builds a `crashed` detail: the reason on the first line, then the stderr tail (one line each).
+pub fn format_crash_detail(reason: &str, stderr_tail: &[String]) -> String {
+    if stderr_tail.is_empty() {
+        reason.to_string()
+    } else {
+        format!("{reason}\n{}", stderr_tail.join("\n"))
+    }
+}
+
+fn truncate_chars(raw: &str, max_chars: usize) -> String {
+    match raw.char_indices().nth(max_chars) {
+        Some((byte_idx, _)) => format!("{}…", &raw[..byte_idx]),
+        None => raw.to_string(),
+    }
+}
+
+fn unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Append-only, size-capped core stderr log with a single rotation slot and an in-memory
+/// ring buffer of the last [`STDERR_TAIL_LINES`] lines of the current run.
+/// File errors are swallowed: losing the log must never affect the core lifecycle.
+pub struct StderrLog {
+    path: PathBuf,
+    max_bytes: u64,
+    file: Option<File>,
+    size: u64,
+    tail: VecDeque<String>,
+}
+
+impl StderrLog {
+    pub fn open(path: PathBuf, max_bytes: u64) -> Self {
+        let mut log = Self {
+            path,
+            max_bytes,
+            file: None,
+            size: 0,
+            tail: VecDeque::with_capacity(STDERR_TAIL_LINES),
+        };
+        log.reopen();
+        log
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn reopen(&mut self) {
+        if let Some(parent) = self.path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
+            Ok(file) => {
+                self.size = file.metadata().map(|m| m.len()).unwrap_or(0);
+                self.file = Some(file);
+            }
+            Err(_) => {
+                self.file = None;
+                self.size = 0;
+            }
+        }
+    }
+
+    fn rotate(&mut self) {
+        self.file = None;
+        let _ = std::fs::rename(&self.path, rotated_log_path(&self.path));
+        self.reopen();
+    }
+
+    fn write_raw(&mut self, line: &str) {
+        let incoming = line.len() as u64 + 1;
+        if self.size > 0 && self.size + incoming > self.max_bytes {
+            self.rotate();
+        }
+        if let Some(file) = self.file.as_mut() {
+            if writeln!(file, "{line}").is_ok() {
+                self.size += incoming;
+            }
+        }
+    }
+
+    /// Marks the start of a new core process: clears the tail and writes a separator line.
+    pub fn begin_run(&mut self, pid: Option<u32>) {
+        self.tail.clear();
+        let pid_desc = pid.map_or_else(|| "?".to_string(), |p| p.to_string());
+        self.write_raw(&format!(
+            "--- harness-core started (pid {pid_desc}, unix {}) ---",
+            unix_secs()
+        ));
+    }
+
+    /// Writes a supervisor marker line to the file (not to the tail).
+    pub fn append_marker(&mut self, marker: &str) {
+        self.write_raw(&format!("--- {marker} ---"));
+    }
+
+    /// Appends one stderr line (trailing CR/LF stripped, very long lines truncated).
+    pub fn append_line(&mut self, raw: &str) {
+        let line = truncate_chars(raw.trim_end_matches(['\r', '\n']), STDERR_MAX_LINE_CHARS);
+        self.write_raw(&line);
+        if self.tail.len() == STDERR_TAIL_LINES {
+            self.tail.pop_front();
+        }
+        self.tail.push_back(line);
+    }
+
+    pub fn tail(&self) -> Vec<String> {
+        self.tail.iter().cloned().collect()
+    }
+}
+
+/// How one core process run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoreRunOutcome {
+    /// Shutdown or restart requested; the process was killed.
+    Cancelled,
+    /// No ready line within the ready timeout; the process was killed.
+    ReadyTimeout,
+    /// The process exited on its own.
+    Exited {
+        description: String,
+        became_ready: bool,
+    },
+}
+
+fn set_active_pid(active_pid: &Arc<StdMutex<Option<u32>>>, pid: Option<u32>) {
+    if let Ok(mut guard) = active_pid.lock() {
+        *guard = pid;
+    }
+}
+
+async fn terminate_child(pid: Option<u32>, child: &mut Child) {
+    if let Some(pid) = pid {
+        kill_process_tree(pid);
+    }
+    let _ = child.kill().await;
+}
+
+fn is_ready_line(line: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line)
+        .ok()
+        .and_then(|val| {
+            val.get("event")
+                .and_then(|v| v.as_str())
+                .map(|s| s == "ready")
+        })
+        .unwrap_or(false)
+}
+
+async fn read_lines_lossy<R, F>(reader: R, mut on_line: F)
+where
+    R: tokio::io::AsyncRead + Unpin,
+    F: FnMut(&str),
+{
+    let mut reader = BufReader::new(reader);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => on_line(String::from_utf8_lossy(&buf).trim_end_matches(['\r', '\n'])),
+        }
+    }
+}
+
+/// Spawns one core process from `cmd` and supervises it until it exits, is cancelled, or
+/// misses the ready deadline. stdout is scanned for the ready line (`on_ready` runs once when
+/// it arrives); stderr is drained into `stderr_log`. Returns `Err` only if the spawn failed.
+pub async fn run_core_process<F, Fut>(
+    mut cmd: Command,
+    ready_timeout: Duration,
+    stderr_log: &Arc<StdMutex<StderrLog>>,
+    active_pid: &Arc<StdMutex<Option<u32>>>,
+    cancel_rx: &mut watch::Receiver<bool>,
+    mut on_ready: F,
+) -> std::io::Result<CoreRunOutcome>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = ()>,
+{
+    cmd.kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn()?;
+    let child_pid = child.id();
+    set_active_pid(active_pid, child_pid);
+    if let Ok(mut log) = stderr_log.lock() {
+        log.begin_run(child_pid);
+    }
+
+    if *cancel_rx.borrow() {
+        terminate_child(child_pid, &mut child).await;
+        set_active_pid(active_pid, None);
+        return Ok(CoreRunOutcome::Cancelled);
+    }
+
+    let (ready_tx, mut ready_rx) = watch::channel(false);
+    let stdout_task = child.stdout.take().map(|stdout| {
+        tokio::spawn(read_lines_lossy(stdout, move |line| {
+            if is_ready_line(line) {
+                let _ = ready_tx.send(true);
+            }
+        }))
+    });
+
+    let stderr_task = child.stderr.take().map(|stderr| {
+        let log = Arc::clone(stderr_log);
+        tokio::spawn(read_lines_lossy(stderr, move |line| {
+            if let Ok(mut guard) = log.lock() {
+                guard.append_line(line);
+            }
+        }))
+    });
+
+    let ready_deadline = tokio::time::sleep(ready_timeout);
+    tokio::pin!(ready_deadline);
+    let mut became_ready = false;
+    let mut ready_channel_open = true;
+
+    let outcome = loop {
+        tokio::select! {
+            changed = ready_rx.changed(), if !became_ready && ready_channel_open => {
+                if changed.is_err() {
+                    // stdout closed without a ready line; the deadline or exit decides.
+                    ready_channel_open = false;
+                } else if *ready_rx.borrow() {
+                    became_ready = true;
+                    on_ready().await;
+                }
+            }
+            () = &mut ready_deadline, if !became_ready => {
+                terminate_child(child_pid, &mut child).await;
+                break CoreRunOutcome::ReadyTimeout;
+            }
+            res = child.wait() => {
+                let description = match res {
+                    Ok(status) => format!("exit status {status}"),
+                    Err(err) => format!("wait error: {err}"),
+                };
+                break CoreRunOutcome::Exited { description, became_ready };
+            }
+            changed = cancel_rx.changed() => {
+                if changed.is_err() || *cancel_rx.borrow() {
+                    terminate_child(child_pid, &mut child).await;
+                    break CoreRunOutcome::Cancelled;
+                }
+            }
+        }
+    };
+
+    if let Some(handle) = stdout_task {
+        handle.abort();
+    }
+    if let Some(mut handle) = stderr_task {
+        // Let the reader flush the final lines so the crash tail is complete.
+        if tokio::time::timeout(STDERR_DRAIN_GRACE, &mut handle)
+            .await
+            .is_err()
+        {
+            handle.abort();
+        }
+    }
+    set_active_pid(active_pid, None);
+
+    if let Ok(mut log) = stderr_log.lock() {
+        let marker = match &outcome {
+            CoreRunOutcome::Cancelled => "harness-core stopped by supervisor".to_string(),
+            CoreRunOutcome::ReadyTimeout => format!(
+                "harness-core killed: {READY_TIMEOUT_DETAIL} after {}ms",
+                ready_timeout.as_millis()
+            ),
+            CoreRunOutcome::Exited { description, .. } => {
+                format!("harness-core exited ({description})")
+            }
+        };
+        log.append_marker(&marker);
+    }
+
+    Ok(outcome)
+}
+
+struct RunHandle {
+    cancel_tx: watch::Sender<bool>,
+    task: tauri::async_runtime::JoinHandle<()>,
+}
+
 pub struct CoreSupervisor {
     status: Arc<RwLock<CoreStatus>>,
     active_pid: Arc<StdMutex<Option<u32>>>,
-    shutdown_tx: watch::Sender<bool>,
+    run: StdMutex<Option<RunHandle>>,
+    restart_lock: tokio::sync::Mutex<()>,
+    shutting_down: AtomicBool,
+    ready_timeout: Duration,
 }
 
 impl CoreSupervisor {
     pub fn new() -> Self {
-        let (shutdown_tx, _) = watch::channel(false);
+        Self::with_ready_timeout(READY_TIMEOUT)
+    }
+
+    /// Supervisor with a custom ready timeout. Release code always uses [`CoreSupervisor::new`]
+    /// ([`READY_TIMEOUT`]); this exists for tests.
+    pub fn with_ready_timeout(ready_timeout: Duration) -> Self {
         Self {
             status: Arc::new(RwLock::new(CoreStatus {
                 state: CoreState::Starting,
                 detail: None,
             })),
             active_pid: Arc::new(StdMutex::new(None)),
-            shutdown_tx,
+            run: StdMutex::new(None),
+            restart_lock: tokio::sync::Mutex::new(()),
+            shutting_down: AtomicBool::new(false),
+            ready_timeout,
         }
+    }
+
+    pub fn ready_timeout(&self) -> Duration {
+        self.ready_timeout
     }
 
     pub async fn status(&self) -> CoreStatus {
@@ -259,259 +604,281 @@ impl CoreSupervisor {
         let _ = app.emit("core://status", next);
     }
 
-    pub fn start(self: &Arc<Self>, app: AppHandle, pipe_client: Arc<PipeClient>) {
-        let status_lock = Arc::clone(&self.status);
-        let active_pid = Arc::clone(&self.active_pid);
-        let mut shutdown_rx = self.shutdown_tx.subscribe();
+    /// Starts a supervision run: probes Node.js, then spawns the core with the 1/2/4 s
+    /// restart backoff. No-op once the app is shutting down.
+    pub fn start(&self, app: AppHandle, pipe_client: Arc<PipeClient>) {
+        let Ok(mut run_guard) = self.run.lock() else {
+            return;
+        };
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
 
-        tauri::async_runtime::spawn(async move {
-            match probe_node_version().await {
-                Ok(version) if is_supported_node_version(version) => {}
-                Ok(version) => {
-                    Self::update_status(
-                        &status_lock,
-                        &app,
-                        CoreStatus {
-                            state: CoreState::NodeMissing,
-                            detail: Some(format!(
-                                "Found {version}; Node.js >= {MIN_NODE_VERSION} is required"
-                            )),
-                        },
-                    )
-                    .await;
-                    return;
-                }
-                Err(reason) => {
-                    Self::update_status(
-                        &status_lock,
-                        &app,
-                        CoreStatus {
-                            state: CoreState::NodeMissing,
-                            detail: Some(reason),
-                        },
-                    )
-                    .await;
-                    return;
-                }
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let task = tauri::async_runtime::spawn(Self::run_loop(
+            app,
+            pipe_client,
+            Arc::clone(&self.status),
+            Arc::clone(&self.active_pid),
+            self.ready_timeout,
+            cancel_rx,
+        ));
+
+        if let Some(previous) = run_guard.replace(RunHandle { cancel_tx, task }) {
+            let _ = previous.cancel_tx.send(true);
+        }
+    }
+
+    /// Stops the current run (killing a running core), then starts a fresh one: the restart
+    /// attempt counter is reset and Node.js is probed again.
+    pub async fn restart(
+        &self,
+        app: AppHandle,
+        pipe_client: Arc<PipeClient>,
+    ) -> Result<(), String> {
+        let _restart_guard = self.restart_lock.lock().await;
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err("Harness Studio is shutting down".to_string());
+        }
+
+        let previous = self
+            .run
+            .lock()
+            .map_err(|_| "core supervisor state is poisoned".to_string())?
+            .take();
+        if let Some(previous) = previous {
+            let _ = previous.cancel_tx.send(true);
+            let pid = self
+                .active_pid
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.take());
+            if let Some(pid) = pid {
+                kill_process_tree(pid);
             }
+            let _ = previous.task.await;
+        }
 
-            let resource_dir = app.path().resource_dir().ok();
-            let dev_workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .and_then(|p| p.parent())
-                .and_then(|p| p.parent())
-                .map(Path::to_path_buf);
+        self.start(app, pipe_client);
+        Ok(())
+    }
 
-            let Some(script_path) =
-                resolve_core_script_path(resource_dir.as_deref(), dev_workspace_root.as_deref())
-            else {
+    async fn run_loop(
+        app: AppHandle,
+        pipe_client: Arc<PipeClient>,
+        status_lock: Arc<RwLock<CoreStatus>>,
+        active_pid: Arc<StdMutex<Option<u32>>>,
+        ready_timeout: Duration,
+        mut cancel_rx: watch::Receiver<bool>,
+    ) {
+        Self::update_status(
+            &status_lock,
+            &app,
+            CoreStatus {
+                state: CoreState::Starting,
+                detail: None,
+            },
+        )
+        .await;
+
+        match probe_node_version().await {
+            Ok(version) if is_supported_node_version(version) => {}
+            Ok(version) => {
                 Self::update_status(
                     &status_lock,
                     &app,
                     CoreStatus {
-                        state: CoreState::Crashed,
-                        detail: Some("Bundled core script (core/main.mjs) not found".to_string()),
+                        state: CoreState::NodeMissing,
+                        detail: Some(format!(
+                            "Found {version}; Node.js >= {MIN_NODE_VERSION} is required"
+                        )),
                     },
                 )
                 .await;
                 return;
-            };
-
-            let mut attempt: usize = 0;
-
-            loop {
-                if *shutdown_rx.borrow() {
-                    break;
-                }
-
+            }
+            Err(reason) => {
                 Self::update_status(
                     &status_lock,
                     &app,
                     CoreStatus {
-                        state: CoreState::Starting,
-                        detail: None,
+                        state: CoreState::NodeMissing,
+                        detail: Some(reason),
                     },
                 )
                 .await;
+                return;
+            }
+        }
 
-                let mut cmd = Command::new("node");
-                cmd.arg("--disable-warning=ExperimentalWarning")
-                    .arg(&script_path)
-                    .kill_on_drop(true)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped());
+        if *cancel_rx.borrow() {
+            return;
+        }
 
-                for (key, _) in std::env::vars() {
-                    if is_denied_env_key(&key) {
-                        cmd.env_remove(key);
-                    }
+        let resource_dir = app.path().resource_dir().ok();
+        let dev_workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf);
+
+        let Some(script_path) =
+            resolve_core_script_path(resource_dir.as_deref(), dev_workspace_root.as_deref())
+        else {
+            Self::update_status(
+                &status_lock,
+                &app,
+                CoreStatus {
+                    state: CoreState::Crashed,
+                    detail: Some("Bundled core script (core/main.mjs) not found".to_string()),
+                },
+            )
+            .await;
+            return;
+        };
+
+        let stderr_log = Arc::new(StdMutex::new(StderrLog::open(
+            core_stderr_log_path(&resolve_data_dir()),
+            STDERR_LOG_MAX_BYTES,
+        )));
+        let mut attempt: usize = 0;
+
+        loop {
+            if *cancel_rx.borrow() {
+                break;
+            }
+
+            Self::update_status(
+                &status_lock,
+                &app,
+                CoreStatus {
+                    state: CoreState::Starting,
+                    detail: None,
+                },
+            )
+            .await;
+
+            let mut cmd = Command::new("node");
+            cmd.arg("--disable-warning=ExperimentalWarning")
+                .arg(&script_path);
+
+            for (key, _) in std::env::vars() {
+                if is_denied_env_key(&key) {
+                    cmd.env_remove(key);
                 }
+            }
 
-                #[cfg(windows)]
-                {
-                    cmd.creation_flags(CREATE_NO_WINDOW);
-                }
+            #[cfg(windows)]
+            {
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
 
-                let mut child = match cmd.spawn() {
-                    Ok(child) => child,
-                    Err(err) => {
+            let run_result = run_core_process(
+                cmd,
+                ready_timeout,
+                &stderr_log,
+                &active_pid,
+                &mut cancel_rx,
+                || {
+                    let status_for_ready = Arc::clone(&status_lock);
+                    let app_for_ready = app.clone();
+                    let pipe_for_ready = Arc::clone(&pipe_client);
+                    async move {
                         Self::update_status(
-                            &status_lock,
-                            &app,
+                            &status_for_ready,
+                            &app_for_ready,
                             CoreStatus {
-                                state: CoreState::Crashed,
-                                detail: Some(format!("Failed to spawn harness-core: {err}")),
+                                state: CoreState::Ready,
+                                detail: None,
                             },
                         )
                         .await;
-                        break;
+                        tokio::spawn(async move {
+                            let _ = pipe_for_ready.ensure_connected().await;
+                        });
                     }
-                };
+                },
+            )
+            .await;
 
-                let child_pid = child.id();
-                if let Ok(mut guard) = active_pid.lock() {
-                    *guard = child_pid;
-                }
+            pipe_client.disconnect().await;
 
-                if *shutdown_rx.borrow() {
-                    if let Some(pid) = child_pid {
-                        kill_process_tree(pid);
-                    }
-                    let _ = child.kill().await;
-                    if let Ok(mut guard) = active_pid.lock() {
-                        *guard = None;
-                    }
+            let outcome = match run_result {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    Self::update_status(
+                        &status_lock,
+                        &app,
+                        CoreStatus {
+                            state: CoreState::Crashed,
+                            detail: Some(format!("Failed to spawn harness-core: {err}")),
+                        },
+                    )
+                    .await;
                     break;
                 }
+            };
 
-                let (ready_tx, mut ready_rx) = watch::channel(false);
-                let stdout_task = child.stdout.take().map(|stdout| {
-                    let status_for_reader = Arc::clone(&status_lock);
-                    let app_for_reader = app.clone();
-                    let pipe_for_reader = Arc::clone(&pipe_client);
-                    tokio::spawn(async move {
-                        let mut lines = BufReader::new(stdout).lines();
-                        while let Ok(Some(line)) = lines.next_line().await {
-                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
-                                if val.get("event").and_then(|v| v.as_str()) == Some("ready") {
-                                    let _ = ready_tx.send(true);
-                                    Self::update_status(
-                                        &status_for_reader,
-                                        &app_for_reader,
-                                        CoreStatus {
-                                            state: CoreState::Ready,
-                                            detail: None,
-                                        },
-                                    )
-                                    .await;
-                                    let pipe_connect = Arc::clone(&pipe_for_reader);
-                                    tokio::spawn(async move {
-                                        let _ = pipe_connect.ensure_connected().await;
-                                    });
-                                }
-                            }
-                        }
-                    })
-                });
-
-                let stderr_task = child.stderr.take().map(|stderr| {
-                    tokio::spawn(async move {
-                        let mut lines = BufReader::new(stderr).lines();
-                        while let Ok(Some(_)) = lines.next_line().await {}
-                    })
-                });
-
-                let mut became_ready = false;
-                let exit_status = loop {
-                    tokio::select! {
-                        changed = ready_rx.changed(), if !became_ready => {
-                            if changed.is_ok() && *ready_rx.borrow() {
-                                became_ready = true;
-                                attempt = 0;
-                            }
-                        }
-                        res = child.wait() => {
-                            break Some(res);
-                        }
-                        _ = shutdown_rx.changed() => {
-                            if *shutdown_rx.borrow() {
-                                if let Some(pid) = child_pid {
-                                    kill_process_tree(pid);
-                                }
-                                let _ = child.kill().await;
-                                break None;
-                            }
-                        }
+            let exit_desc = match outcome {
+                CoreRunOutcome::Cancelled => break,
+                CoreRunOutcome::ReadyTimeout => None,
+                CoreRunOutcome::Exited {
+                    description,
+                    became_ready,
+                } => {
+                    if became_ready {
+                        attempt = 0;
                     }
-                };
-
-                if let Some(handle) = stdout_task {
-                    handle.abort();
+                    Some(description)
                 }
-                if let Some(handle) = stderr_task {
-                    handle.abort();
+            };
+
+            let tail = stderr_log.lock().map(|log| log.tail()).unwrap_or_default();
+            let delay = backoff_delay_secs(attempt);
+            let reason = match (&exit_desc, delay) {
+                (None, _) => READY_TIMEOUT_DETAIL.to_string(),
+                (Some(desc), Some(delay_secs)) => {
+                    format!("harness-core exited ({desc}); restarting in {delay_secs}s")
                 }
-
-                if let Ok(mut guard) = active_pid.lock() {
-                    *guard = None;
+                (Some(desc), None) => {
+                    format!("harness-core exited repeatedly ({desc}); automatic restarts exhausted")
                 }
-                pipe_client.disconnect().await;
+            };
 
-                let Some(wait_result) = exit_status else {
-                    break;
-                };
+            Self::update_status(
+                &status_lock,
+                &app,
+                CoreStatus {
+                    state: CoreState::Crashed,
+                    detail: Some(format_crash_detail(&reason, &tail)),
+                },
+            )
+            .await;
 
-                let exit_desc = match wait_result {
-                    Ok(status) => format!("exit status {status}"),
-                    Err(err) => format!("wait error: {err}"),
-                };
+            let Some(delay_secs) = delay else {
+                break;
+            };
 
-                match backoff_delay_secs(attempt) {
-                    Some(delay_secs) => {
-                        Self::update_status(
-                            &status_lock,
-                            &app,
-                            CoreStatus {
-                                state: CoreState::Crashed,
-                                detail: Some(format!(
-                                    "harness-core exited ({exit_desc}); restarting in {delay_secs}s"
-                                )),
-                            },
-                        )
-                        .await;
-
-                        attempt += 1;
-                        tokio::select! {
-                            _ = tokio::time::sleep(Duration::from_secs(delay_secs)) => {}
-                            _ = shutdown_rx.changed() => {
-                                if *shutdown_rx.borrow() {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    None => {
-                        Self::update_status(
-                            &status_lock,
-                            &app,
-                            CoreStatus {
-                                state: CoreState::Crashed,
-                                detail: Some(format!(
-                                    "harness-core exited repeatedly ({exit_desc}); automatic restarts exhausted"
-                                )),
-                            },
-                        )
-                        .await;
+            attempt += 1;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(delay_secs)) => {}
+                changed = cancel_rx.changed() => {
+                    if changed.is_err() || *cancel_rx.borrow() {
                         break;
                     }
                 }
             }
-        });
+        }
     }
 
+    /// Permanently stops supervision (app exit): cancels the current run and kills the core.
     pub fn shutdown(&self) {
-        let _ = self.shutdown_tx.send(true);
+        self.shutting_down.store(true, Ordering::SeqCst);
+        if let Ok(guard) = self.run.lock() {
+            if let Some(run) = guard.as_ref() {
+                let _ = run.cancel_tx.send(true);
+            }
+        }
         let pid = self
             .active_pid
             .lock()
@@ -686,6 +1053,233 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("hs-supervisor-{label}-{unique}"));
+        fs::create_dir_all(&dir).expect("mkdir temp");
+        dir
+    }
+
+    fn node_script_command(dir: &Path, name: &str, source: &str) -> Command {
+        let script = dir.join(name);
+        fs::write(&script, source).expect("write script");
+        let mut cmd = Command::new("node");
+        cmd.arg(&script);
+        cmd
+    }
+
+    #[test]
+    fn ready_timeout_is_20_seconds() {
+        assert_eq!(READY_TIMEOUT, Duration::from_secs(20));
+        assert_eq!(READY_TIMEOUT_DETAIL, "ready_timeout");
+        assert_eq!(CoreSupervisor::new().ready_timeout(), READY_TIMEOUT);
+        assert_eq!(
+            CoreSupervisor::with_ready_timeout(Duration::from_millis(250)).ready_timeout(),
+            Duration::from_millis(250)
+        );
+    }
+
+    #[test]
+    fn stderr_log_lives_under_data_dir_logs() {
+        let data_dir = Path::new(r"C:\Users\someone\AppData\Local\HarnessStudio");
+        assert_eq!(
+            core_stderr_log_path(data_dir),
+            data_dir.join("logs").join("core-stderr.log")
+        );
+        assert_eq!(
+            rotated_log_path(&core_stderr_log_path(data_dir)),
+            data_dir.join("logs").join("core-stderr.log.1")
+        );
+    }
+
+    #[test]
+    fn stderr_log_creates_parent_dirs_keeps_last_20_lines_and_rotates_at_cap() {
+        let dir = unique_temp_dir("stderr-log");
+        let path = core_stderr_log_path(&dir);
+        let mut log = StderrLog::open(path.clone(), 2_000);
+        log.begin_run(Some(42));
+        for i in 0..25 {
+            log.append_line(&format!("line {i:02} {}\r\n", "x".repeat(100)));
+        }
+
+        let tail = log.tail();
+        assert_eq!(tail.len(), STDERR_TAIL_LINES);
+        assert!(tail[0].starts_with("line 05 "));
+        assert!(tail[19].starts_with("line 24 "));
+        assert!(tail
+            .iter()
+            .all(|l| !l.ends_with('\n') && !l.ends_with('\r')));
+
+        let rotated = rotated_log_path(&path);
+        assert!(rotated.is_file(), "expected rotation to {rotated:?}");
+        let current = fs::metadata(&path).expect("current log").len();
+        assert!(current <= 2_000, "current log is {current} bytes");
+        assert!(fs::metadata(&rotated).expect("rotated log").len() <= 2_000);
+        let content = fs::read_to_string(&path).expect("read log");
+        assert!(content.contains("line 24 "));
+
+        // A new run starts a fresh tail but keeps appending to the same file.
+        log.begin_run(Some(43));
+        assert!(log.tail().is_empty());
+        log.append_line("second run");
+        assert_eq!(log.tail(), vec!["second run".to_string()]);
+
+        drop(log);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crash_detail_puts_reason_first_then_stderr_tail() {
+        assert_eq!(format_crash_detail("ready_timeout", &[]), "ready_timeout");
+        assert_eq!(
+            format_crash_detail("ready_timeout", &["a".to_string(), "b".to_string()]),
+            "ready_timeout\na\nb"
+        );
+    }
+
+    #[tokio::test]
+    async fn kills_core_that_never_prints_ready_and_reports_ready_timeout() {
+        let dir = unique_temp_dir("ready-timeout");
+        let cmd = node_script_command(
+            &dir,
+            "never-ready.js",
+            "process.stderr.write('booting\\nfatal: config missing\\n');\nsetInterval(() => {}, 1000);\n",
+        );
+        let log_path = core_stderr_log_path(&dir);
+        let stderr_log = Arc::new(StdMutex::new(StderrLog::open(
+            log_path.clone(),
+            STDERR_LOG_MAX_BYTES,
+        )));
+        let active_pid = Arc::new(StdMutex::new(None));
+        let (_cancel_tx, mut cancel_rx) = watch::channel(false);
+        let ready_calls = Arc::new(StdMutex::new(0_u32));
+        let ready_calls_in = Arc::clone(&ready_calls);
+
+        let started = std::time::Instant::now();
+        let outcome = run_core_process(
+            cmd,
+            Duration::from_millis(2_500),
+            &stderr_log,
+            &active_pid,
+            &mut cancel_rx,
+            move || {
+                let calls = Arc::clone(&ready_calls_in);
+                async move {
+                    *calls.lock().expect("lock") += 1;
+                }
+            },
+        )
+        .await
+        .expect("spawn node");
+
+        assert_eq!(outcome, CoreRunOutcome::ReadyTimeout);
+        assert!(started.elapsed() < Duration::from_secs(15));
+        assert_eq!(*ready_calls.lock().expect("lock"), 0);
+        assert_eq!(*active_pid.lock().expect("lock"), None);
+
+        let tail = stderr_log.lock().expect("lock").tail();
+        assert_eq!(
+            tail,
+            vec!["booting".to_string(), "fatal: config missing".to_string()]
+        );
+        let content = fs::read_to_string(&log_path).expect("read stderr log");
+        assert!(content.contains("fatal: config missing"));
+
+        drop(stderr_log);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ready_line_marks_ready_and_exit_is_reported_with_stderr_tail() {
+        let dir = unique_temp_dir("ready-exit");
+        let cmd = node_script_command(
+            &dir,
+            "ready-then-exit.js",
+            "console.log(JSON.stringify({ event: 'ready' }));\nsetTimeout(() => { process.stderr.write('boom\\n'); process.exit(3); }, 200);\n",
+        );
+        let stderr_log = Arc::new(StdMutex::new(StderrLog::open(
+            core_stderr_log_path(&dir),
+            STDERR_LOG_MAX_BYTES,
+        )));
+        let active_pid = Arc::new(StdMutex::new(None));
+        let (_cancel_tx, mut cancel_rx) = watch::channel(false);
+        let ready_calls = Arc::new(StdMutex::new(0_u32));
+        let ready_calls_in = Arc::clone(&ready_calls);
+
+        let outcome = run_core_process(
+            cmd,
+            Duration::from_secs(10),
+            &stderr_log,
+            &active_pid,
+            &mut cancel_rx,
+            move || {
+                let calls = Arc::clone(&ready_calls_in);
+                async move {
+                    *calls.lock().expect("lock") += 1;
+                }
+            },
+        )
+        .await
+        .expect("spawn node");
+
+        match outcome {
+            CoreRunOutcome::Exited {
+                description,
+                became_ready,
+            } => {
+                assert!(became_ready);
+                assert!(description.contains('3'), "{description}");
+            }
+            other => panic!("unexpected outcome {other:?}"),
+        }
+        assert_eq!(*ready_calls.lock().expect("lock"), 1);
+        assert_eq!(
+            stderr_log.lock().expect("lock").tail(),
+            vec!["boom".to_string()]
+        );
+
+        drop(stderr_log);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancellation_kills_the_core() {
+        let dir = unique_temp_dir("cancel");
+        let cmd = node_script_command(&dir, "idle.js", "setInterval(() => {}, 1000);\n");
+        let stderr_log = Arc::new(StdMutex::new(StderrLog::open(
+            core_stderr_log_path(&dir),
+            STDERR_LOG_MAX_BYTES,
+        )));
+        let active_pid = Arc::new(StdMutex::new(None));
+        let (cancel_tx, mut cancel_rx) = watch::channel(false);
+
+        let canceller = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let _ = cancel_tx.send(true);
+            cancel_tx
+        });
+
+        let outcome = run_core_process(
+            cmd,
+            Duration::from_secs(30),
+            &stderr_log,
+            &active_pid,
+            &mut cancel_rx,
+            || async {},
+        )
+        .await
+        .expect("spawn node");
+
+        assert_eq!(outcome, CoreRunOutcome::Cancelled);
+        assert_eq!(*active_pid.lock().expect("lock"), None);
+        drop(canceller.await);
+        drop(stderr_log);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

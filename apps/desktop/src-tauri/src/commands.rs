@@ -29,6 +29,15 @@ pub async fn core_status(state: State<'_, AppState>) -> Result<CoreStatus, Strin
     Ok(state.supervisor.status().await)
 }
 
+/// Restarts the core: kills a running core, resets the restart-attempt counter and re-probes
+/// Node.js (so installing Node no longer requires restarting the app).
+#[tauri::command]
+pub async fn core_restart(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let supervisor = Arc::clone(&state.supervisor);
+    let pipe_client = Arc::clone(&state.pipe_client);
+    supervisor.restart(app, pipe_client).await
+}
+
 #[tauri::command]
 pub async fn fs_list_files(
     state: State<'_, FsState>,

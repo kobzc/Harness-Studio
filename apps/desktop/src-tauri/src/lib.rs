@@ -32,6 +32,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::core_call,
             commands::core_status,
+            commands::core_restart,
             commands::fs_list_files,
             commands::fs_search_files,
             commands::fs_read_file,
