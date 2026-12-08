@@ -15,10 +15,29 @@ const ITEM = 'inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1.5 trans
 const BUTTON_ITEM = `${ITEM} hover:bg-hover hover:text-fg`;
 const SEPARATOR = <span className="mx-1 h-3 w-px shrink-0 bg-line-strong" aria-hidden="true" />;
 
-/** The crashed/node_missing detail is multi-line: reason code first, then stderr lines. */
-export function coreReasonCode(status: CoreStatus): string | null {
-  const first = status.detail?.split(/\r?\n/, 1)[0]?.trim();
-  return first ? first : null;
+/** Stable first-line codes of the supervisor's crashed/node_missing detail (M5). */
+export const CORE_REASON_CODES = [
+  'exited_restarting',
+  'restarts_exhausted',
+  'spawn_failed',
+  'script_missing',
+  'node_too_old',
+  'node_not_found',
+  'ready_timeout',
+  'pipe_in_use',
+] as const;
+export type CoreReasonCode = (typeof CORE_REASON_CODES)[number];
+
+/**
+ * The crashed/node_missing detail is multi-line: reason code first, then the prose and stderr
+ * lines. Only a known code is returned; anything else (e.g. older English prose) is `null`, so
+ * it is never shown as a code: the raw text stays in the details popover.
+ */
+export function coreReasonCode(status: CoreStatus): CoreReasonCode | null {
+  const first = status.detail?.split(/\r?\n/, 1)[0]?.trim() ?? '';
+  return (CORE_REASON_CODES as readonly string[]).includes(first)
+    ? (first as CoreReasonCode)
+    : null;
 }
 
 const DOT: Record<CoreStatus['state'], string> = {
@@ -70,7 +89,11 @@ function CoreStatusItem() {
     <>
       <span className={`size-1.5 rounded-full ${DOT[status.state]}`} aria-hidden="true" />
       {t(`workspace.status.core.${status.state}`)}
-      {reason && <span className="font-code text-[10px] text-muted">{reason}</span>}
+      {reason && (
+        <span className="max-w-40 truncate text-[11px] text-muted">
+          {t(`workspace.status.core.reason.${reason}`)}
+        </span>
+      )}
     </>
   );
 
@@ -106,6 +129,13 @@ function CoreStatusItem() {
         <div role={failed ? 'alert' : 'status'} className="space-y-1.5 p-1.5">
           <p className="font-head text-xs font-semibold">{explanation.title}</p>
           <p className="text-muted">{explanation.body}</p>
+          {reason && (
+            <p className="text-fg">
+              {t('workspace.status.core.reasonLine', {
+                reason: t(`workspace.status.core.reason.${reason}`),
+              })}
+            </p>
+          )}
           {status.detail && (
             <pre className="max-h-40 overflow-auto rounded bg-surface p-2 font-code text-[11px] whitespace-pre-wrap text-fg">
               {status.detail}

@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod core_supervisor;
 pub mod fs;
+pub mod job_object;
 pub mod pipe_client;
 
 use commands::AppState;

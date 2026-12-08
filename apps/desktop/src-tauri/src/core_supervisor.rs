@@ -232,8 +232,33 @@ pub fn kill_process_tree(pid: u32) {
 /// Maximum time the supervisor waits for the core's `{"event":"ready"}` stdout line.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Stable reason codes: the FIRST line of a `crashed` / `node_missing` status detail (M5). The
+/// UI translates them; the following lines keep the English prose and the stderr tail, shown
+/// raw in the details block.
+pub mod reason {
+    /// The core exited on its own; an automatic restart is scheduled.
+    pub const EXITED_RESTARTING: &str = "exited_restarting";
+    /// The core kept exiting; the 1/2/4 s automatic restarts are used up.
+    pub const RESTARTS_EXHAUSTED: &str = "restarts_exhausted";
+    /// `node` could not be spawned for the core.
+    pub const SPAWN_FAILED: &str = "spawn_failed";
+    /// The bundled `core/main.mjs` was not found.
+    pub const SCRIPT_MISSING: &str = "script_missing";
+    /// Node.js is installed but older than [`super::MIN_NODE_VERSION`].
+    pub const NODE_TOO_OLD: &str = "node_too_old";
+    /// `node --version` could not run.
+    pub const NODE_NOT_FOUND: &str = "node_not_found";
+    /// No ready line within [`super::READY_TIMEOUT`]; the core was killed.
+    pub const READY_TIMEOUT: &str = "ready_timeout";
+    /// The core could not listen: another process holds the named pipe (`EADDRINUSE`).
+    pub const PIPE_IN_USE: &str = "pipe_in_use";
+}
+
 /// First line of the `crashed` status detail when the ready line never arrived.
-pub const READY_TIMEOUT_DETAIL: &str = "ready_timeout";
+pub const READY_TIMEOUT_DETAIL: &str = reason::READY_TIMEOUT;
+
+/// Env var carrying the app's PID to the core, whose watchdog exits when the app is gone.
+pub const PARENT_PID_ENV: &str = "HARNESS_STUDIO_PARENT_PID";
 
 pub const STDERR_LOG_FILE_NAME: &str = "core-stderr.log";
 
@@ -264,6 +289,53 @@ pub fn format_crash_detail(reason: &str, stderr_tail: &[String]) -> String {
         reason.to_string()
     } else {
         format!("{reason}\n{}", stderr_tail.join("\n"))
+    }
+}
+
+/// A status detail: the stable reason `code` on the first line, the English `prose` on the
+/// second, then the stderr tail.
+pub fn format_status_detail(code: &str, prose: &str, stderr_tail: &[String]) -> String {
+    format_crash_detail(&format!("{code}\n{prose}"), stderr_tail)
+}
+
+/// Code and prose for a core run that ended on its own (`exit_desc`) or missed the ready
+/// deadline (`None`); `delay_secs` is the next restart backoff, `None` once exhausted.
+pub fn crash_reason(
+    exit_desc: Option<&str>,
+    delay_secs: Option<u64>,
+    ready_timeout: Duration,
+    stderr_tail: &[String],
+) -> (&'static str, String) {
+    let Some(desc) = exit_desc else {
+        return (
+            reason::READY_TIMEOUT,
+            format!(
+                "harness-core did not report ready within {}s and was killed",
+                ready_timeout.as_secs()
+            ),
+        );
+    };
+    let next = match delay_secs {
+        Some(delay) => format!("restarting in {delay}s"),
+        None => "automatic restarts exhausted".to_string(),
+    };
+    if stderr_tail.iter().any(|line| line.contains("EADDRINUSE")) {
+        return (
+            reason::PIPE_IN_USE,
+            format!(
+                "harness-core could not listen: the named pipe is in use by another process ({desc}); {next}"
+            ),
+        );
+    }
+    match delay_secs {
+        Some(_) => (
+            reason::EXITED_RESTARTING,
+            format!("harness-core exited ({desc}); {next}"),
+        ),
+        None => (
+            reason::RESTARTS_EXHAUSTED,
+            format!("harness-core exited repeatedly ({desc}); {next}"),
+        ),
     }
 }
 
@@ -454,8 +526,13 @@ where
     let mut child = cmd.spawn()?;
     let child_pid = child.id();
     set_active_pid(active_pid, child_pid);
+    // QA-A: the OS kills the core (and its children) whenever the app process dies.
+    let job_result = crate::job_object::bind_to_app_lifetime(&child);
     if let Ok(mut log) = stderr_log.lock() {
         log.begin_run(child_pid);
+        if let Err(err) = job_result {
+            log.append_marker(&format!("job object assignment failed: {err}"));
+        }
     }
 
     if *cancel_rx.borrow() {
@@ -689,21 +766,27 @@ impl CoreSupervisor {
                     &app,
                     CoreStatus {
                         state: CoreState::NodeMissing,
-                        detail: Some(format!(
-                            "Found {version}; Node.js >= {MIN_NODE_VERSION} is required"
+                        detail: Some(format_status_detail(
+                            reason::NODE_TOO_OLD,
+                            &format!("Found {version}; Node.js >= {MIN_NODE_VERSION} is required"),
+                            &[],
                         )),
                     },
                 )
                 .await;
                 return;
             }
-            Err(reason) => {
+            Err(probe_error) => {
                 Self::update_status(
                     &status_lock,
                     &app,
                     CoreStatus {
                         state: CoreState::NodeMissing,
-                        detail: Some(reason),
+                        detail: Some(format_status_detail(
+                            reason::NODE_NOT_FOUND,
+                            &probe_error,
+                            &[],
+                        )),
                     },
                 )
                 .await;
@@ -730,7 +813,11 @@ impl CoreSupervisor {
                 &app,
                 CoreStatus {
                     state: CoreState::Crashed,
-                    detail: Some("Bundled core script (core/main.mjs) not found".to_string()),
+                    detail: Some(format_status_detail(
+                        reason::SCRIPT_MISSING,
+                        "Bundled core script (core/main.mjs) not found",
+                        &[],
+                    )),
                 },
             )
             .await;
@@ -767,6 +854,8 @@ impl CoreSupervisor {
                     cmd.env_remove(key);
                 }
             }
+            // Backup for the Job Object (QA-A): the core exits when this PID is gone.
+            cmd.env(PARENT_PID_ENV, std::process::id().to_string());
 
             #[cfg(windows)]
             {
@@ -811,7 +900,11 @@ impl CoreSupervisor {
                         &app,
                         CoreStatus {
                             state: CoreState::Crashed,
-                            detail: Some(format!("Failed to spawn harness-core: {err}")),
+                            detail: Some(format_status_detail(
+                                reason::SPAWN_FAILED,
+                                &format!("Failed to spawn harness-core: {err}"),
+                                &[],
+                            )),
                         },
                     )
                     .await;
@@ -835,22 +928,14 @@ impl CoreSupervisor {
 
             let tail = stderr_log.lock().map(|log| log.tail()).unwrap_or_default();
             let delay = backoff_delay_secs(attempt);
-            let reason = match (&exit_desc, delay) {
-                (None, _) => READY_TIMEOUT_DETAIL.to_string(),
-                (Some(desc), Some(delay_secs)) => {
-                    format!("harness-core exited ({desc}); restarting in {delay_secs}s")
-                }
-                (Some(desc), None) => {
-                    format!("harness-core exited repeatedly ({desc}); automatic restarts exhausted")
-                }
-            };
+            let (code, prose) = crash_reason(exit_desc.as_deref(), delay, ready_timeout, &tail);
 
             Self::update_status(
                 &status_lock,
                 &app,
                 CoreStatus {
                     state: CoreState::Crashed,
-                    detail: Some(format_crash_detail(&reason, &tail)),
+                    detail: Some(format_status_detail(code, &prose, &tail)),
                 },
             )
             .await;
@@ -1140,6 +1225,60 @@ mod tests {
             format_crash_detail("ready_timeout", &["a".to_string(), "b".to_string()]),
             "ready_timeout\na\nb"
         );
+    }
+
+    #[test]
+    fn status_detail_first_line_is_a_stable_code_then_prose_then_tail() {
+        let tail = vec!["Error: boom".to_string()];
+        let detail = format_status_detail(reason::SPAWN_FAILED, "Failed to spawn: x", &tail);
+        let lines: Vec<&str> = detail.lines().collect();
+        assert_eq!(
+            lines,
+            vec!["spawn_failed", "Failed to spawn: x", "Error: boom"]
+        );
+    }
+
+    #[test]
+    fn crash_reason_codes_for_every_exit_path() {
+        let timeout = Duration::from_secs(20);
+        let none: Vec<String> = vec![];
+
+        let (code, prose) = crash_reason(None, Some(1), timeout, &none);
+        assert_eq!(code, "ready_timeout");
+        assert!(prose.contains("20s"), "{prose}");
+
+        let (code, prose) = crash_reason(Some("exit status 1"), Some(2), timeout, &none);
+        assert_eq!(code, "exited_restarting");
+        assert!(prose.contains("restarting in 2s"), "{prose}");
+
+        let (code, prose) = crash_reason(Some("exit status 1"), None, timeout, &none);
+        assert_eq!(code, "restarts_exhausted");
+        assert!(prose.contains("automatic restarts exhausted"), "{prose}");
+
+        let eaddrinuse =
+            vec!["[harness-core] startup failed: listen EADDRINUSE: address already in use".into()];
+        let (code, prose) = crash_reason(Some("exit status 1"), None, timeout, &eaddrinuse);
+        assert_eq!(code, "pipe_in_use");
+        assert!(prose.contains("automatic restarts exhausted"), "{prose}");
+        let (code, _) = crash_reason(Some("exit status 1"), Some(1), timeout, &eaddrinuse);
+        assert_eq!(code, "pipe_in_use");
+
+        // Every code is a single lowercase token (the UI looks it up in its catalogs).
+        for code in [
+            reason::EXITED_RESTARTING,
+            reason::RESTARTS_EXHAUSTED,
+            reason::SPAWN_FAILED,
+            reason::SCRIPT_MISSING,
+            reason::NODE_TOO_OLD,
+            reason::NODE_NOT_FOUND,
+            reason::READY_TIMEOUT,
+            reason::PIPE_IN_USE,
+        ] {
+            assert!(
+                code.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+                "{code}"
+            );
+        }
     }
 
     #[tokio::test]

@@ -151,7 +151,7 @@ describe('WorkspaceShell', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('shows the crash reason code in the footer; restart and details live in a popover', async () => {
+  it('shows the translated crash reason in the footer; restart and raw details live in a popover', async () => {
     const core = installFakeCore({
       status: { state: 'crashed', detail: 'ready_timeout\nError: boom\n    at main.js:1' },
     });
@@ -160,17 +160,69 @@ describe('WorkspaceShell', () => {
 
     const footer = screen.getByRole('contentinfo');
     expect(await within(footer).findByText('core parado')).toBeInTheDocument();
-    expect(within(footer).getByText('ready_timeout')).toBeInTheDocument();
+    expect(within(footer).getByText('sem resposta em 20 s')).toBeInTheDocument();
+    expect(within(footer).queryByText('ready_timeout')).not.toBeInTheDocument();
     expect(within(footer).queryByText(/boom/)).not.toBeInTheDocument();
 
     await user.click(within(footer).getByRole('button', { name: /core parado/ }));
     const popover = await screen.findByRole('dialog', { name: 'Detalhes do status do core' });
-    expect(within(popover).getByText(/boom/)).toBeInTheDocument();
+    expect(within(popover).getByText('Motivo: sem resposta em 20 s')).toBeInTheDocument();
+    // The detail block keeps the raw text: code line, then the stderr tail.
+    expect(within(popover).getByText(/boom/)).toHaveTextContent(/^ready_timeout\s+Error: boom/);
     await user.click(within(popover).getByRole('button', { name: 'Reiniciar core' }));
     expect(core.invoke).toHaveBeenCalledWith('core_restart');
     expect(
       within(popover).queryByText('Não foi possível reiniciar o core.'),
     ).not.toBeInTheDocument();
+  });
+
+  it('translates every supervisor reason code in the footer, truncated, never the prose (M5)', async () => {
+    const core = installFakeCore({
+      status: {
+        state: 'crashed',
+        detail: [
+          'restarts_exhausted',
+          'harness-core exited repeatedly (exit status 1); automatic restarts exhausted',
+          'Error: listen EADDRINUSE',
+        ].join('\n'),
+      },
+    });
+    renderWithQuery(<WorkspaceShell />);
+    const footer = screen.getByRole('contentinfo');
+    const reason = await within(footer).findByText('reinícios esgotados');
+    expect(reason).toHaveClass('truncate');
+    expect(within(footer).queryByText(/automatic restarts exhausted/)).not.toBeInTheDocument();
+
+    const expected: Record<string, string> = {
+      exited_restarting: 'reiniciando…',
+      spawn_failed: 'falha ao iniciar',
+      script_missing: 'core ausente do pacote',
+      ready_timeout: 'sem resposta em 20 s',
+      pipe_in_use: 'pipe em uso por outro core',
+    };
+    for (const [code, text] of Object.entries(expected)) {
+      act(() => core.emitStatus({ state: 'crashed', detail: `${code}\nprose` }));
+      expect(await within(footer).findByText(text)).toBeInTheDocument();
+    }
+    act(() => core.emitStatus({ state: 'node_missing', detail: 'node_too_old\nFound v20.0.0' }));
+    expect(await within(footer).findByText('Node.js antigo')).toBeInTheDocument();
+  });
+
+  it('a legacy prose detail (no code line) is not shown as a code in the footer', async () => {
+    installFakeCore({
+      status: {
+        state: 'crashed',
+        detail: 'harness-core exited repeatedly (exit status 1); automatic restarts exhausted',
+      },
+    });
+    const user = userEvent.setup();
+    renderWithQuery(<WorkspaceShell />);
+    const footer = screen.getByRole('contentinfo');
+    const trigger = await within(footer).findByRole('button', { name: /core parado/ });
+    expect(trigger).toHaveTextContent(/^core parado$/);
+    await user.click(trigger);
+    const popover = await screen.findByRole('dialog', { name: 'Detalhes do status do core' });
+    expect(within(popover).getByText(/automatic restarts exhausted/)).toBeInTheDocument();
   });
 
   it('node_missing guidance is reachable without hover, by keyboard', async () => {
@@ -212,7 +264,7 @@ describe('WorkspaceShell', () => {
     renderWithQuery(<WorkspaceShell />);
     const footer = screen.getByRole('contentinfo');
     expect(await within(footer).findByText('Node.js ausente')).toBeInTheDocument();
-    expect(within(footer).getByText('node_not_found')).toBeInTheDocument();
+    expect(within(footer).getByText('Node.js não encontrado')).toBeInTheDocument();
     await user.click(within(footer).getByRole('button', { name: /Node\.js ausente/ }));
     // The Dispatcher's core-unavailable panel has its own restart button (QA-D): use the popover's.
     const popover = await screen.findByRole('dialog', { name: 'Detalhes do status do core' });
