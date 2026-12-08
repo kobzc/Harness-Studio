@@ -1,8 +1,63 @@
 # Gate v0.1-R — Relatório para o PO
 
 - **Branch:** `v0.1-r/workspace` (sem merge em `main`, sem tag, nada publicado)
-- **Data:** 2026-12-08
+- **Data:** 2026-12-08 (atualizado após a auditoria independente)
 - **Plano:** [Fase-R-Execucao](../plans/Fase-R-Execucao.md)
+
+> **Status: Gate v0.1-R ABERTO — não aprovado.** A [auditoria independente de 2026-12-08](independent-audit-2026-12-08.md) reproduziu quatro falhas P1 de integridade e inicialização que este relatório tinha classificado como menores ou não tinha detectado. As seções abaixo da linha "Relatório original" registram o que o Opus entregou e verificou; quando a auditoria as contradiz, vale a auditoria. A continuidade está em [NEXT_SESSION_HANDOFF.md](../handoff/NEXT_SESSION_HANDOFF.md).
+
+## Auditoria independente — classificação dos achados
+
+Legenda de estado:
+- **Reproduzido:** falha demonstrada por um teste ou prova executada.
+- **Estático:** confirmado por leitura do código, sem execução.
+- **Herdado:** a origem é anterior à Fase R (v0.1).
+- **Futuro:** recurso ainda não entregue, previsto para outra fase.
+
+| ID | Prioridade | Estado | Origem | Achado |
+|---|---|---|---|---|
+| A-01 | P1 | Reproduzido | Fase R | Conteúdo de um projeto vai para um arquivo de mesmo caminho em outro projeto. O editor fica com o documento do projeto anterior, e o save usa a raiz e o hash válidos do projeto novo. Este relatório o tinha registrado por engano como "vazamento pequeno de memória" |
+| A-02 | P1 | Reproduzido | Fase R | "Salvar e fechar aba" descarta uma edição feita durante o save (`closeTab.ts:51-60`) |
+| A-03 | P1 | Reproduzido | Herdado; a Fase R continua vulnerável | Uma segunda inicialização do core sobrescreve e depois remove o token da instância viva, porque o token é publicado antes de adquirir o pipe. A guarda de token da onda de correção (ae35dc9) cobre só o shutdown tardio, não esta sequência |
+| A-04 | P1 | Reproduzido | Fase R | O save Rust substitui uma alteração externa feita entre a checagem do hash e o rename e retorna Ok. A atomicidade evita arquivo parcial, mas não evita a atualização perdida |
+| A-05 | P1 para release | Estático (workflow) | Herdado (cac87dd) | `release.yml` roda todos os gates num único step PowerShell; uma falha seguida de um Clippy verde deixa o step verde |
+| A-06 | P2 | Estático | Fase R (onda de correção) | O Cancelar do "Salvar tudo" ao fechar o app não funciona enquanto há save pendente, e o save não tem prazo. Este relatório o listava como menor adiado |
+| A-07 | P2 | Estático | Fase R | A hidratação e a seleção de projeto aceitam respostas antigas depois de um await |
+| B-01 | P2 | Reproduzido (sintético) | Herdado (e5de299/1237d48) | Um plano Codex explicitamente desconhecido herda o plano anterior |
+| B-02 | P2 | Reproduzido (sintético) | Herdado (e5de299) | O catálogo fixo de planos apaga uma janela de cota observada (`not_applicable`) |
+| B-03 | Obrigatório antes do despacho | Estático + prova sintética | Herdado | Cotas, lastValid e atestados não são vinculados a conta, workspace ou geração de autenticação; o guard confia no plano informado |
+| B-04 | P2 integração | Estático | Herdado | Um delta de cota remove na UI as janelas que não vieram no push |
+| B-05 | Antes de ações de agente | Estático | Herdado | `settings.set` aceita `allow_additional_billing=true` pela RPC genérica |
+| Q-01 | Qualidade | Reproduzido | Fase R | A suíte Vitest completa da auditoria terminou com 961/966 (5 falhas em AppClose, ControlsAudit, FileEditing e runner por tempo). Os 4 arquivos passam isolados com 1 worker. A afirmação "testes verdes" deste relatório vinha de execuções do implementador e de reruns isolados, e **não** equivale a uma suíte completa verde reproduzível |
+| Q-02 | Qualidade | Estático | Fase R | `packages/core/test/bundle-smoke.test.ts` inicia o core de produção com os leitores reais de cota; a proteção `HS_E2E_REAL_CLI` citada nos documentos não está implementada nesse teste |
+| S-01 | Endurecimento | Estático | Fase R | O cache RegisteredRoots não revoga uma raiz removida até reiniciar |
+| S-02 | Endurecimento | Estático | Herdado | CSP nula + `core_call` genérico permitem a uma WebView comprometida cadastrar outras raízes (sem exploração demonstrada) |
+| U-01 | Produto | Estático | Fase R | O ícone empacotado `icons/icon.png` ainda é o H antigo; a UI mostra HS |
+| U-02 | Produto | Futuro (pedido) | — | F11 / tela cheia não implementado |
+
+## Escopo do plano aprovado × escopo entregue
+
+Uma ruling do executor **não** retira critério de aceite aprovado pelo PO. Os itens abaixo continuam pendentes até decisão explícita do PO:
+
+| Item do plano v3 / matriz v4 | Estado | Observação |
+|---|---|---|
+| R.6 `dispatch.options` / `dispatch.preview` | **Não entregue** | O seletor do Direto usa `capabilities.list`; a integração com política e guard não existe |
+| R.8 Routing Studio v1 (schema v2 + simulador) | **Não entregue** | Excluído pela Ruling D sem aprovação do PO |
+| R.12 E2E empacotado (tauri-driver) | **Não entregue** | Substituído por QA manual assistido, que não cobre o diálogo nativo completo nem os cenários da auditoria |
+| R.13 revisão visual independente + benchmark | **Não entregue** | Os 272 ms / 73 MB medidos não são a bateria prevista (árvore de processos, dado útil real) |
+| Sessões reais, Warm Chats operacionais, analytics de economia, despacho Direto/Orquestrador | Futuro (v0.2/v0.3) | Conforme ADR-0021/0023 e plano v3; só contratos e estados "indisponível" na v0.1-R |
+| Ícone HS nativo e F11 | Próximo ciclo | Pedido do PO; ver U-01/U-02 |
+
+## Direção de produto vigente (última instrução do PO)
+
+- Os **três círculos de cota ficam sempre no topo, ao lado da marca**. Não migram para o cabeçalho do painel do Dock e não deixam marcador "fantasma". A cota pertence à conta/pool; o contexto pertence à sessão (cada painel pode mostrar o anel de contexto da própria sessão).
+- Busca à direita no topo; controles operacionais no centro do rodapé.
+- Preservados: temas Midnight / Midnight Violet / Neon Abyss, Ice `#F3F3F3`, Space Grotesk / Inter Tight / JetBrains Mono, pt-BR / en / es.
+- O suporte a assinaturas varia por conta e por usuário: ver [plano de ProviderAccountContext](../plans/ProviderAccountContext-plano.md).
+
+---
+
+## Relatório original (Opus, antes da auditoria)
 
 ## Instalador
 
@@ -81,7 +136,7 @@ A revisão final do branch inteiro não encontrou nenhum problema crítico. Os i
 | Menor 5 | Motivos de falha do core apareciam em inglês no rodapé | Códigos estáveis, traduzidos nos 3 idiomas |
 | Menor 11 | Uma chamada Git do cadastro de projeto não tinha a proteção contra repositório bare embutido | Proteção aplicada |
 
-Testes depois da correção: desktop 507/507, core 317/317, scripts 35/35, Rust 71/71. Typecheck e lint limpos. O único teste instável é o conhecido `scripts-registry/runner.test.ts`, que passa quando roda sozinho.
+Testes depois da correção: desktop 507/507, core 317/317, scripts 35/35, Rust 71/71. Typecheck e lint limpos. O único teste instável é o conhecido `scripts-registry/runner.test.ts`, que passa quando roda sozinho. **[Auditoria Q-01: a suíte completa reexecutada pela auditoria terminou 961/966; isto não é uma suíte completa verde reproduzível.]**
 
 ## O que fica para depois (rotulado no app)
 
@@ -98,13 +153,13 @@ Testes depois da correção: desktop 507/507, core 317/317, scripts 35/35, Rust 
 
 ## Decisões que você deve conhecer
 
-- **Círculo de cota "fantasma":** quando o painel do harness estiver visível no Dock, o círculo vai para o cabeçalho do painel e o topo mostra um marcador vazado. Como os painéis de sessão só chegam na v0.2, na v0.1-R os círculos ficam sempre no topo.
+- **Círculo de cota "fantasma":** quando o painel do harness estiver visível no Dock, o círculo vai para o cabeçalho do painel e o topo mostra um marcador vazado. Como os painéis de sessão só chegam na v0.2, na v0.1-R os círculos ficam sempre no topo. **[Superado pela última direção do PO: os círculos ficam sempre no topo, sem fantasma.]**
 - **Regra anti-expiração rejeitada** (ADR-0021): nada de keep-alive, pré-aquecimento ou despacho para renovar cache. A afinidade de cache é só desempate, desligada até a calibração.
 - **Fontes empacotadas** (~357 KB, OFL, sem CDN). Só o subconjunto latino carrega em tempo de execução.
 - **Contraste:** pequenos ajustes nos tokens do modo claro para AA (≥ 4,5:1). No Ice, o fundo do chrome é `#e9ebef` e a área do editor é `#F3F3F3`.
 - **Modo padrão = Sistema** na primeira abertura.
 - **Espanhol:** tradução completa, mas precisa de revisão humana antes do release (ADR-0022).
-- **R.8, R.12 e R.13:** fora deste Gate. A suíte tauri-driver foi substituída por QA no app empacotado e pelo checklist acima.
+- **R.8, R.12 e R.13:** fora deste Gate. A suíte tauri-driver foi substituída por QA no app empacotado e pelo checklist acima. **[Correção: isto foi uma ruling do executor, não uma aprovação do PO; os itens continuam não entregues — ver "Escopo do plano aprovado × escopo entregue".]**
 
 ## Decisões técnicas tomadas durante a execução (Rulings)
 
@@ -115,7 +170,7 @@ Cada uma está registrada com o custo se estiver errada.
 | A | Configurações abriu primeiro como aba embrulhando o modal antigo; a Task 10 trocou pela tela definitiva | Um wrapper descartável |
 | B | Insights abriu com placeholder honesto até a Task 10 | Trivial |
 | C | Comandos de arquivo do Rust só aceitam raízes de projetos cadastrados, conferidas no core | Uma chamada por cache miss |
-| D | R.8, R.12 e R.13 fora deste Gate; QA no app empacotado + checklist manual | Sem suíte automatizada de ponta a ponta ainda |
+| D | R.8, R.12 e R.13 fora deste Gate; QA no app empacotado + checklist manual | Sem suíte automatizada de ponta a ponta ainda. **Revisado: não retira critério aprovado; pendente de decisão do PO** |
 | T1 | Leituras de cota permitidas: exatamente os comandos validados no M0 (`codex app-server`, `claude -p /usage …`, `agy -p /usage …`), conferidos por teste | Se um CLI mudar, a leitura falha de forma visível |
 | T1 | Atualização automática de cota a cada 5 min (manual é imediata) | Cota até 5 min defasada |
 | T2 | "Remover dos recentes" limpa só o recente; remover projeto não apaga histórico | Uma RPC a mais |
@@ -135,14 +190,14 @@ Cada uma está registrada com o custo se estiver errada.
 Ficam para depois do Gate e antes do release:
 
 - **Fechamento do app**
-  - Se um "Salvar tudo" travar (por exemplo, numa pasta de rede offline), a janela não fecha.
+  - Se um "Salvar tudo" travar (por exemplo, numa pasta de rede offline), a janela não fecha. **[Reclassificado: A-06, P2.]**
   - Um Ctrl+S ainda em andamento pode ser contado como falha.
   - Um conflito durante o "Salvar tudo" empilha dois diálogos.
 - **Recarregar:** se o menu de botão direito do WebView2 aparecer no app empacotado, a opção "Atualizar" ainda recarrega a página.
 - **Rolagem:** ao mover o Dispatcher para o Dock, a posição de rolagem é preservada em pixels, não ancorada no fim da conversa.
 - **Erros no chat:** o chat mostra o texto cru de um erro do core em vez da mensagem traduzida.
 - **Troca de projeto**
-  - Buffers de arquivo podem ser criados na raiz errada durante a troca (vazamento pequeno de memória).
+  - Buffers de arquivo podem ser criados na raiz errada durante a troca (vazamento pequeno de memória). **[Errado: é A-01, P1 reproduzido — conteúdo de um projeto pode ser salvo em outro.]**
   - Um Ctrl+O antes da hidratação pode ser sobrescrito pelo projeto salvo.
 - **Medição:** a marca "primeiro dado útil" se perde depois de reiniciar o core.
 - **Endurecimento (sem exploração encontrada; o Markdown e o Mermaid já passam pelo DOMPurify)**

@@ -3,6 +3,7 @@
 > **Status:** proposta para aprovação do PO · **Data:** 2026-12-07
 > **Requisitos:** [Visão e Requisitos v4](Harness-Studio-Visao-e-Requisitos-v4.md) · **Decisões:** ADR-0014 a ADR-0020 · **Diagramas:** `docs/architecture/*.html` (Archify)
 > **Protótipo de referência:** `prototypes/workspace-studio` (isolado do app; dados simulados).
+> **Revisão do PO (2026-12-08):** os três círculos de cota ficam **sempre** no topo, ao lado da marca; não migram para o Agent Dock e não há marcador vazado/fantasma. Busca à direita; controles operacionais no centro do rodapé. Onde este documento disser o contrário (QR-05 e tabela de indicadores), vale esta revisão — ver [DESIGN.md](../../DESIGN.md) e [gate-v0.1-r.md](../qa/gate-v0.1-r.md).
 
 ## 1. Visão geral das camadas
 

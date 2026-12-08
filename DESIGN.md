@@ -8,9 +8,11 @@ Uma IDE de agentes amigável e premium: estrutura reconhecível de IDE, porém m
 
 **Hierarquia do workspace**
 
-1. **Topo = identidade + busca:** marca HS animada, 3 círculos de cota, busca/paleta à direita, controles de layout e janela.
+1. **Topo = identidade + busca:** marca HS animada, 3 círculos de cota sempre ao lado da marca, busca/paleta à direita, controles mínimos de layout e janela.
 2. **Centro = trabalho:** Dispatcher, editor, Explorer, Insights e Agent Dock.
-3. **Rodapé = estado operacional:** projeto, Git, core, modo, sessões, editor, Zero-Cota e tema.
+3. **Rodapé = estado operacional:** projeto, Git, core, modo, sessões, editor, Zero-Cota e tema, com os controles operacionais no centro.
+
+> Direção revisada pelo PO em 2026-12-08: os círculos de cota não migram para o Agent Dock. Próximo ciclo: ícone HS nativo (exe, instalador, janela, taskbar, Alt+Tab) e F11 para tela cheia reversível.
 
 Nada se repete entre o topo e o rodapé.
 
@@ -54,9 +56,9 @@ Nos gráficos, a série do Claude entra misturada à superfície (≈ 66%) para 
 ## Indicadores
 
 - **Círculo de cota:** núcleo na cor do harness e arco com a cota de 5 h na cor de saúde: ≥ 40% ok, 20–39% atenção, < 20% crítico (pulsa). Sem leitura = trilha tracejada e núcleo vazado, nunca 0%.
-  - Fica ao lado da marca. Com um painel do harness visível no Agent Dock, passa para o cabeçalho do painel, e o topo mostra um marcador vazado.
+  - Fica sempre ao lado da marca, no topo. A cota pertence à conta/pool do harness, não a um painel: os painéis do Agent Dock não simulam cotas independentes nem deixam marcador "fantasma" no topo.
   - Modo compacto ou com percentual.
-- **Anel de contexto:** confortável (< 60%), atenção (60–79%), próximo do limite (80–89%) e crítico (≥ 90%). Cada painel de sessão mostra o círculo de cota (do harness) e o anel de contexto (da sessão).
+- **Anel de contexto:** confortável (< 60%), atenção (60–79%), próximo do limite (80–89%) e crítico (≥ 90%). Cada painel de sessão mostra o anel de contexto da própria sessão.
 - **Temperatura de cache (Warm Chats):** quente (chama), resfriando (ampulheta), fria (floco) e sem dado (tracejado). Sempre com ícone e rótulo; "≈" quando heurístico.
 - **Estados honestos:** "Indisponível nesta fase · vX.Y" para o que ainda não existe. Ausência de dado nunca vira zero.
 

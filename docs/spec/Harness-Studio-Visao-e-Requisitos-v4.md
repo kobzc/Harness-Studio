@@ -3,6 +3,7 @@
 > **Status:** direção visual e arquitetura do workspace **aprovadas pelo PO** (Gate visual de 2026-12-07), com os ajustes da §4 · **Data:** 2026-12-07
 > **Relação com documentos anteriores:** complementa e, onde indicado, substitui partes do [Relatório Mestre v3](Harness-Studio-Relatorio-Mestre-Consolidado-v3.md), que fica preservado como histórico. Princípios inegociáveis, conformidade legal, guard de cobrança, matriz N0–N3 e ressalvas do Gate M0 **continuam em vigor sem alteração**.
 > **Documentos irmãos:** [Arquitetura do Workspace v4](Harness-Studio-Arquitetura-Workspace-v4.md) · [Diagnóstico v0.1](../diagnostico/v0.1-diagnostico-funcional.md) · [Plano v3](../plans/Harness-Studio-Plano-de-Implementacao-v3.md) · ADRs 0014–0023.
+> **Revisão do PO (2026-12-08):** os três círculos de cota ficam **sempre** no topo, ao lado da marca; não migram para o Agent Dock e não há marcador vazado/fantasma. Busca à direita; controles operacionais no centro do rodapé. Onde este documento disser o contrário (QR-05 e tabela de indicadores), vale esta revisão — ver [DESIGN.md](../../DESIGN.md) e [gate-v0.1-r.md](../qa/gate-v0.1-r.md).
 
 ## 1. Visão
 
