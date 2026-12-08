@@ -486,6 +486,57 @@ describe('rpc/server', () => {
     expect((await client.nextMessage()).result).toEqual({ echoed: 'olá ação' });
   });
 
+  it('validates settings.set theme_name: accepts midnight|violet|neon and rejects others', async () => {
+    const { server } = await createTestServer();
+    const client = await connectRawClient(server.pipePath);
+    clients.push(client);
+
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'core.hello',
+      params: { token: server.token, client: 'vitest', protocolVersion: 1 },
+    });
+    await client.nextMessage();
+
+    let id = 2;
+    for (const name of ['midnight', 'violet', 'neon']) {
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: id++,
+        method: 'settings.set',
+        params: { key: 'theme_name', value: name },
+      });
+      expect((await client.nextMessage()).result).toEqual({});
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: id++,
+        method: 'settings.get',
+        params: { key: 'theme_name' },
+      });
+      expect((await client.nextMessage()).result).toBe(name);
+    }
+
+    for (const bad of ['midnight-violet', 'neon-abyss', 'dark', '', 42, null]) {
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: id++,
+        method: 'settings.set',
+        params: { key: 'theme_name', value: bad },
+      });
+      const rejected = await client.nextMessage();
+      expect((rejected.error as { code: number }).code).toBe(RPC_ERROR_CODES.INVALID_PARAMS);
+    }
+
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: id++,
+      method: 'settings.get',
+      params: { key: 'theme_name' },
+    });
+    expect((await client.nextMessage()).result).toBe('neon');
+  });
+
   it('rejects oversized NDJSON lines with -32600 and stays healthy for subsequent calls', async () => {
     const { server } = await createTestServer({ maxLineBytes: 256 });
     const client = await connectRawClient(server.pipePath);
