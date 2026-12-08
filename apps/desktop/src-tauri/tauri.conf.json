@@ -39,6 +39,10 @@
       "resources/core/main.mjs": "core/main.mjs"
     },
     "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      },
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
       }
