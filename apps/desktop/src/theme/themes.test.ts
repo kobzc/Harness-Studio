@@ -76,9 +76,88 @@ function contrast(a: string, b: string): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
+/** Alpha-composites a #rrggbbaa token over an opaque #rrggbb background. */
+function composite(top: string, bottom: string): string {
+  const alpha = top.length === 9 ? Number.parseInt(top.slice(7, 9), 16) / 255 : 1;
+  const channel = (hex: string, i: number) => Number.parseInt(hex.slice(1 + i, 3 + i), 16);
+  return `#${[0, 2, 4]
+    .map((i) =>
+      Math.round(channel(top, i) * alpha + channel(bottom, i) * (1 - alpha))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
+}
+
 const PAIRS = THEME_NAMES.flatMap((name) =>
   (['dark', 'light'] as const).map((mode) => ({ name, mode })),
 );
+
+const NEUTRALS = ['--ground', '--surface', '--surface-2', '--panel'];
+const SOFT_TONES = ['accent', 'ok', 'warn', 'crit'] as const;
+/** A background is either an opaque token or a translucent -soft tint laid over a surface. */
+type Background = string | { tint: string; over: string };
+const tintsOf = (tint: string): Background[] => [
+  { tint, over: '--ground' },
+  { tint, over: '--panel' },
+];
+
+/**
+ * Where each tone pair is used in the UI and the minimum it must reach there
+ * (4.5:1 for text, 3:1 for non-text such as icons, borders and rings). Tone text is never set on
+ * its own -soft tint: tinted boxes use fg/muted text and keep the tone on icon and border.
+ */
+const TONE_RULES: Array<{ usage: string; fg: string[]; bg: Background[]; min: number }> = [
+  {
+    usage: 'text: warn/crit/info/accent status text, error messages and links on neutral surfaces',
+    fg: ['--warn', '--crit', '--info', '--accent'],
+    bg: NEUTRALS,
+    min: 4.5,
+  },
+  {
+    usage:
+      'text: ok labels on raised surfaces only (settings "saved", quota %, diff +N); never on ground',
+    fg: ['--ok'],
+    bg: ['--surface', '--surface-2', '--panel'],
+    min: 4.5,
+  },
+  {
+    usage: 'text: neutral surface-2 chips with tone text (git status, routing class, stale spec)',
+    fg: ['--ok', '--warn', '--crit', '--info', '--accent', '--accent-2'],
+    bg: ['--surface-2'],
+    min: 4.5,
+  },
+  {
+    usage: 'text: fg/muted body text in tinted banners, badges and selected rows/tabs',
+    fg: ['--fg', '--muted'],
+    bg: SOFT_TONES.flatMap((tone) => tintsOf(`--${tone}-soft`)),
+    min: 4.5,
+  },
+  {
+    usage: 'text: primary button label on the accent fill',
+    fg: ['--accent-fg'],
+    bg: ['--accent'],
+    min: 4.5,
+  },
+  {
+    usage: 'non-text: tone icons, borders and rings on neutral surfaces',
+    fg: ['--ok', '--warn', '--crit', '--info', '--accent', '--accent-2'],
+    bg: NEUTRALS,
+    min: 3,
+  },
+  ...SOFT_TONES.map((tone) => ({
+    usage: `non-text: ${tone} icon/border on its own ${tone}-soft tint`,
+    fg: [`--${tone}`],
+    bg: tintsOf(`--${tone}-soft`),
+    min: 3,
+  })),
+  {
+    usage: 'non-text: subtle icons (chevrons, file glyphs) inside accent-soft selected rows',
+    fg: ['--subtle'],
+    bg: tintsOf('--accent-soft'),
+    min: 3,
+  },
+];
 
 describe('themes.css', () => {
   it('covers the 6 theme × mode pairs', () => {
@@ -103,6 +182,30 @@ describe('themes.css', () => {
       expect(edRatio, `ed-fg on ed-bg = ${edRatio.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
     },
   );
+
+  describe.each(PAIRS)('$name/$mode tone pairs', ({ name, mode }) => {
+    const t = resolveTokens(name, mode);
+    it.each(TONE_RULES)('$usage (≥ $min:1)', ({ fg, bg, min }) => {
+      const failures: string[] = [];
+      for (const background of bg) {
+        const color =
+          typeof background === 'string'
+            ? (t[background] as string)
+            : composite(t[background.tint] as string, t[background.over] as string);
+        const label =
+          typeof background === 'string'
+            ? background
+            : `${background.tint} over ${background.over}`;
+        for (const token of fg) {
+          const ratio = contrast(t[token] as string, color);
+          if (ratio < min) {
+            failures.push(`${token} on ${label} = ${ratio.toFixed(2)}`);
+          }
+        }
+      }
+      expect(failures).toEqual([]);
+    });
+  });
 
   it.each(PAIRS)(
     '$name/$mode: code comments reach 3.8:1 on the editor background',

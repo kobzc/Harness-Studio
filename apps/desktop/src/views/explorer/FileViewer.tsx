@@ -160,7 +160,7 @@ export function FileViewer({
                 onClick={() => setMarkdownMode('rendered')}
                 className={`inline-flex items-center gap-1 rounded px-2 py-1 transition ${
                   markdownMode === 'rendered'
-                    ? 'bg-accent/20 text-accent'
+                    ? 'bg-accent-soft text-fg'
                     : 'text-muted hover:text-fg'
                 }`}
               >
@@ -171,7 +171,7 @@ export function FileViewer({
                 type="button"
                 onClick={() => setMarkdownMode('raw')}
                 className={`inline-flex items-center gap-1 rounded px-2 py-1 transition ${
-                  markdownMode === 'raw' ? 'bg-accent/20 text-accent' : 'text-muted hover:text-fg'
+                  markdownMode === 'raw' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
                 }`}
               >
                 <Code2 className="h-3 w-3" aria-hidden="true" />
@@ -192,7 +192,7 @@ export function FileViewer({
       </header>
 
       {file?.truncated && (
-        <div className="border-b border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-warn">
+        <div className="border-b border-warn/30 bg-warn-soft px-3 py-1.5 text-xs text-fg">
           {t('explorer.truncatedNotice')}
         </div>
       )}

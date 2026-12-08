@@ -77,7 +77,7 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
         {!sidebarCollapsed && (
           <div className="flex min-w-0 items-center gap-2">
             <span
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent/20 text-accent ring-1 ring-accent/40"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent ring-1 ring-accent/40"
               aria-hidden="true"
             >
               <Activity className="h-4 w-4" />
@@ -178,7 +178,7 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
                 sidebarCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-2.5 py-2'
               } ${
                 isActive
-                  ? 'bg-accent/20 text-accent ring-1 ring-accent/30'
+                  ? 'bg-accent-soft text-fg ring-1 ring-accent/30'
                   : 'text-muted hover:bg-hover hover:text-fg'
               }`}
             >

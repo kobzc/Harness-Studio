@@ -72,7 +72,7 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
     return (
       <div
         data-testid="mermaid-block-fallback"
-        className={`my-3 rounded-lg border border-warn/30 bg-panel/90 p-3 ${className}`}
+        className={`my-3 rounded-lg border border-warn/30 bg-panel p-3 ${className}`}
       >
         <div className="mb-2 text-xs font-medium text-warn">
           {t('explorer.mermaid.unavailable')}

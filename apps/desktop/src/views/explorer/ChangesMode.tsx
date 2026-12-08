@@ -12,27 +12,27 @@ export interface ChangesModeProps {
 const STATUS_META: Record<FileChangeKind, { badge: string; className: string }> = {
   modified: {
     badge: 'M',
-    className: 'bg-warn/15 text-warn ring-warn/30',
+    className: 'bg-surface-2 text-warn ring-warn/30',
   },
   added: {
     badge: 'A',
-    className: 'bg-ok/15 text-ok ring-ok/30',
+    className: 'bg-surface-2 text-ok ring-ok/30',
   },
   deleted: {
     badge: 'D',
-    className: 'bg-crit/15 text-crit ring-crit/30',
+    className: 'bg-surface-2 text-crit ring-crit/30',
   },
   renamed: {
     badge: 'R',
-    className: 'bg-info/15 text-info ring-info/30',
+    className: 'bg-surface-2 text-info ring-info/30',
   },
   untracked: {
     badge: '?',
-    className: 'bg-accent-2/15 text-accent-2 ring-accent-2/30',
+    className: 'bg-surface-2 text-accent-2 ring-accent-2/30',
   },
   conflicted: {
     badge: 'C',
-    className: 'bg-crit/20 text-crit ring-crit/50',
+    className: 'bg-surface-2 text-crit ring-crit/50',
   },
 };
 
@@ -82,7 +82,7 @@ export function ChangesMode({
             data-testid={`change-item-${change.path}`}
             onClick={() => onSelect(change)}
             className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition ${
-              isSelected ? 'bg-accent/15 text-fg' : 'text-fg hover:bg-hover'
+              isSelected ? 'bg-accent-soft text-fg' : 'text-fg hover:bg-hover'
             }`}
           >
             <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -97,7 +97,7 @@ export function ChangesMode({
               <div className="min-w-0 flex-1">
                 <div className="truncate font-code text-xs">{change.path}</div>
                 {change.kind === 'renamed' && change.origPath && (
-                  <div className="truncate font-code text-[10px] text-subtle">
+                  <div className="truncate font-code text-[10px] text-muted">
                     {change.origPath} → {change.path}
                   </div>
                 )}
@@ -118,7 +118,7 @@ export function ChangesMode({
                   bin
                 </span>
               ) : (
-                <span className="flex items-center gap-1 font-code text-[11px]">
+                <span className="flex items-center gap-1 rounded bg-surface-2 px-1.5 py-0.5 font-code text-[11px]">
                   <span className="text-ok">+{change.added ?? 0}</span>
                   <span className="text-crit">-{change.removed ?? 0}</span>
                 </span>

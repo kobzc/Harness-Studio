@@ -108,7 +108,7 @@ export function ChatCentral() {
           <div className="flex flex-wrap items-center gap-2.5">
             <MessageSquare className="h-5 w-5 text-accent" aria-hidden="true" />
             <h1 className="text-xl font-semibold tracking-tight text-fg">{t('chat.title')}</h1>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-ok/40 bg-ok/10 px-2.5 py-0.5 text-xs font-medium text-ok">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-ok/40 bg-ok-soft px-2.5 py-0.5 text-xs font-medium text-fg">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t('chat.layerBadge')}</span>
             </span>
@@ -146,7 +146,7 @@ export function ChatCentral() {
               turns.map((turn) => (
                 <div key={turn.id} className="space-y-2.5">
                   <div className="flex justify-end">
-                    <div className="max-w-2xl rounded-2xl rounded-br-sm border border-accent/40 bg-accent/15 px-4 py-2 text-sm text-fg">
+                    <div className="max-w-2xl rounded-2xl rounded-br-sm border border-accent/40 bg-accent-soft px-4 py-2 text-sm text-fg">
                       {turn.question}
                     </div>
                   </div>
@@ -158,7 +158,7 @@ export function ChatCentral() {
                   ) : turn.error ? (
                     <div
                       role="alert"
-                      className="rounded-xl border border-crit/40 bg-crit/10 p-4 text-xs text-crit"
+                      className="rounded-xl border border-crit/40 bg-crit-soft p-4 text-xs text-fg"
                     >
                       {t('chat.errorPrefix')} {turn.error}
                     </div>

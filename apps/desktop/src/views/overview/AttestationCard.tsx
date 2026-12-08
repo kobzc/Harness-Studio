@@ -163,17 +163,17 @@ export function AttestationCard({
 
           const statusBadge =
             evalResult.status === 'valid' ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-ok/40 bg-ok/15 px-2 py-0.5 text-[11px] font-medium text-ok">
+              <span className="inline-flex items-center gap-1 rounded-full border border-ok/40 bg-ok-soft px-2 py-0.5 text-[11px] font-medium text-fg">
                 <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                 {t('overview.attestation.valid')}
               </span>
             ) : evalResult.status === 'expired' ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-crit/40 bg-crit/15 px-2 py-0.5 text-[11px] font-medium text-crit">
+              <span className="inline-flex items-center gap-1 rounded-full border border-crit/40 bg-crit-soft px-2 py-0.5 text-[11px] font-medium text-fg">
                 <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
                 {t('overview.attestation.expired')}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-full border border-warn/40 bg-warn/15 px-2 py-0.5 text-[11px] font-medium text-warn">
+              <span className="inline-flex items-center gap-1 rounded-full border border-warn/40 bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-fg">
                 <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
                 {t('overview.attestation.pending')}
               </span>

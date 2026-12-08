@@ -162,7 +162,7 @@ export function QuotaCard({
                     return (
                       <div
                         key={`${win.bucket}:${win.window}`}
-                        className="space-y-1.5 rounded-lg border border-line/80 bg-ground/50 p-2.5"
+                        className="space-y-1.5 rounded-lg border border-line/80 bg-surface-2 p-2.5"
                       >
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className="font-medium text-fg">{windowLabel}</span>
@@ -179,7 +179,7 @@ export function QuotaCard({
                           aria-valuenow={formatted.progressPct}
                           aria-valuemin={0}
                           aria-valuemax={100}
-                          className="h-2 w-full overflow-hidden rounded-full bg-surface-2"
+                          className="h-2 w-full overflow-hidden rounded-full bg-line"
                         >
                           <div
                             className={`h-full rounded-full transition-all ${getToneBarClass(formatted.tone)}`}
@@ -217,11 +217,11 @@ export function QuotaCard({
                   return (
                     <div
                       key={`${win.bucket}:${win.window}`}
-                      className="space-y-1.5 rounded-lg border border-warn/25 bg-warn/10 p-2.5"
+                      className="space-y-1.5 rounded-lg border border-warn/25 bg-warn-soft p-2.5"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-medium text-fg">{windowLabel}</span>
-                        <span className="inline-flex items-center gap-1 rounded-full border border-warn/40 bg-warn/15 px-2 py-0.5 text-[11px] font-medium text-warn">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-warn/40 bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-fg">
                           <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
                           {formatted.label}
                         </span>

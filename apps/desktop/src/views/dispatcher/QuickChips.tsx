@@ -99,7 +99,7 @@ export function QuickChips({ locale, disabled = false, onSelect }: QuickChipsPro
             type="button"
             disabled={disabled}
             onClick={() => onSelect(chip.prompt[locale])}
-            className="rounded-full border border-line-strong/80 bg-panel/80 px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-accent/60 hover:bg-accent/10 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-full border border-line-strong/80 bg-panel/80 px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-accent/60 hover:bg-accent-soft hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
           >
             {chip.label[locale]}
           </button>

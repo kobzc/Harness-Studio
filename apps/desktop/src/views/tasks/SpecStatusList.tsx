@@ -17,11 +17,11 @@ type SpecFilter = 'all' | SpecEvidenceStatus;
 function statusBadgeClasses(status: SpecEvidenceStatus): string {
   switch (status) {
     case 'done_verified':
-      return 'border-ok/50 bg-ok/15 text-ok';
+      return 'border-ok/50 bg-ok-soft text-fg';
     case 'done_unverified':
-      return 'border-warn/70 bg-warn/15 text-warn';
+      return 'border-warn/70 bg-warn-soft text-fg';
     case 'verified_stale':
-      return 'border-info/70 bg-info/15 text-info';
+      return 'border-info/70 bg-surface-2 text-info';
     case 'pending':
       return 'border-line-strong bg-panel text-muted';
   }
@@ -102,7 +102,7 @@ export function SpecStatusList({
               onClick={() => setFilter(btn.id)}
               className={`rounded-md border px-2 py-0.5 text-xs transition ${
                 active
-                  ? 'border-accent/70 bg-accent/15 text-accent'
+                  ? 'border-accent/70 bg-accent-soft text-fg'
                   : 'border-line bg-ground/50 text-muted hover:border-line-strong hover:text-fg'
               }`}
             >
@@ -128,7 +128,7 @@ export function SpecStatusList({
                 key={`${item.file}:${item.line}:${item.id}`}
                 data-testid={`spec-item-${item.id}`}
                 className={`rounded-md border p-2.5 text-xs transition ${
-                  isSelected ? 'border-accent/70 bg-accent/10' : 'border-line bg-ground/50'
+                  isSelected ? 'border-accent/70 bg-surface-2' : 'border-line bg-ground/50'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">

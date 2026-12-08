@@ -69,10 +69,10 @@ export function VerifyProgressPanel({
           <span
             className={`rounded border px-1.5 py-0.5 font-code text-[11px] ${
               verifyResult.status === 'passed'
-                ? 'border-ok/50 bg-ok/15 text-ok'
+                ? 'border-ok/50 bg-ok-soft text-fg'
                 : verifyResult.status === 'stale'
-                  ? 'border-warn/50 bg-warn/15 text-warn'
-                  : 'border-crit/50 bg-crit/15 text-crit'
+                  ? 'border-warn/50 bg-warn-soft text-fg'
+                  : 'border-crit/50 bg-crit-soft text-fg'
             }`}
           >
             {verifyResult.status}
@@ -83,7 +83,7 @@ export function VerifyProgressPanel({
       {verifyError ? <p className="text-xs text-crit">{verifyError}</p> : null}
 
       {verifyResult?.status === 'stale' ? (
-        <div className="flex items-center gap-2 rounded border border-warn/50 bg-warn/10 px-2.5 py-1.5 text-xs text-warn">
+        <div className="flex items-center gap-2 rounded border border-warn/50 bg-warn-soft px-2.5 py-1.5 text-xs text-fg">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warn" />
           <span>{t('tasks.verifyStaleWarning')}</span>
         </div>
@@ -145,7 +145,7 @@ export function TaskDetail({
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-semibold text-fg">{task.title}</h2>
               {task.class ? (
-                <span className="rounded border border-accent/50 bg-accent/15 px-1.5 py-0.5 font-code text-[11px] text-accent">
+                <span className="rounded border border-accent/50 bg-accent-soft px-1.5 py-0.5 font-code text-[11px] text-fg">
                   {task.class}
                 </span>
               ) : null}

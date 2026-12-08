@@ -188,7 +188,7 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
       </div>
 
       {buildMutation.isError ? (
-        <div className="rounded-md border border-crit/50 bg-crit/10 px-3 py-2 text-xs text-crit">
+        <div className="rounded-md border border-crit/50 bg-crit-soft px-3 py-2 text-xs text-fg">
           {buildMutation.error instanceof Error
             ? buildMutation.error.message
             : String(buildMutation.error)}
@@ -198,7 +198,7 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
       {isStale ? (
         <div
           data-testid="report-stale-banner"
-          className="flex items-center gap-2 rounded-md border border-warn/50 bg-warn/10 px-3 py-2 text-xs text-warn"
+          className="flex items-center gap-2 rounded-md border border-warn/50 bg-warn-soft px-3 py-2 text-xs text-fg"
         >
           <AlertTriangle className="h-4 w-4 shrink-0 text-warn" />
           <span>{t('tasks.reportStaleWarning')}</span>
@@ -208,7 +208,7 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
       {isOverTarget ? (
         <div
           data-testid="report-overtarget-banner"
-          className="flex items-center gap-2 rounded-md border border-warn/50 bg-warn/10 px-3 py-2 text-xs text-warn"
+          className="flex items-center gap-2 rounded-md border border-warn/50 bg-warn-soft px-3 py-2 text-xs text-fg"
         >
           <AlertTriangle className="h-4 w-4 shrink-0 text-warn" />
           <span>{t('tasks.reportOverTargetWarning')}</span>

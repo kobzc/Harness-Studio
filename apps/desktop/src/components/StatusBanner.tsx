@@ -15,7 +15,7 @@ export function StatusBanner() {
     return (
       <div
         role="status"
-        className="flex items-center gap-2.5 border-b border-accent/30 bg-accent/15 px-4 py-2 text-xs text-fg"
+        className="flex items-center gap-2.5 border-b border-accent/30 bg-accent-soft px-4 py-2 text-xs text-fg"
       >
         <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
         <div className="flex flex-wrap items-center gap-x-2">
@@ -33,14 +33,14 @@ export function StatusBanner() {
     return (
       <div
         role="alert"
-        className="flex items-start gap-2.5 border-b border-warn/40 bg-warn/15 px-4 py-2.5 text-xs text-fg"
+        className="flex items-start gap-2.5 border-b border-warn/40 bg-warn-soft px-4 py-2.5 text-xs text-fg"
       >
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
         <div className="space-y-0.5">
           <div className="font-semibold">{t('status.nodeMissingTitle')}</div>
           <div className="text-muted">{t('status.nodeMissingBody')}</div>
           {coreStatus.detail && (
-            <div className="font-code text-[11px] text-warn">{coreStatus.detail}</div>
+            <div className="font-code text-[11px] text-muted">{coreStatus.detail}</div>
           )}
         </div>
       </div>
@@ -50,14 +50,14 @@ export function StatusBanner() {
   return (
     <div
       role="alert"
-      className="flex items-start gap-2.5 border-b border-crit/40 bg-crit/15 px-4 py-2.5 text-xs text-fg"
+      className="flex items-start gap-2.5 border-b border-crit/40 bg-crit-soft px-4 py-2.5 text-xs text-fg"
     >
       <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-crit" />
       <div className="space-y-0.5">
         <div className="font-semibold">{t('status.crashedTitle')}</div>
         <div className="text-muted">{t('status.crashedBody')}</div>
         {coreStatus.detail && (
-          <div className="font-code text-[11px] text-crit">{coreStatus.detail}</div>
+          <div className="font-code text-[11px] text-muted">{coreStatus.detail}</div>
         )}
       </div>
     </div>

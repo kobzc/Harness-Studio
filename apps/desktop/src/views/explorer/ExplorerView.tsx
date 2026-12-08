@@ -320,7 +320,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
               aria-selected={mode === 'changes'}
               onClick={() => setMode('changes')}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
-                mode === 'changes' ? 'bg-accent/20 text-accent' : 'text-muted hover:text-fg'
+                mode === 'changes' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
               }`}
             >
               <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
@@ -336,7 +336,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
               aria-selected={mode === 'map'}
               onClick={() => setMode('map')}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
-                mode === 'map' ? 'bg-accent/20 text-accent' : 'text-muted hover:text-fg'
+                mode === 'map' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
               }`}
             >
               <Layers className="h-3.5 w-3.5" aria-hidden="true" />
@@ -349,7 +349,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
               aria-selected={mode === 'tree'}
               onClick={() => setMode('tree')}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
-                mode === 'tree' ? 'bg-accent/20 text-accent' : 'text-muted hover:text-fg'
+                mode === 'tree' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
               }`}
             >
               <FolderTree className="h-3.5 w-3.5" aria-hidden="true" />
@@ -441,9 +441,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
                     type="button"
                     onClick={() => setViewerMode('diff')}
                     className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-medium transition ${
-                      viewerMode === 'diff'
-                        ? 'bg-accent/20 text-accent'
-                        : 'text-muted hover:text-fg'
+                      viewerMode === 'diff' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
                     }`}
                   >
                     <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
@@ -453,9 +451,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
                     type="button"
                     onClick={() => setViewerMode('file')}
                     className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-medium transition ${
-                      viewerMode === 'file'
-                        ? 'bg-accent/20 text-accent'
-                        : 'text-muted hover:text-fg'
+                      viewerMode === 'file' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
                     }`}
                   >
                     <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -554,11 +550,13 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
                     onClick={() => handlePickSearchHit(hit)}
                     onMouseEnter={() => setQuickActiveIndex(index)}
                     className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition ${
-                      index === quickActiveIndex ? 'bg-accent/20 text-fg' : 'text-fg hover:bg-hover'
+                      index === quickActiveIndex
+                        ? 'bg-accent-soft text-fg'
+                        : 'text-fg hover:bg-hover'
                     }`}
                   >
                     <span className="truncate font-code">{hit.path}</span>
-                    <span className="shrink-0 font-code text-[10px] text-subtle">{hit.name}</span>
+                    <span className="shrink-0 font-code text-[10px] text-muted">{hit.name}</span>
                   </button>
                 ))
               )}

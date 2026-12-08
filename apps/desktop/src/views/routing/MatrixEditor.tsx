@@ -74,7 +74,7 @@ function TargetCellEditor({
   const currentEffortValue = target.effort ?? '';
 
   const cellClasses = !assessment.valid
-    ? 'rounded-lg border border-crit/80 bg-crit/10 p-2 ring-1 ring-crit/60'
+    ? 'rounded-lg border border-crit/80 bg-crit-soft p-2 ring-1 ring-crit/60'
     : assessment.warningCode !== null
       ? 'rounded-lg border border-warn/40 bg-panel/70 p-2'
       : 'rounded-lg border border-line bg-panel/60 p-2';
@@ -131,7 +131,7 @@ function TargetCellEditor({
       </div>
 
       {!assessment.valid && assessment.errorCode && (
-        <div className="flex items-center gap-1 rounded bg-crit/20 px-1.5 py-0.5 text-[11px] font-medium text-crit">
+        <div className="flex items-center gap-1 rounded bg-crit-soft px-1.5 py-0.5 text-[11px] font-medium text-fg">
           <ShieldAlert className="h-3 w-3 shrink-0" />
           <span>{assessment.errorCode}</span>
         </div>
@@ -139,7 +139,7 @@ function TargetCellEditor({
 
       {assessment.valid && assessment.warningCode === 'codex_default_priority_model' && (
         <div
-          className="flex items-center gap-1 rounded bg-warn/15 px-1.5 py-0.5 text-[10px] text-warn"
+          className="flex items-center gap-1 rounded bg-warn-soft px-1.5 py-0.5 text-[10px] text-fg"
           title={t('routing.codexPriorityHint')}
         >
           <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -297,7 +297,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
         data-warning={orchAssessment.warningCode ?? undefined}
         className={`rounded-xl border p-4 ${
           !orchAssessment.valid
-            ? 'border-crit/80 bg-crit/10 ring-1 ring-crit/60'
+            ? 'border-crit/80 bg-crit-soft ring-1 ring-crit/60'
             : orchAssessment.warningCode !== null
               ? 'border-warn/40 bg-panel/50'
               : 'border-line bg-panel/50'
@@ -306,7 +306,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-fg">{t('routing.orchestratorTitle')}</h2>
           {!orchAssessment.valid && orchAssessment.errorCode && (
-            <span className="inline-flex items-center gap-1 rounded bg-crit/20 px-2 py-0.5 text-xs font-medium text-crit">
+            <span className="inline-flex items-center gap-1 rounded bg-crit-soft px-2 py-0.5 text-xs font-medium text-fg">
               <ShieldAlert className="h-3.5 w-3.5" />
               {orchAssessment.errorCode}
             </span>
@@ -314,7 +314,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
           {orchAssessment.valid &&
             orchAssessment.warningCode === 'codex_default_priority_model' && (
               <span
-                className="inline-flex items-center gap-1 rounded bg-warn/15 px-2 py-0.5 text-[11px] font-medium text-warn"
+                className="inline-flex items-center gap-1 rounded bg-warn-soft px-2 py-0.5 text-[11px] font-medium text-fg"
                 title={t('routing.codexPriorityHint')}
               >
                 <AlertTriangle className="h-3.5 w-3.5" />
@@ -411,7 +411,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
           <tbody className="divide-y divide-line/80">
             {/* N0 row (Script Registry, 0 LLM) */}
             <tr className="bg-ground/30">
-              <td className="px-3 py-2.5 font-code font-semibold text-ok">N0</td>
+              <td className="px-3 py-2.5 font-code font-semibold text-fg">N0</td>
               <td colSpan={3} className="px-3 py-2.5 text-muted">
                 {t('routing.n0Description')}
               </td>

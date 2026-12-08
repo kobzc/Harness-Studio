@@ -74,11 +74,11 @@ function formatAsOfTimestamp(asOf: string, locale: Locale): string {
 function getToneClasses(tone: BlockTone): string {
   switch (tone) {
     case 'warning':
-      return 'border-warn/40 bg-warn/10 text-warn';
+      return 'border-warn/40 bg-warn-soft text-fg';
     case 'error':
-      return 'border-crit/40 bg-crit/10 text-crit';
+      return 'border-crit/40 bg-crit-soft text-fg';
     case 'success':
-      return 'border-ok/40 bg-ok/10 text-ok';
+      return 'border-ok/40 bg-ok-soft text-fg';
     default:
       return 'border-line bg-ground/40 text-fg';
   }
@@ -87,11 +87,11 @@ function getToneClasses(tone: BlockTone): string {
 function getBadgeClasses(tone: BlockTone): string {
   switch (tone) {
     case 'warning':
-      return 'border-warn/40 bg-warn/10 text-warn';
+      return 'border-warn/40 bg-warn-soft text-fg';
     case 'error':
-      return 'border-crit/40 bg-crit/10 text-crit';
+      return 'border-crit/40 bg-crit-soft text-fg';
     case 'success':
-      return 'border-ok/40 bg-ok/10 text-ok';
+      return 'border-ok/40 bg-ok-soft text-fg';
     default:
       return 'border-line-strong bg-surface-2/80 text-fg';
   }
@@ -232,7 +232,7 @@ function renderListBlock(
                 type="button"
                 disabled={disabled}
                 onClick={() => onAskSuggestion?.(promptText)}
-                className="rounded-full border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent transition-colors hover:border-accent hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-full border border-accent/40 bg-accent-soft px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {item.label}
               </button>
@@ -289,7 +289,7 @@ function renderLinkBlock(data: unknown, setActiveView: (view: ViewId) => void) {
       <button
         type="button"
         onClick={() => setActiveView(targetView)}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong/80 bg-panel px-3 py-1.5 text-xs font-medium text-accent transition-colors hover:border-accent/60 hover:bg-accent/10 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong/80 bg-panel px-3 py-1.5 text-xs font-medium text-accent transition-colors hover:border-accent/60 hover:bg-accent-soft hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         <span>{payload.label}</span>
         <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -335,7 +335,7 @@ export function AnswerCard({ answer, locale, disabled = false, onAskSuggestion }
     >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line/80 pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full border border-ok/40 bg-ok/10 px-2.5 py-0.5 text-[11px] font-medium text-ok">
+          <span className="rounded-full border border-ok/40 bg-ok-soft px-2.5 py-0.5 text-[11px] font-medium text-fg">
             {t('chat.cardBadge')}
           </span>
           <span className="rounded-full border border-line-strong bg-surface-2/80 px-2 py-0.5 text-[11px] font-medium text-fg">

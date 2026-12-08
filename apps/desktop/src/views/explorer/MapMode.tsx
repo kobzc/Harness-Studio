@@ -71,7 +71,7 @@ export function MapMode({
               </span>
               <span className="flex items-center gap-1.5 font-code text-[11px]">
                 {changedCount > 0 && (
-                  <span className="rounded bg-warn/15 px-1.5 py-0.5 text-[10px] text-warn">
+                  <span className="rounded bg-warn-soft px-1.5 py-0.5 text-[10px] text-fg">
                     {changedCount}
                   </span>
                 )}
@@ -92,7 +92,7 @@ export function MapMode({
                       type="button"
                       onClick={() => onSelectFile(item.path)}
                       className={`flex w-full items-center justify-between gap-2 px-4 py-1.5 text-left text-xs transition ${
-                        isSelected ? 'bg-accent/15 text-fg' : 'text-fg hover:bg-hover'
+                        isSelected ? 'bg-accent-soft text-fg' : 'text-fg hover:bg-hover'
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-2">

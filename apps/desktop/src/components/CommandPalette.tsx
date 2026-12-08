@@ -72,10 +72,10 @@ export function CommandPalette() {
                       setActiveView(viewId);
                       setOpen(false);
                     }}
-                    className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent/20 aria-selected:text-accent"
+                    className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent-soft"
                   >
                     <span>{label}</span>
-                    <span className="font-code text-[11px] text-subtle">{viewId}</span>
+                    <span className="font-code text-[11px] text-muted">{viewId}</span>
                   </Command.Item>
                 );
               })}
@@ -91,7 +91,7 @@ export function CommandPalette() {
                   setOpen(false);
                   setSettingsOpen(true);
                 }}
-                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent/20 aria-selected:text-accent"
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent-soft"
               >
                 <Settings className="h-3.5 w-3.5" />
                 <span>{t('palette.openSettings')}</span>
@@ -102,7 +102,7 @@ export function CommandPalette() {
                   toggleSidebar();
                   setOpen(false);
                 }}
-                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent/20 aria-selected:text-accent"
+                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent-soft"
               >
                 <PanelLeft className="h-3.5 w-3.5" />
                 <span>{t('palette.toggleSidebar')}</span>

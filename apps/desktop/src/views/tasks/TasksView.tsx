@@ -247,7 +247,7 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
               onClick={() => setSelectedTaskId(null)}
               className={`w-full rounded-md border px-3 py-2 text-left text-xs transition ${
                 selectedTaskId === null
-                  ? 'border-accent/70 bg-accent/10 text-accent'
+                  ? 'border-accent/70 bg-accent-soft text-fg'
                   : 'border-line bg-ground/50 text-muted hover:border-line-strong hover:text-fg'
               }`}
             >
@@ -269,7 +269,7 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
                         onClick={() => setSelectedTaskId(task.id)}
                         className={`w-full rounded-md border p-2.5 text-left transition ${
                           selected
-                            ? 'border-accent/80 bg-accent/10'
+                            ? 'border-accent/80 bg-surface-2'
                             : 'border-line bg-ground/50 hover:border-line-strong'
                         }`}
                       >

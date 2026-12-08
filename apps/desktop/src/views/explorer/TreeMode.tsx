@@ -165,7 +165,7 @@ export function TreeMode({
         onClick={() => onSelectFile(node.path)}
         style={{ paddingLeft: `${paddingLeft + 16}px` }}
         className={`flex w-full items-center justify-between gap-2 py-1.5 pr-3 text-left text-xs transition ${
-          isSelected ? 'bg-accent/15 text-fg' : 'text-fg hover:bg-hover'
+          isSelected ? 'bg-accent-soft text-fg' : 'text-fg hover:bg-hover'
         }`}
       >
         <span className="flex min-w-0 items-center gap-1.5">

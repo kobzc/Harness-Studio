@@ -142,7 +142,7 @@ export function RoutingView() {
             <h1 className="text-xl font-semibold tracking-tight text-fg">{t('nav.routing')}</h1>
             <span
               data-testid="routing-version-badge"
-              className="rounded-full border border-info/40 bg-info/15 px-2.5 py-0.5 font-code text-xs font-semibold text-info"
+              className="rounded-full border border-info/40 bg-surface-2 px-2.5 py-0.5 font-code text-xs font-semibold text-info"
             >
               v{currentVersion}
             </span>
@@ -184,7 +184,7 @@ export function RoutingView() {
       {invalidCount > 0 && (
         <div
           role="alert"
-          className="flex items-center gap-2 rounded-lg border border-crit/50 bg-crit/10 px-3.5 py-2.5 text-xs text-crit"
+          className="flex items-center gap-2 rounded-lg border border-crit/50 bg-crit-soft px-3.5 py-2.5 text-xs text-fg"
         >
           <ShieldAlert className="h-4 w-4 shrink-0" />
           <span>
@@ -197,7 +197,7 @@ export function RoutingView() {
         <div
           role="alert"
           data-testid="routing-apply-error"
-          className="flex items-center gap-2 rounded-lg border border-crit/60 bg-crit/10 px-3.5 py-2.5 text-xs text-fg"
+          className="flex items-center gap-2 rounded-lg border border-crit/60 bg-crit-soft px-3.5 py-2.5 text-xs text-fg"
         >
           <ShieldAlert className="h-4 w-4 shrink-0 text-crit" />
           <span>{applyError}</span>
@@ -207,7 +207,7 @@ export function RoutingView() {
       {appliedBannerVersion !== null && !isDirty && !applyError && (
         <div
           data-testid="routing-apply-success"
-          className="flex items-center gap-2 rounded-lg border border-ok/40 bg-ok/10 px-3.5 py-2 text-xs text-ok"
+          className="flex items-center gap-2 rounded-lg border border-ok/40 bg-ok-soft px-3.5 py-2 text-xs text-fg"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>
