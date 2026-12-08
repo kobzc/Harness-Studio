@@ -10,7 +10,7 @@ import {
   subscribeCoreStatus,
 } from '../lib/core';
 import { isQuotaOrbMode, useUiStore } from '../store/ui';
-import { isThemeMode, isThemeName } from '../theme/theme';
+import { DEFAULT_THEME, isThemeMode, isThemeName } from '../theme/theme';
 
 /**
  * Follows the core status/notification events and hydrates the global preferences once the
@@ -124,11 +124,22 @@ export function useCoreBootstrap(): boolean {
         return;
       }
       const ui = useUiStore.getState();
-      if (themeRes.status === 'fulfilled' && isThemeMode(themeRes.value)) {
-        ui.setTheme(themeRes.value);
+      // The core is the source of truth. A key it never stored (fresh data dir) means the
+      // default, not the localStorage mirror: WebView storage outlives HARNESS_STUDIO_DATA_DIR,
+      // so the mirror may carry another install's choice (QA-F). A failed read keeps the mirror.
+      if (themeRes.status === 'fulfilled') {
+        if (isThemeMode(themeRes.value)) {
+          ui.setTheme(themeRes.value);
+        } else if (themeRes.value === null || themeRes.value === undefined) {
+          ui.setTheme(DEFAULT_THEME.mode);
+        }
       }
-      if (themeNameRes.status === 'fulfilled' && isThemeName(themeNameRes.value)) {
-        ui.setThemeName(themeNameRes.value);
+      if (themeNameRes.status === 'fulfilled') {
+        if (isThemeName(themeNameRes.value)) {
+          ui.setThemeName(themeNameRes.value);
+        } else if (themeNameRes.value === null || themeNameRes.value === undefined) {
+          ui.setThemeName(DEFAULT_THEME.name);
+        }
       }
       if (localeRes.status === 'fulfilled' && isLocale(localeRes.value)) {
         ui.setLocale(localeRes.value);

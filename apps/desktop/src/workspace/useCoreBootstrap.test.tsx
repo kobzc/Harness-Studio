@@ -4,6 +4,7 @@ import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type CoreStatus, setCoreTransport } from '../lib/core';
 import { useUiStore } from '../store/ui';
+import { installFakeCore } from './test-utils';
 import { useCoreBootstrap } from './useCoreBootstrap';
 
 /**
@@ -95,5 +96,55 @@ describe('useCoreBootstrap startup race (I2)', () => {
       await Promise.resolve();
     });
     await waitFor(() => expect(useUiStore.getState().coreStatus.state).toBe('crashed'));
+  });
+});
+
+describe('useCoreBootstrap first-run theme (QA-F)', () => {
+  beforeEach(() => {
+    setCoreTransport(null);
+    useUiStore.getState().reset();
+  });
+  afterEach(() => {
+    setCoreTransport(null);
+  });
+
+  it('a fresh data dir (no theme settings in the core) resets a stale localStorage mirror to the default system mode', async () => {
+    // WebView localStorage outlives HARNESS_STUDIO_DATA_DIR: main.tsx seeds the store from it.
+    useUiStore.setState({ theme: 'light', themeName: 'neon' });
+    installFakeCore({ settings: {} });
+
+    const { result } = renderHook(() => useCoreBootstrap(), { wrapper });
+
+    await waitFor(() => expect(result.current).toBe(true));
+    expect(useUiStore.getState().theme).toBe('system');
+    expect(useUiStore.getState().themeName).toBe('midnight');
+  });
+
+  it('a saved theme in the core still wins over the default', async () => {
+    useUiStore.setState({ theme: 'system', themeName: 'midnight' });
+    installFakeCore({ settings: { theme: 'light', theme_name: 'violet' } });
+
+    const { result } = renderHook(() => useCoreBootstrap(), { wrapper });
+
+    await waitFor(() => expect(result.current).toBe(true));
+    expect(useUiStore.getState().theme).toBe('light');
+    expect(useUiStore.getState().themeName).toBe('violet');
+  });
+
+  it('an unreadable theme setting keeps the mirrored preference (an outage is not a first run)', async () => {
+    useUiStore.setState({ theme: 'light', themeName: 'neon' });
+    installFakeCore({
+      handlers: {
+        'settings.get': () => {
+          throw new Error('core busy');
+        },
+      },
+    });
+
+    const { result } = renderHook(() => useCoreBootstrap(), { wrapper });
+
+    await waitFor(() => expect(result.current).toBe(true));
+    expect(useUiStore.getState().theme).toBe('light');
+    expect(useUiStore.getState().themeName).toBe('neon');
   });
 });
