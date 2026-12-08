@@ -245,6 +245,7 @@ export const ptBR: Record<MessageKey, string> = {
   'fsErrors.E_PATH_ESCAPES': 'O caminho {path} fica fora do projeto.',
   'fsErrors.E_NOT_REGISTERED': 'Esta pasta não é um projeto cadastrado.',
   'fsErrors.E_RESERVED_NAME': 'O nome {path} é reservado e não pode ser usado.',
+  'fsErrors.E_PROTECTED_PATH': '{path} fica dentro de uma pasta .git e não pode ser editado aqui.',
   'fsErrors.E_INVALID_NAME': 'O nome {path} não é válido no Windows.',
   'fsErrors.E_TOO_LARGE': '{path} passa do limite de edição de 2 MiB.',
   'fsErrors.E_CONFLICT': '{path} mudou no disco desde que foi aberto.',

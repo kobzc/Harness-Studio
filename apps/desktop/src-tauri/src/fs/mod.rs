@@ -73,6 +73,8 @@ pub enum FsError {
     NotRegistered(String),
     #[error("reserved name in path: {0}")]
     ReservedName(String),
+    #[error("path is protected from editing: {0}")]
+    ProtectedPath(String),
     #[error("invalid name in path: {0}")]
     InvalidName(String),
     #[error("file is larger than {limit} bytes: {path}")]
@@ -120,6 +122,7 @@ impl From<FsError> for FsCommandError {
             FsError::PathEscapes(path) => ("E_PATH_ESCAPES", Some(path)),
             FsError::NotRegistered(path) => ("E_NOT_REGISTERED", Some(path)),
             FsError::ReservedName(path) => ("E_RESERVED_NAME", Some(path)),
+            FsError::ProtectedPath(path) => ("E_PROTECTED_PATH", Some(path)),
             FsError::InvalidName(path) => ("E_INVALID_NAME", Some(path)),
             FsError::TooLarge { path, .. } => ("E_TOO_LARGE", Some(path)),
             FsError::Conflict(path) => ("E_CONFLICT", Some(path)),

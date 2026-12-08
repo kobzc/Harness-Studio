@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FsError, fsReadFile, fsWriteFile, setFsTransport, toFsError } from './fs';
+import { en } from '../i18n/locales/en';
+import { es } from '../i18n/locales/es';
+import { ptBR } from '../i18n/locales/pt-BR';
+import { FS_ERROR_CODES, FsError, fsReadFile, fsWriteFile, setFsTransport, toFsError } from './fs';
 
 describe('fs IPC errors', () => {
   afterEach(() => {
@@ -10,6 +13,17 @@ describe('fs IPC errors', () => {
     const conflict = toFsError({ code: 'E_CONFLICT', path: 'a.md', detail: 'changed' });
     expect(conflict).toBeInstanceOf(FsError);
     expect(conflict).toMatchObject({ code: 'E_CONFLICT', path: 'a.md', detail: 'changed' });
+
+    // Writes into `.git` (also via 8.3 names or links) have their own code.
+    expect(toFsError({ code: 'E_PROTECTED_PATH', path: 'GIT~1/config' })).toMatchObject({
+      code: 'E_PROTECTED_PATH',
+      path: 'GIT~1/config',
+    });
+    for (const catalog of [en, ptBR, es]) {
+      for (const code of FS_ERROR_CODES) {
+        expect(catalog[`fsErrors.${code}` as keyof typeof catalog]).toBeTruthy();
+      }
+    }
 
     expect(toFsError({ code: 'E_SOMETHING_NEW' }).code).toBe('E_IO');
     expect(toFsError('fs_read_file task failed')).toMatchObject({

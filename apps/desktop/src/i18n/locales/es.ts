@@ -248,6 +248,7 @@ export const es: Record<MessageKey, string> = {
   'fsErrors.E_PATH_ESCAPES': 'La ruta {path} está fuera del proyecto.',
   'fsErrors.E_NOT_REGISTERED': 'Esta carpeta no es un proyecto registrado.',
   'fsErrors.E_RESERVED_NAME': 'El nombre {path} está reservado y no se puede usar.',
+  'fsErrors.E_PROTECTED_PATH': '{path} está dentro de una carpeta .git y no se puede editar aquí.',
   'fsErrors.E_INVALID_NAME': 'El nombre {path} no es válido en Windows.',
   'fsErrors.E_TOO_LARGE': '{path} supera el límite de edición de 2 MiB.',
   'fsErrors.E_CONFLICT': '{path} cambió en el disco desde que se abrió.',

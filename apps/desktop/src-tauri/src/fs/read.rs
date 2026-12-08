@@ -93,6 +93,8 @@ fn validate_and_normalize_relative_path(rel_path: &str) -> Result<PathBuf, FsErr
 /// A project-relative path resolved inside its (canonical) project root.
 #[derive(Debug)]
 pub(crate) struct ScopedPath {
+    /// Canonical project root.
+    pub root: PathBuf,
     /// Forward-slash relative path, as shown to the UI.
     pub rel: String,
     /// Canonical target when it exists (always inside the root).
@@ -131,6 +133,7 @@ pub(crate) fn resolve_within_root(root: &Path, rel_path: &str) -> Result<ScopedP
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| canonical_root.clone());
             Ok(ScopedPath {
+                root: canonical_root,
                 rel: normalized_rel,
                 existing: Some(target),
                 parent,
@@ -153,6 +156,7 @@ pub(crate) fn resolve_within_root(root: &Path, rel_path: &str) -> Result<ScopedP
                 return Err(FsError::NotFound(normalized_rel));
             }
             Ok(ScopedPath {
+                root: canonical_root,
                 rel: normalized_rel,
                 existing: None,
                 parent,
