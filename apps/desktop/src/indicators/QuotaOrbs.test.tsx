@@ -11,17 +11,10 @@ import { useUiStore } from '../store/ui';
 import { type FakeCore, installFakeCore, renderWithQuery, rpcError } from '../workspace/test-utils';
 import { useCoreBootstrap } from '../workspace/useCoreBootstrap';
 import { quotaWindow } from './fixtures';
-import { PaneQuotaOrb } from './PaneQuotaOrb';
-import type { QuotaPlacement } from './placement';
 import { QuotaOrbs } from './QuotaOrbs';
 import { useQuotaFaultStore } from './quotaFault';
 
 const HOUR = 3_600_000;
-const ALL_TOP: Record<ProviderId, QuotaPlacement> = {
-  codex: { kind: 'top' },
-  antigravity: { kind: 'top' },
-  claude: { kind: 'top' },
-};
 
 const unavailable = (providerId: ProviderId, reason: string | null): QuotaWindow =>
   quotaWindow({
@@ -45,7 +38,7 @@ function setup(windows: QuotaWindow[], handlers: Parameters<typeof installFakeCo
 /** The orbs plus the shell's core bootstrap (notifications and saved preferences). */
 function BootstrappedOrbs() {
   useCoreBootstrap();
-  return <QuotaOrbs placement={ALL_TOP} />;
+  return <QuotaOrbs />;
 }
 
 async function orb(provider: ProviderId, state?: string) {
@@ -75,7 +68,7 @@ describe('QuotaOrbs', () => {
     [0.19, 'critical', true],
   ] as const)('observed at %s remaining is %s (pulse: %s)', async (remaining, level, pulse) => {
     setup([quotaWindow({ remainingFraction: remaining, usedPct: null })]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     const el = await orb('codex', 'observed');
     expect(el.dataset.level).toBe(level);
     expect(el.classList.contains('hs-orb-low')).toBe(pulse);
@@ -86,7 +79,7 @@ describe('QuotaOrbs', () => {
 
   it('draws the arc with the remaining fraction', async () => {
     setup([quotaWindow({ remainingFraction: 0.5, usedPct: null })]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     const el = await orb('codex', 'observed');
     const arc = within(el).getByTestId('orb-arc');
     const [filled, total] = (arc.getAttribute('stroke-dasharray') ?? '').split(' ').map(Number);
@@ -96,7 +89,7 @@ describe('QuotaOrbs', () => {
   it('unavailable shows a dashed hollow orb and the reason in the tooltip, never 0%', async () => {
     const user = userEvent.setup();
     setup([unavailable('codex', 'auth_required')]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     const el = await orb('codex', 'unavailable');
     expect(el.querySelector('circle[stroke-dasharray]')).not.toBeNull();
     expect(within(el).queryByTestId('orb-arc')).toBeNull();
@@ -109,7 +102,7 @@ describe('QuotaOrbs', () => {
   it('shows an unknown reason code raw, as a detail', async () => {
     const user = userEvent.setup();
     setup([unavailable('codex', 'weird_new_reason')]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     await orb('codex', 'unavailable');
     const tip = await openTooltip(user, 'codex');
     expect(tip.textContent).toContain('Detalhe: weird_new_reason');
@@ -128,7 +121,7 @@ describe('QuotaOrbs', () => {
         reason: 'plan_window_not_applicable',
       }),
     ]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     const el = await orb('antigravity', 'not_applicable');
     expect(el.getAttribute('aria-label')).toContain('não aplicável');
     const tip = await openTooltip(user, 'antigravity');
@@ -139,7 +132,7 @@ describe('QuotaOrbs', () => {
   it('a harness without any window reads "sem leitura", not 0%', async () => {
     const user = userEvent.setup();
     setup([quotaWindow()]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     const el = await orb('claude', 'no_reading');
     expect(el.getAttribute('aria-label')).toBe('Claude Code: sem leitura de cota');
     const tip = await openTooltip(user, 'claude');
@@ -166,7 +159,7 @@ describe('QuotaOrbs', () => {
         readAt: new Date(now - 5 * 60_000).toISOString(),
       }),
     ]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     await orb('codex', 'observed');
     const tip = await openTooltip(user, 'codex');
     const fmt = createFormatters('pt-BR');
@@ -185,7 +178,7 @@ describe('QuotaOrbs', () => {
   it('opens on keyboard focus as a non-modal dialog and closes on Escape', async () => {
     const user = userEvent.setup();
     setup([quotaWindow()]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     const el = await orb('codex', 'observed');
     expect(el.getAttribute('aria-expanded')).toBe('false');
     expect(el.getAttribute('aria-describedby')).toBeTruthy();
@@ -202,7 +195,7 @@ describe('QuotaOrbs', () => {
   it('keyboard path: Enter pins the card, Tab reaches Atualizar, Escape returns focus to the orb', async () => {
     const user = userEvent.setup();
     const core = setup([quotaWindow()]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     const el = await orb('codex', 'observed');
     await act(async () => el.focus());
     await user.keyboard('{Enter}');
@@ -223,7 +216,7 @@ describe('QuotaOrbs', () => {
   it('a pinned card closes when focus moves out of it', async () => {
     const user = userEvent.setup();
     setup([quotaWindow()]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     const el = await orb('codex', 'observed');
     await act(async () => el.focus());
     await user.keyboard('{Enter}');
@@ -238,7 +231,7 @@ describe('QuotaOrbs', () => {
   it('mouse hover still opens the card without pinning it', async () => {
     const user = userEvent.setup();
     setup([quotaWindow()]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     await user.hover(await orb('codex', 'observed'));
     await screen.findByRole('dialog');
     await user.unhover(await orb('codex'));
@@ -252,7 +245,7 @@ describe('QuotaOrbs', () => {
         'quota.refresh': () => [quotaWindow({ remainingFraction: 0.1, usedPct: null })],
       },
     });
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     await orb('codex', 'observed');
     const tip = await openTooltip(user, 'codex');
     await user.click(within(tip).getByRole('button', { name: 'Atualizar' }));
@@ -269,7 +262,7 @@ describe('QuotaOrbs', () => {
         },
       },
     });
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     await orb('codex', 'observed');
     const tip = await openTooltip(user, 'codex');
     await user.click(within(tip).getByRole('button', { name: 'Atualizar' }));
@@ -304,24 +297,10 @@ describe('QuotaOrbs', () => {
     expect(core.calls('quota.list')).toHaveLength(1);
   });
 
-  it('a pane placement leaves a hollow marker with the Agent Dock tooltip', async () => {
-    const user = userEvent.setup();
-    setup([quotaWindow()]);
-    renderWithQuery(
-      <QuotaOrbs placement={{ ...ALL_TOP, claude: { kind: 'pane', paneId: 's1' } }} />,
-    );
-    const ghost = await orb('claude', 'ghost');
-    expect(ghost.getAttribute('aria-label')).toBe('Claude Code: cota exibida no Agent Dock');
-    expect(within(ghost).queryByTestId('orb-arc')).toBeNull();
-    const tip = await openTooltip(user, 'claude');
-    expect(tip.textContent).toContain('Cota exibida no Agent Dock');
-    expect((await orb('codex')).dataset.orbState).not.toBe('ghost');
-  });
-
   it('is compact by default, toggles to percent and persists quota_orb_mode', async () => {
     const user = userEvent.setup();
     const core = setup([quotaWindow({ remainingFraction: 0.62, usedPct: null })]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     const el = await orb('codex', 'observed');
     expect(el.textContent).toBe('');
     await user.click(screen.getByRole('button', { name: 'Mostrar círculos com percentual' }));
@@ -344,7 +323,7 @@ describe('QuotaOrbs', () => {
   it('clicking an orb opens the Insights tab', async () => {
     const user = userEvent.setup();
     setup([quotaWindow()]);
-    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    renderWithQuery(<QuotaOrbs />);
     await user.click(await orb('codex', 'observed'));
     expect(useLayoutStore.getState().editor.activeTabId).toBe('insights');
   });
@@ -355,24 +334,5 @@ describe('QuotaOrbs', () => {
     expect(css).toMatch(
       /prefers-reduced-motion: reduce\)\s*\{[^}]*\.hs-orb-low svg \.hs-orb-core[^}]*animation: none/,
     );
-  });
-});
-
-describe('PaneQuotaOrb', () => {
-  beforeEach(() => {
-    setCoreTransport(null);
-    useUiStore.getState().reset();
-    useLayoutStore.getState().reset();
-    useQuotaFaultStore.getState().clear();
-  });
-
-  it('shows the harness circle with the shared-quota note', async () => {
-    const user = userEvent.setup();
-    setup([quotaWindow({ providerId: 'claude', remainingFraction: 0.35, usedPct: null })]);
-    renderWithQuery(<PaneQuotaOrb provider="claude" />);
-    const el = await orb('claude', 'observed');
-    expect(el.dataset.level).toBe('attention');
-    const tip = await openTooltip(user, 'claude');
-    expect(tip.textContent).toContain('Cota compartilhada pelo harness');
   });
 });

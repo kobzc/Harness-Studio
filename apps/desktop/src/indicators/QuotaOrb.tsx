@@ -1,5 +1,5 @@
 import type { ProviderId, QuotaWindow } from '@hs/protocol';
-import { type ReactNode, useEffect, useId } from 'react';
+import { useEffect, useId } from 'react';
 import { type MessageKey, type UseT, useT } from '../i18n';
 import { singletonTab, useLayoutStore } from '../store/layout';
 import { markFirstUsefulData } from './firstUsefulData';
@@ -89,26 +89,6 @@ export function Orb({
   );
 }
 
-/** Hollow marker for a harness whose orb currently lives in a pane header of the Agent Dock. */
-export function GhostOrb({ provider, size = 14 }: { provider: ProviderId; size?: number }) {
-  const center = size / 2;
-  const color = HARNESS_COLOR[provider];
-  return (
-    <svg width={size} height={size} aria-hidden="true">
-      <circle
-        cx={center}
-        cy={center}
-        r={size / 2 - 1}
-        fill="none"
-        stroke={color}
-        strokeWidth={1.2}
-        opacity={0.55}
-      />
-      <circle cx={center} cy={center} r={1.6} fill={color} opacity={0.55} />
-    </svg>
-  );
-}
-
 function orbLabel(
   provider: ProviderId,
   state: OrbState,
@@ -164,20 +144,12 @@ export interface QuotaOrbProps {
   size?: number;
   /** Circle plus the remaining 5 h percentage (an em dash when there is no reading). */
   showPercent?: boolean;
-  /** Note shown in the tooltip (e.g. "quota shared by the harness"). */
-  note?: ReactNode;
   /** Test seam: the windows to show instead of the cached `quota.list`. */
   windows?: readonly QuotaWindow[];
 }
 
 /** One harness's quota circle with its tooltip; clicking opens the Insights tab. */
-export function QuotaOrb({
-  provider,
-  size = 14,
-  showPercent = false,
-  note,
-  windows,
-}: QuotaOrbProps) {
+export function QuotaOrb({ provider, size = 14, showPercent = false, windows }: QuotaOrbProps) {
   const { t, fmt, locale } = useT();
   const quota = useQuota();
   const fault = useQuotaFault();
@@ -210,7 +182,6 @@ export function QuotaOrb({
           isRefreshing={isRefreshing}
           onRefresh={() => void refresh(provider)}
           onOpenInsights={() => openTab(singletonTab('insights'))}
-          note={note}
         />
       }
     >

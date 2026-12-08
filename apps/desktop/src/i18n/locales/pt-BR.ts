@@ -444,11 +444,6 @@ export const ptBR: Record<MessageKey, string> = {
   'indicators.quota.orbLabelNoReading': '{harness}: sem leitura de cota',
   'indicators.quota.orbLabelNotApplicable': '{harness}: cota não aplicável',
   'indicators.quota.orbLabelError': '{harness}: falha na leitura de cota',
-  'indicators.quota.ghostLabel': '{harness}: cota exibida no Agent Dock',
-  'indicators.quota.ghostTooltip': 'Cota exibida no Agent Dock',
-  'indicators.quota.ghostNote':
-    'Exibida no cabeçalho do painel no Agent Dock. Volta para cá quando o painel for fechado ou ocultado.',
-  'indicators.quota.sharedByHarness': 'Cota compartilhada pelo harness',
   'indicators.quota.paneOrbLabel': 'Cota do harness. {summary}',
   'indicators.quota.noReading': 'Sem leitura',
   'indicators.quota.noReadingBody': 'Ainda não há leitura de cota para este harness.',
@@ -527,7 +522,6 @@ export const ptBR: Record<MessageKey, string> = {
   'workspace.dock.pane.closeNote': 'Fechar o painel não interrompe a sessão.',
   'workspace.dock.pane.menu': 'Mais ações do painel',
   'workspace.dock.pane.resize': 'Redimensionar painéis',
-  'workspace.dock.pane.metrics': 'Cota do harness e contexto da sessão',
   'workspace.dock.pane.session': 'Sessão {harness}',
   'workspace.status.mode.direct': 'Direto',
   'workspace.status.mode.orchestrator': 'Orquestrador',
@@ -592,7 +586,7 @@ export const ptBR: Record<MessageKey, string> = {
   'settings.orbMode.compact': 'Só círculos',
   'settings.orbMode.percent': 'Com percentual',
   'settings.orbMode.hint':
-    'Ficam ao lado da marca. Quando um painel do harness está visível no Agent Dock, o círculo passa para o cabeçalho desse painel.',
+    'Os círculos ficam ao lado da marca e mostram a cota compartilhada da conta do provedor.',
   'settings.billing.label': 'Cobrança adicional',
   'settings.billing.off': 'Bloqueada (padrão)',
   'settings.billing.on': 'Permitida',

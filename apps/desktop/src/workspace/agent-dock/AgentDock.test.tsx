@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { QuotaOrbs } from '../../indicators/QuotaOrbs';
@@ -66,12 +66,12 @@ describe('Agent Dock: honest empty state', () => {
 describe('Agent Dock: session pane header (test-only pane)', () => {
   beforeEach(() => {});
 
-  it('shows the harness title, its quota orb and a context ring that reads "sem leitura"', async () => {
+  it('shows the harness title and a context ring that reads "sem leitura"', () => {
     setup();
     openSession('s1', 'claude');
     const header = within(pane('s1'));
     expect(header.getByText('Claude Code')).toBeInTheDocument();
-    expect(await header.findByTestId('quota-orb-claude')).toBeInTheDocument();
+    expect(header.queryByTestId('quota-orb-claude')).toBeNull();
     const ring = header.getByTestId('context-ring');
     expect(ring).toHaveAttribute('data-context-state', 'no_reading');
     expect(ring).toHaveTextContent('sem leitura');
@@ -203,96 +203,34 @@ describe('Agent Dock: reordering', () => {
   });
 });
 
-describe('Quota placement wiring', () => {
-  const orbs = () => screen.getByRole('group', { name: 'Indicadores de cota' });
-
-  it('keeps every orb at the top when there is no session pane (production state)', async () => {
+describe('global quota indicators', () => {
+  it('keeps all three circles next to the brand while dock panes change', () => {
     setup(
       <>
         <QuotaOrbs />
         <AgentDock />
       </>,
     );
-    act(() => layout().moveDispatcher('dock'));
-    for (const provider of ['codex', 'antigravity', 'claude']) {
-      expect(within(orbs()).getByTestId(`quota-orb-${provider}`)).not.toHaveAttribute(
-        'data-orb-state',
-        'ghost',
-      );
-    }
-  });
+    const group = screen.getByRole('group', { name: 'Indicadores de cota' });
+    const providers = ['codex', 'antigravity', 'claude'];
+    const circles = providers.map((provider) => within(group).getByTestId(`quota-orb-${provider}`));
 
-  it('a session pane takes its harness orb: ghost marker at the top, real orb in the pane header', async () => {
-    setup(
-      <>
-        <QuotaOrbs />
-        <AgentDock />
-      </>,
-    );
-    openSession('s1', 'claude');
-    await waitFor(() =>
-      expect(within(orbs()).getByTestId('quota-orb-claude')).toHaveAttribute(
-        'data-orb-state',
-        'ghost',
-      ),
-    );
-    expect(within(orbs()).getByTestId('quota-orb-codex')).not.toHaveAttribute(
-      'data-orb-state',
-      'ghost',
-    );
-    expect(within(pane('s1')).getByTestId('quota-orb-claude')).not.toHaveAttribute(
-      'data-orb-state',
-      'ghost',
-    );
-  });
-
-  it('collapsing the pane keeps the orb in its header; hiding the dock or closing the pane sends it home', async () => {
-    setup(
-      <>
-        <QuotaOrbs />
-        <AgentDock />
-      </>,
-    );
-    openSession('s1', 'claude');
-    act(() => layout().togglePaneCollapsed('s1'));
-    expect(within(orbs()).getByTestId('quota-orb-claude')).toHaveAttribute(
-      'data-orb-state',
-      'ghost',
-    );
-    act(() => layout().setDockVisible(false));
-    expect(within(orbs()).getByTestId('quota-orb-claude')).not.toHaveAttribute(
-      'data-orb-state',
-      'ghost',
-    );
-    act(() => layout().setDockVisible(true));
-    expect(within(orbs()).getByTestId('quota-orb-claude')).toHaveAttribute(
-      'data-orb-state',
-      'ghost',
-    );
-    act(() => layout().closePane('s1'));
-    expect(within(orbs()).getByTestId('quota-orb-claude')).not.toHaveAttribute(
-      'data-orb-state',
-      'ghost',
-    );
-  });
-
-  it('maximizing another pane sends the hidden pane harness orb home', () => {
-    setup(
-      <>
-        <QuotaOrbs />
-        <AgentDock />
-      </>,
-    );
+    const expectSameCircles = () => {
+      for (const [index, provider] of providers.entries()) {
+        expect(screen.getAllByTestId(`quota-orb-${provider}`)).toEqual([circles[index]]);
+        expect(circles[index]).not.toHaveAttribute('data-orb-state', 'ghost');
+      }
+    };
     openSession('s1', 'claude');
     openSession('s2', 'codex');
+    expectSameCircles();
+    expect(within(pane('s1')).getByTestId('context-ring')).toBeInTheDocument();
+    act(() => layout().togglePaneCollapsed('s1'));
     act(() => layout().toggleMaximizePane('s2'));
-    expect(within(orbs()).getByTestId('quota-orb-claude')).not.toHaveAttribute(
-      'data-orb-state',
-      'ghost',
-    );
-    expect(within(orbs()).getByTestId('quota-orb-codex')).toHaveAttribute(
-      'data-orb-state',
-      'ghost',
-    );
+    act(() => layout().setDockVisible(false));
+    expectSameCircles();
+    act(() => layout().setDockVisible(true));
+    act(() => layout().closePane('s1'));
+    expectSameCircles();
   });
 });

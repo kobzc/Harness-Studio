@@ -10,7 +10,6 @@ import { type DragEvent, type KeyboardEvent, type ReactNode, useLayoutEffect, us
 import { useT } from '../../i18n';
 import { ContextRing } from '../../indicators/ContextRing';
 import { formatProviderName } from '../../indicators/formatQuota';
-import { PaneQuotaOrb } from '../../indicators/PaneQuotaOrb';
 import { HARNESS_COLOR } from '../../indicators/QuotaOrb';
 import { type DockPaneState, useLayoutStore } from '../../store/layout';
 import { PaneMenu } from './PaneMenu';
@@ -149,16 +148,7 @@ export function DockPane({ pane, index, total, maximized, children }: DockPanePr
           {title}
         </span>
         {isSession && pane.provider !== null && (
-          // biome-ignore lint/a11y/useSemanticElements: a labelled group of two indicators, not a form control set
-          <span
-            role="group"
-            aria-label={t('workspace.dock.pane.metrics')}
-            className="flex shrink-0 items-center gap-1.5"
-          >
-            <PaneQuotaOrb provider={pane.provider} />
-            {/* No session telemetry exists in this phase: both values are unknown, never 0. */}
-            <ContextRing usedTokens={null} windowTokens={null} size={16} />
-          </span>
+          <ContextRing usedTokens={null} windowTokens={null} size={16} />
         )}
         <button
           type="button"

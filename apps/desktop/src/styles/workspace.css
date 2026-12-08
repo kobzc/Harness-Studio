@@ -104,10 +104,6 @@
     overflow: visible;
   }
 
-  .hs-orb-ghost {
-    color: var(--subtle);
-  }
-
   /* Below 20% remaining the circle pulses; reduced motion turns the pulse off entirely. */
   .hs-orb-low svg .hs-orb-core {
     animation: hs-breathe 2.4s ease-in-out infinite;

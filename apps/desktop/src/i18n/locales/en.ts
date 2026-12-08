@@ -440,11 +440,6 @@ export const en = {
   'indicators.quota.orbLabelNoReading': '{harness}: no quota reading',
   'indicators.quota.orbLabelNotApplicable': '{harness}: quota not applicable',
   'indicators.quota.orbLabelError': '{harness}: quota reading failed',
-  'indicators.quota.ghostLabel': '{harness}: quota shown in the Agent Dock',
-  'indicators.quota.ghostTooltip': 'Quota shown in the Agent Dock',
-  'indicators.quota.ghostNote':
-    'Shown in the Agent Dock pane header. It returns here when the pane is closed or hidden.',
-  'indicators.quota.sharedByHarness': 'Quota shared by the harness',
   'indicators.quota.paneOrbLabel': 'Harness quota. {summary}',
   'indicators.quota.noReading': 'No reading',
   'indicators.quota.noReadingBody': 'No quota reading for this harness yet.',
@@ -522,7 +517,6 @@ export const en = {
   'workspace.dock.pane.closeNote': 'Closing a pane does not interrupt the session.',
   'workspace.dock.pane.menu': 'More pane actions',
   'workspace.dock.pane.resize': 'Resize panes',
-  'workspace.dock.pane.metrics': 'Harness quota and session context',
   'workspace.dock.pane.session': 'Session {harness}',
   'workspace.status.mode.direct': 'Direct',
   'workspace.status.mode.orchestrator': 'Orchestrator',
@@ -586,7 +580,7 @@ export const en = {
   'settings.orbMode.compact': 'Circles only',
   'settings.orbMode.percent': 'With percentage',
   'settings.orbMode.hint':
-    'They sit next to the brand. When a harness pane is visible in the Agent Dock, its circle moves to that pane header.',
+    'The circles stay beside the brand and show the quota shared by the provider account.',
   'settings.billing.label': 'Additional billing',
   'settings.billing.off': 'Blocked (default)',
   'settings.billing.on': 'Allowed',

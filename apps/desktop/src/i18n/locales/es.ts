@@ -447,11 +447,6 @@ export const es: Record<MessageKey, string> = {
   'indicators.quota.orbLabelNoReading': '{harness}: sin lectura de cuota',
   'indicators.quota.orbLabelNotApplicable': '{harness}: cuota no aplicable',
   'indicators.quota.orbLabelError': '{harness}: falló la lectura de cuota',
-  'indicators.quota.ghostLabel': '{harness}: cuota mostrada en el Agent Dock',
-  'indicators.quota.ghostTooltip': 'Cuota mostrada en el Agent Dock',
-  'indicators.quota.ghostNote':
-    'Se muestra en el encabezado del panel del Agent Dock. Vuelve aquí al cerrar u ocultar el panel.',
-  'indicators.quota.sharedByHarness': 'Cuota compartida por el harness',
   'indicators.quota.paneOrbLabel': 'Cuota del harness. {summary}',
   'indicators.quota.noReading': 'Sin lectura',
   'indicators.quota.noReadingBody': 'Aún no hay lectura de cuota para este harness.',
@@ -531,7 +526,6 @@ export const es: Record<MessageKey, string> = {
   'workspace.dock.pane.closeNote': 'Cerrar el panel no interrumpe la sesión.',
   'workspace.dock.pane.menu': 'Más acciones del panel',
   'workspace.dock.pane.resize': 'Redimensionar paneles',
-  'workspace.dock.pane.metrics': 'Cuota del harness y contexto de la sesión',
   'workspace.dock.pane.session': 'Sesión {harness}',
   'workspace.status.mode.direct': 'Directo',
   'workspace.status.mode.orchestrator': 'Orquestador',
@@ -596,7 +590,7 @@ export const es: Record<MessageKey, string> = {
   'settings.orbMode.compact': 'Solo círculos',
   'settings.orbMode.percent': 'Con porcentaje',
   'settings.orbMode.hint':
-    'Están junto a la marca. Cuando un panel del harness es visible en el Agent Dock, el círculo pasa al encabezado de ese panel.',
+    'Los círculos permanecen junto a la marca y muestran la cuota compartida de la cuenta del proveedor.',
   'settings.billing.label': 'Facturación adicional',
   'settings.billing.off': 'Bloqueada (por defecto)',
   'settings.billing.on': 'Permitida',

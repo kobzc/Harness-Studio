@@ -1,6 +1,5 @@
 import type { ProviderId, QuotaWindow } from '@hs/protocol';
 import { RefreshCw } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { type UseT, useT } from '../i18n';
 import {
   formatBucketLabel,
@@ -22,8 +21,6 @@ export interface QuotaTooltipProps {
   isRefreshing: boolean;
   onRefresh: () => void;
   onOpenInsights?: () => void;
-  /** Extra line under the header (ghost marker note, "shared by the harness"). */
-  note?: ReactNode;
   now?: Date | number | string;
 }
 
@@ -97,7 +94,6 @@ export function QuotaTooltip({
   isRefreshing,
   onRefresh,
   onOpenInsights,
-  note,
   now,
 }: QuotaTooltipProps) {
   const { t, locale } = useT();
@@ -140,7 +136,6 @@ export function QuotaTooltip({
           </button>
         )}
       </div>
-      {note && <p className="rounded bg-hover px-2 py-1 text-muted">{note}</p>}
       {fault && (
         <p role="alert" className="rounded border border-crit/40 bg-crit-soft px-2 py-1 text-fg">
           {fault === 'scheduler_unavailable'
