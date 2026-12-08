@@ -328,4 +328,72 @@ describe('Explorer side bar and file editor', () => {
     expect(viewB.state.doc.toString()).toBe('bee\nmine\n');
     expect(fs.calls('fs_watch_project')).toEqual([{ rootPath: PROJECT_A.rootPath }]);
   });
+
+  async function dirtyAndChangedOnDisk() {
+    ({ fs } = await renderShell({ 'src/b.ts': 'bee\n' }));
+    act(() => layout().openTab(fileTab('src/b.ts')));
+    const view = await editorOf('file:src/b.ts');
+    type(view, 'mine\n');
+    fs.externalWrite('src/b.ts', 'bee external\n');
+    act(() => fs.emitChange(['src/b.ts']));
+    const banner = await within(panel('file:src/b.ts')).findByRole('alert');
+    return { view, banner };
+  }
+
+  it('the disk-changed banner Sobrescrever goes through the conflict confirmation (I3)', async () => {
+    const { view, banner } = await dirtyAndChangedOnDisk();
+    const writesBefore = fs.calls('fs_write_file').length;
+
+    await userEvent.click(within(banner).getByRole('button', { name: 'Sobrescrever' }));
+    let dialog = await screen.findByRole('alertdialog', { name: 'O arquivo mudou no disco' });
+    expect(fs.calls('fs_write_file')).toHaveLength(writesBefore);
+    expect(fs.files.get('src/b.ts')?.content).toBe('bee external\n');
+
+    // Cancelar: nothing written, the banner is back.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    const again = await within(panel('file:src/b.ts')).findByRole('alert');
+    expect(fs.files.get('src/b.ts')?.content).toBe('bee external\n');
+
+    await userEvent.click(within(again).getByRole('button', { name: 'Sobrescrever' }));
+    dialog = await screen.findByRole('alertdialog', { name: 'O arquivo mudou no disco' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Sobrescrever' }));
+    await waitFor(() => expect(fs.files.get('src/b.ts')?.content).toBe('bee\nmine\n'));
+    expect(view.state.doc.toString()).toBe('bee\nmine\n');
+  });
+
+  it('Comparar shows disk vs unsaved text side by side, read-only, and closes back to the editor (I3)', async () => {
+    const { banner } = await dirtyAndChangedOnDisk();
+
+    await userEvent.click(within(banner).getByRole('button', { name: 'Comparar' }));
+    const compare = await within(panel('file:src/b.ts')).findByTestId('disk-compare');
+    await waitFor(() => expect(compare.querySelectorAll('.cm-editor')).toHaveLength(2));
+    const [disk, mine] = [...compare.querySelectorAll<HTMLElement>('.cm-editor')].map((node) =>
+      EditorView.findFromDOM(node)?.state.doc.toString(),
+    );
+    expect(disk).toBe('bee external\n');
+    expect(mine).toBe('bee\nmine\n');
+    expect(compare).toHaveTextContent('No disco');
+    expect(compare).toHaveTextContent('Suas alterações (não salvas)');
+    expect(fs.calls('fs_write_file')).toHaveLength(0);
+
+    await userEvent.click(within(compare).getByRole('button', { name: 'Fechar comparação' }));
+    expect(within(panel('file:src/b.ts')).queryByTestId('disk-compare')).not.toBeInTheDocument();
+    expect((await editorOf('file:src/b.ts')).state.doc.toString()).toBe('bee\nmine\n');
+  });
+
+  it('the save-conflict dialog also offers Comparar', async () => {
+    ({ fs } = await renderShell({ 'src/a.ts': 'one\n' }));
+    act(() => layout().openTab(fileTab('src/a.ts')));
+    type(await editorOf('file:src/a.ts'), 'mine\n');
+    fs.externalWrite('src/a.ts', 'theirs\n');
+    pressCtrl('s');
+    const dialog = await screen.findByRole('alertdialog', { name: 'O arquivo mudou no disco' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Comparar' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(await within(panel('file:src/a.ts')).findByTestId('disk-compare')).toBeInTheDocument();
+    // The banner keeps Recarregar / Sobrescrever reachable while comparing.
+    const banner = within(panel('file:src/a.ts')).getByRole('alert');
+    expect(within(banner).getByRole('button', { name: 'Sobrescrever' })).toBeInTheDocument();
+  });
 });

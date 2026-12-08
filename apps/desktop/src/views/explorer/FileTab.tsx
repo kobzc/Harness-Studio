@@ -1,18 +1,21 @@
 import { AlertTriangle } from 'lucide-react';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useT } from '../../i18n';
 import { useActiveProject } from '../../lib/projects';
 import {
   bufferKey,
+  compareInsteadOfResolving,
   dismissConflict,
   openBuffer,
   overwriteWithMine,
   reloadFromDisk,
+  requestOverwrite,
   setBufferContent,
   useEditorBuffers,
 } from '../../store/editorBuffers';
 import type { TabRef } from '../../store/layout';
+import { DiskCompare } from './DiskCompare';
 import { FileViewer } from './FileViewer';
 import { fsErrorText } from './fsErrorText';
 
@@ -35,6 +38,15 @@ export function FileTab({ tab }: { tab: TabRef }) {
   }, [rootPath, path]);
 
   const onChange = useCallback((content: string) => setBufferContent(key, content), [key]);
+  const [comparing, setComparing] = useState(false);
+  // The comparison only makes sense while the disk and the buffer disagree: reloading or
+  // overwriting (or another file) ends it.
+  const changedOnDisk = buffer?.changedOnDisk ?? false;
+  useEffect(() => {
+    if (!changedOnDisk) {
+      setComparing(false);
+    }
+  }, [changedOnDisk]);
 
   if (!rootPath) {
     return (
@@ -53,14 +65,19 @@ export function FileTab({ tab }: { tab: TabRef }) {
         >
           <AlertTriangle className="size-3.5 shrink-0 text-warn" aria-hidden="true" />
           <span className="flex-1">{t('editor.changedOnDisk')}</span>
+          <button
+            type="button"
+            onClick={() => setComparing(true)}
+            aria-pressed={comparing}
+            className={BANNER_BUTTON}
+          >
+            {t('editor.compare.action')}
+          </button>
           <button type="button" onClick={() => void reloadFromDisk(key)} className={BANNER_BUTTON}>
             {t('editor.conflict.reload')}
           </button>
-          <button
-            type="button"
-            onClick={() => void overwriteWithMine(key)}
-            className={BANNER_BUTTON}
-          >
+          {/* Same confirmation as a save conflict: never overwrites with one click (I3). */}
+          <button type="button" onClick={() => requestOverwrite(key)} className={BANNER_BUTTON}>
             {t('editor.conflict.overwrite')}
           </button>
         </div>
@@ -74,7 +91,16 @@ export function FileTab({ tab }: { tab: TabRef }) {
         </div>
       )}
       <div className="min-h-0 flex-1">
-        <FileViewer path={path} rootPath={rootPath} buffer={buffer} onChange={onChange} />
+        {comparing && buffer ? (
+          <DiskCompare
+            bufferKey={key}
+            path={path}
+            mine={buffer.content}
+            onClose={() => setComparing(false)}
+          />
+        ) : (
+          <FileViewer path={path} rootPath={rootPath} buffer={buffer} onChange={onChange} />
+        )}
       </div>
       {buffer?.conflict && (
         <ConfirmDialog
@@ -82,6 +108,13 @@ export function FileTab({ tab }: { tab: TabRef }) {
           body={t('editor.conflict.body', { path })}
           onCancel={() => dismissConflict(key)}
           actions={[
+            {
+              label: t('editor.compare.action'),
+              onSelect: () => {
+                compareInsteadOfResolving(key);
+                setComparing(true);
+              },
+            },
             {
               label: t('editor.conflict.reload'),
               onSelect: () => void reloadFromDisk(key),

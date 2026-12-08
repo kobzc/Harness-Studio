@@ -256,6 +256,40 @@ export function dismissConflict(key: string): void {
 }
 
 /**
+ * The disk-changed banner's "Sobrescrever" never writes at once: it opens the same confirmation
+ * as a save conflict (I3).
+ */
+export function requestOverwrite(key: string): void {
+  patch(key, { conflict: true });
+}
+
+/**
+ * "Comparar" from the conflict dialog: closes the dialog but keeps the file flagged as changed on
+ * disk, so the banner (Recarregar / Sobrescrever) stays reachable while comparing.
+ */
+export function compareInsteadOfResolving(key: string): void {
+  patch(key, { conflict: false, changedOnDisk: true });
+}
+
+/** The file's current text on disk (LF), or `null` when it was deleted. Other failures throw. */
+export async function readDiskText(key: string): Promise<string | null> {
+  const buffer = getBuffer(key);
+  if (!buffer) {
+    return null;
+  }
+  try {
+    const result = await readForEditor(buffer.rootPath, buffer.relPath);
+    return toLf(result.content ?? '');
+  } catch (raw) {
+    const error = toFsError(raw);
+    if (error.code === 'E_NOT_FOUND') {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
  * Watcher (`fs://changed`): a clean buffer whose file changed reloads silently; a dirty one is
  * flagged "changed on disk". Events whose hash matches the buffer (e.g. our own save) are no-ops.
  */
