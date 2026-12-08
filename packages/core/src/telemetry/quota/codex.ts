@@ -192,16 +192,16 @@ async function parseCodexPayloadInternal(
     };
   }
 
-  let detectedPlan: PlanId = fallbackPlan;
+  let detectedPlan: PlanId | undefined;
   const windows: QuotaWindow[] = [];
 
   for (const { bucket, record } of bucketEntries) {
-    const plan = mapCodexPlanType(record.planType) ?? fallbackPlan;
-    if (detectedPlan === 'unknown' && plan !== 'unknown') {
-      detectedPlan = plan;
-    } else if (bucket === 'codex' && plan !== 'unknown') {
-      detectedPlan = plan;
-    }
+    const plan =
+      isPushDelta && !Object.hasOwn(record, 'planType')
+        ? fallbackPlan
+        : (mapCodexPlanType(record.planType) ?? 'unknown');
+    // The Codex bucket is sorted first when present.
+    detectedPlan ??= plan;
 
     const hasPrimaryKey = Object.hasOwn(record, 'primary') && record.primary !== undefined;
     const hasSecondaryKey = Object.hasOwn(record, 'secondary') && record.secondary !== undefined;
@@ -314,7 +314,7 @@ async function parseCodexPayloadInternal(
 
   return {
     providerId: 'codex',
-    plan: detectedPlan,
+    plan: detectedPlan ?? 'unknown',
     windows: applyLastValidToWindows(windows, lookupLastValid),
     fromCache: false,
     rawRef: null,

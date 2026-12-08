@@ -325,6 +325,24 @@ describe('telemetry/quota/scheduler', () => {
     peer.close();
   });
 
+  test('forgets the prior Codex plan after an explicitly unknown update', async () => {
+    const { repo } = createTestRepo();
+    const scheduler = new QuotaScheduler({
+      quotaRepo: repo,
+      readers: {},
+      planByProvider: { codex: 'codex:plus' },
+    });
+    const first = await scheduler.handleCodexNotification('account/rateLimits/updated', {
+      primary: { usedPercent: 10 },
+      planType: 'enterprise',
+    });
+    expect(first?.[0]?.plan).toBe('unknown');
+    const second = await scheduler.handleCodexNotification('account/rateLimits/updated', {
+      secondary: { usedPercent: 30 },
+    });
+    expect(second?.[0]?.plan).toBe('unknown');
+  });
+
   test('Claude stream rate_limit_event persists and emits quota.updated', async () => {
     const { repo, rawDir } = createTestRepo();
     const events: QuotaUpdatedPayload[] = [];

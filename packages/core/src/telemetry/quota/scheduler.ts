@@ -104,7 +104,7 @@ export class QuotaScheduler {
           lookupLastValid: this.lookupLastValidFromRepo,
         });
 
-        if (result.plan !== 'unknown') {
+        if (providerId === 'codex' || result.plan !== 'unknown') {
           this.planByProvider[providerId] = result.plan;
         }
 
@@ -133,9 +133,7 @@ export class QuotaScheduler {
       lookupLastValid: this.lookupLastValidFromRepo,
     });
 
-    if (parsed.plan !== 'unknown') {
-      this.planByProvider.codex = parsed.plan;
-    }
+    this.planByProvider.codex = parsed.plan;
 
     return this.persistAndEmit('codex', parsed.windows, false);
   }

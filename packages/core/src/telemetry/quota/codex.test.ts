@@ -132,6 +132,30 @@ describe('telemetry/quota/codex', () => {
     expect(result.windows.find((w) => w.window === '7d')?.usedPct).toBe(64);
   });
 
+  test.each([{ planType: 'enterprise' }, { planType: 'unknown' }, {}])(
+    'never borrows a previously observed plan for a complete read with %j',
+    async (planInfo) => {
+      const result = await parseCodexRateLimitsResponse(
+        { rateLimits: { ...planInfo, primary: { usedPercent: 18 } } },
+        { plan: 'codex:plus' },
+      );
+      expect(result.plan).toBe('unknown');
+      expect(result.windows.every((window) => window.plan === 'unknown')).toBe(true);
+    },
+  );
+
+  test('inherits the previous plan only when a delta omits the field', async () => {
+    const prior = { plan: 'codex:plus' as const };
+    const primary = { usedPercent: 18 };
+    const omitted = await parseCodexRateLimitsNotification({ primary }, prior);
+    const explicit = await parseCodexRateLimitsNotification(
+      { primary, planType: 'unknown' },
+      prior,
+    );
+    expect(omitted.plan).toBe('codex:plus');
+    expect(explicit.plan).toBe('unknown');
+  });
+
   test('Codex Pro marks 5h as not_applicable (usedPct: null) and keeps 7d observed', async () => {
     const reader = new CodexQuotaReader({
       fetchRateLimits: async () => ({
