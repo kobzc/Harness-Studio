@@ -121,6 +121,17 @@ export class ProjectsService {
   }
 
   /**
+   * Drops the project from `recent` (sets `last_opened_at` to NULL) and clears the active selection
+   * if it was active. Never deletes rows or files.
+   */
+  clearRecent(id: string): void {
+    if (!this.projectsRepo.clearOpened(id)) {
+      throw new ProjectServiceError('PROJECT_NOT_FOUND', `Project not found: ${id}`);
+    }
+    this.clearActiveIf(id);
+  }
+
+  /**
    * Removes only the registration row (never touches files). Refused with `E_PROJECT_IN_USE` while
    * tasks, runs, routing policies, verification runs or drafts still reference the project, so user
    * data is never cascade-deleted silently.
@@ -138,8 +149,11 @@ export class ProjectsService {
       );
     }
     this.projectsRepo.remove(id);
-    const activeId = this.settingsRepo.get<unknown>(ACTIVE_PROJECT_SETTING_KEY);
-    if (activeId === id) {
+    this.clearActiveIf(id);
+  }
+
+  private clearActiveIf(id: string): void {
+    if (this.settingsRepo.get<unknown>(ACTIVE_PROJECT_SETTING_KEY) === id) {
       this.settingsRepo.delete(ACTIVE_PROJECT_SETTING_KEY);
     }
   }

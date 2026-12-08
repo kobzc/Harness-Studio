@@ -196,4 +196,25 @@ describe('projects/service', () => {
       expect((err as ProjectServiceError).code).toBe('PROJECT_NOT_FOUND');
     }
   });
+
+  it('clearRecent drops the project from recent, keeps row and history, clears active', async () => {
+    const { service, sandboxRoot, repos } = createService();
+    const dir = join(sandboxRoot, 'recent-clear');
+    mkdirSync(dir, { recursive: true });
+    const project = await service.add(dir);
+    repos.projects.appendRoutingPolicy({ projectId: project.id, yaml: 'x: 1', yamlSha256: 'abc' });
+    service.open(project.id);
+    expect(service.recent().map((p) => p.id)).toEqual([project.id]);
+
+    service.clearRecent(project.id);
+
+    expect(service.recent()).toHaveLength(0);
+    expect(service.list().map((p) => p.id)).toEqual([project.id]);
+    expect(service.list()[0]?.lastOpenedAt).toBeNull();
+    expect(repos.projects.listRoutingPolicies(project.id)).toHaveLength(1);
+    expect(service.getActive()).toBeNull();
+    expect(() => service.clearRecent('nope')).toThrowError(
+      expect.objectContaining({ code: 'PROJECT_NOT_FOUND' }),
+    );
+  });
 });

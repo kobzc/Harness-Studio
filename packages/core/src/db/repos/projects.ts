@@ -253,6 +253,14 @@ export class ProjectsRepo {
     return result.changes === 0 ? null : this.getById(id);
   }
 
+  /** Sets `last_opened_at` to NULL so the project leaves the recent list; returns false if unknown. */
+  clearOpened(id: string): boolean {
+    return (
+      this.handle.db.prepare('UPDATE projects SET last_opened_at = NULL WHERE id = ?').run(id)
+        .changes > 0
+    );
+  }
+
   /** True when any user-data row (tasks, runs, policies, ...) still references the project. */
   hasReferences(id: string): boolean {
     return PROJECT_REFERENCING_TABLES.some((table) => {

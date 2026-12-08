@@ -206,7 +206,17 @@ export interface RpcMethods {
     params: { limit?: number };
     result: Project[];
   };
+  'projects.clearRecent': {
+    /** Sets last_opened_at to NULL (drops from `projects.recent`) and clears the active project if it is this one. Never deletes. */
+    params: { id: string };
+    result: Record<string, never>;
+  };
   'projects.remove': {
+    /**
+     * Deletes only the registration row. Fails with domain error `data.code = 'E_PROJECT_IN_USE'`
+     * when tasks, runs, routing policies, verification runs or drafts reference the project;
+     * use `projects.clearRecent` to hide a project from the recent list instead.
+     */
     params: { id: string };
     result: Record<string, never>;
   };

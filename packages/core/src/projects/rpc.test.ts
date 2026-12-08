@@ -196,4 +196,23 @@ describe('projects lifecycle RPC methods', () => {
     const gone = errorOf(await client.call('projects.open', { id: pa.id }));
     expect(gone.data.code).toBe('PROJECT_NOT_FOUND');
   });
+
+  it('projects.clearRecent removes from recent without deleting the project', async () => {
+    const { client, sandbox } = await setup();
+    const a = join(sandbox, 'a');
+    mkdirSync(a, { recursive: true });
+    const pa = (await client.call('projects.add', { rootPath: a })).result as { id: string };
+    await client.call('projects.open', { id: pa.id });
+
+    const cleared = await client.call('projects.clearRecent', { id: pa.id });
+    expect(cleared.error).toBeUndefined();
+    expect(cleared.result).toEqual({});
+    const recent = (await client.call('projects.recent', {})).result as unknown[];
+    expect(recent).toHaveLength(0);
+    const list = (await client.call('projects.list', {})).result as Array<{ id: string }>;
+    expect(list.map((p) => p.id)).toEqual([pa.id]);
+
+    const missing = errorOf(await client.call('projects.clearRecent', { id: 'nope' }));
+    expect(missing.data.code).toBe('PROJECT_NOT_FOUND');
+  });
 });

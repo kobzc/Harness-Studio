@@ -396,6 +396,19 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     },
   });
 
+  registry.register('projects.clearRecent', {
+    paramsSchema: ProjectsIdParamsSchema,
+    handler: (rawParams) => {
+      const { id } = rawParams as z.infer<typeof ProjectsIdParamsSchema>;
+      try {
+        deps.projects.clearRecent(id);
+        return {};
+      } catch (err) {
+        throwProjectRpcError(err);
+      }
+    },
+  });
+
   registry.register('projects.remove', {
     paramsSchema: ProjectsIdParamsSchema,
     handler: (rawParams) => {
