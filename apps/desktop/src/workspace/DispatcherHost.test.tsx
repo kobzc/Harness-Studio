@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -107,5 +107,29 @@ describe('DispatcherHost', () => {
       'aria-selected',
       'true',
     );
+  });
+
+  it('restores the chat scroll when moved to the Dock while its tab is hidden', async () => {
+    const core = installFakeCore({ settings: { active_project_id: PROJECT_A.id } });
+    const user = userEvent.setup();
+    renderWithQuery(<WorkspaceShell />);
+    await waitForLayoutLoad(core, `layout:${PROJECT_A.id}`);
+
+    const tabSlot = screen.getByTestId('dispatcher-slot-tab');
+    await within(tabSlot).findByRole('textbox');
+    const thread = tabSlot.querySelector<HTMLElement>('.overflow-y-auto');
+    if (!thread) {
+      throw new Error('chat thread scroll container not found');
+    }
+    thread.scrollTop = 240;
+    fireEvent.scroll(thread);
+
+    await user.click(screen.getByRole('button', { name: 'Routing' }));
+    // A display:none panel reports scrollTop 0 in a real browser and fires no scroll event.
+    thread.scrollTop = 0;
+
+    await user.click(screen.getByRole('button', { name: 'Encaixar o Dispatcher aqui' }));
+    expect(screen.getByTestId('dispatcher-slot-dock').contains(thread)).toBe(true);
+    expect(thread.scrollTop).toBe(240);
   });
 });

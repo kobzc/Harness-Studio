@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useLayoutEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { type DispatcherLocation, useLayoutStore } from '../store/layout';
 import { DispatcherView } from '../views/dispatcher';
@@ -10,33 +10,45 @@ import { DispatcherView } from '../views/dispatcher';
  * node it owns for its whole life, so the React subtree is never unmounted. Each location
  * renders a `DispatcherSlot` that registers its container element in the layout store; the
  * host node is re-parented (appendChild) into the slot of the current `dispatcherLocation`.
- * Re-parenting resets scroll offsets and drops focus, so both are saved and restored.
+ * Re-parenting resets scroll offsets and drops focus. Offsets are recorded live from scroll
+ * events while the host is visible (a hidden tab panel reads 0), then restored after a move.
  */
 
-type ScrollSnapshot = Array<[HTMLElement, number, number]>;
+type ScrollOffsets = Map<HTMLElement, { top: number; left: number }>;
 
-function captureScroll(root: HTMLElement): ScrollSnapshot {
-  const snapshot: ScrollSnapshot = [];
-  for (const element of root.querySelectorAll<HTMLElement>('*')) {
-    if (element.scrollTop !== 0 || element.scrollLeft !== 0) {
-      snapshot.push([element, element.scrollTop, element.scrollLeft]);
-    }
-  }
-  return snapshot;
+function isHidden(host: HTMLElement): boolean {
+  return !host.isConnected || host.closest('[hidden]') !== null;
 }
 
-/** Scroll offsets saved when a slot unmounts while holding the host (e.g. Dock collapsed). */
-let detachedScroll: ScrollSnapshot = [];
+/** Records scroll offsets of the host's descendants while the host is on screen. */
+function trackScroll(host: HTMLElement, offsets: ScrollOffsets): () => void {
+  const onScroll = (event: Event) => {
+    const element = event.target;
+    if (!(element instanceof HTMLElement) || element === host || isHidden(host)) {
+      return;
+    }
+    if (element.scrollTop === 0 && element.scrollLeft === 0) {
+      offsets.delete(element);
+    } else {
+      offsets.set(element, { top: element.scrollTop, left: element.scrollLeft });
+    }
+  };
+  // Scroll events do not bubble; the capture phase sees every descendant's scroll.
+  host.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  return () => host.removeEventListener('scroll', onScroll, { capture: true });
+}
 
-function moveHost(host: HTMLElement, target: HTMLElement): void {
-  const snapshot = host.isConnected ? captureScroll(host) : detachedScroll;
-  detachedScroll = [];
+function moveHost(host: HTMLElement, target: HTMLElement, offsets: ScrollOffsets): void {
   const active = document.activeElement;
   const refocus = active instanceof HTMLElement && host.contains(active) ? active : null;
 
   target.appendChild(host);
 
-  for (const [element, top, left] of snapshot) {
+  for (const [element, { top, left }] of offsets) {
+    if (!host.contains(element)) {
+      offsets.delete(element);
+      continue;
+    }
     element.scrollTop = top;
     element.scrollLeft = left;
   }
@@ -55,13 +67,16 @@ export function DispatcherHost({ children }: DispatcherHostProps) {
     element.dataset.dispatcherHost = '';
     return element;
   });
+  const [offsets] = useState<ScrollOffsets>(() => new Map());
   const target = useLayoutStore((s) => s.dispatcherTargets[s.dispatcherLocation]);
+
+  useEffect(() => trackScroll(host, offsets), [host, offsets]);
 
   useLayoutEffect(() => {
     if (target && host.parentElement !== target) {
-      moveHost(host, target);
+      moveHost(host, target, offsets);
     }
-  }, [host, target]);
+  }, [host, offsets, target]);
 
   return createPortal(children ?? <DispatcherView />, host);
 }
@@ -81,13 +96,7 @@ export function DispatcherSlot({ location }: DispatcherSlotProps) {
         return;
       }
       register(location, element);
-      return () => {
-        const host = element.querySelector<HTMLElement>('[data-dispatcher-host]');
-        if (host) {
-          detachedScroll = captureScroll(host);
-        }
-        unregister(location, element);
-      };
+      return () => unregister(location, element);
     },
     [location, register, unregister],
   );
