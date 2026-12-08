@@ -10,7 +10,7 @@ export interface CoreMainOptions
   installSignalHandlers?: boolean;
   /** Quota readers override (tests / fixture E2E). Defaults to the three real M0 readers. */
   readers?: QuotaReaders;
-  /** Quota polling interval; defaults to the scheduler default (60 s). */
+  /** Quota polling interval; defaults to `DEFAULT_QUOTA_POLL_INTERVAL_MS` (5 min). */
   pollIntervalMs?: number;
 }
 

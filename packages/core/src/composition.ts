@@ -11,6 +11,12 @@ import { QuotaScheduler } from './telemetry/quota/scheduler.js';
 
 export type QuotaReaders = Partial<Record<ProviderId, QuotaReader>>;
 
+/**
+ * Background quota polling interval of the composed core (5 min). Every poll spawns the
+ * zero-turn read CLIs, so it stays coarse; a manual `quota.refresh` is always immediate.
+ */
+export const DEFAULT_QUOTA_POLL_INTERVAL_MS = 300_000;
+
 export interface CoreCompositionOptions {
   dataDir?: string;
   pipePath?: string;
@@ -21,6 +27,7 @@ export interface CoreCompositionOptions {
    * fixture-driven E2E must always inject readers; real CLIs only run under `HS_E2E_REAL_CLI=1`.
    */
   readers?: QuotaReaders;
+  /** Background polling interval; defaults to {@link DEFAULT_QUOTA_POLL_INTERVAL_MS}. */
   pollIntervalMs?: number;
   /** Sink for diagnostic lines (newline-terminated). Defaults to `process.stderr`. */
   log?: (line: string) => void;
@@ -32,6 +39,7 @@ export interface CoreComposition {
   readonly repos: Repositories;
   readonly schemaVersion: number;
   readonly readers: QuotaReaders;
+  readonly pollIntervalMs: number;
   readonly quotaScheduler: QuotaScheduler;
   /** Stops the scheduler and closes the database. Idempotent. */
   close(): void;
@@ -70,11 +78,12 @@ export function createCoreComposition(options: CoreCompositionOptions = {}): Cor
   }
 
   const readers = options.readers ?? createDefaultQuotaReaders(paths);
+  const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_QUOTA_POLL_INTERVAL_MS;
   const quotaScheduler = new QuotaScheduler({
     quotaRepo: init.repos.quota,
     readers,
     rawDir: paths.rawDir,
-    pollIntervalMs: options.pollIntervalMs,
+    pollIntervalMs,
     onError(providerId, error) {
       log(`[harness-core] quota ${providerId}: ${error.message}\n`);
     },
@@ -87,6 +96,7 @@ export function createCoreComposition(options: CoreCompositionOptions = {}): Cor
     repos: init.repos,
     schemaVersion: init.schemaVersion,
     readers,
+    pollIntervalMs,
     quotaScheduler,
     close(): void {
       if (closed) {

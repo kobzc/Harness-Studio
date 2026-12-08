@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ProviderId, QuotaWindow } from '@hs/protocol';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { type CoreComposition, createCoreComposition } from './composition.js';
+import {
+  type CoreComposition,
+  createCoreComposition,
+  DEFAULT_QUOTA_POLL_INTERVAL_MS,
+} from './composition.js';
 import { runCoreMain } from './main.js';
 import { readRecording } from './raw/ndjson-recorder.js';
 import { type RpcServerHandle, startServer } from './rpc/server.js';
@@ -79,6 +83,8 @@ function createUniquePipePath(): string {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
   while (servers.length > 0) {
     await servers.pop()?.close();
   }
@@ -303,6 +309,45 @@ describe('createCoreComposition', () => {
     composition.close();
     expect(stop).toHaveBeenCalledTimes(1);
   });
+
+  test('polls every 5 minutes by default (manual refresh stays immediate)', async () => {
+    expect(DEFAULT_QUOTA_POLL_INTERVAL_MS).toBe(300_000);
+    const dataDir = createTempDir();
+    const read = vi.fn(async () => {
+      throw new Error('poll tick');
+    });
+    const composition = createCoreComposition({
+      dataDir,
+      readers: { codex: { providerId: 'codex', read } },
+      log: () => {},
+    });
+    compositions.push(composition);
+    expect(composition.pollIntervalMs).toBe(300_000);
+
+    vi.useFakeTimers();
+    composition.quotaScheduler.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect(read).toHaveBeenCalledTimes(1);
+    composition.quotaScheduler.stop();
+    vi.useRealTimers();
+
+    await composition.quotaScheduler.refresh();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  test('an explicit pollIntervalMs overrides the default', () => {
+    const dataDir = createTempDir();
+    const composition = createCoreComposition({
+      dataDir,
+      readers: {},
+      pollIntervalMs: 1_000,
+      log: () => {},
+    });
+    compositions.push(composition);
+    expect(composition.pollIntervalMs).toBe(1_000);
+  });
 });
 
 describe('runCoreMain composition root', () => {
@@ -442,6 +487,63 @@ describe('quota.refresh without a scheduler', () => {
   });
 });
 
+/**
+ * Exact argv (command basename + args) of the M0-validated zero-turn quota reads
+ * (ADR-0003/0004, docs/m0: `num_turns: 0`). These are the shapes the real readers build.
+ * Anything else carrying a turn token fails the guard.
+ */
+const ZERO_TURN_ALLOW_LIST: ReadonlyArray<readonly string[]> = [
+  // Codex: JSON-RPC `account/rateLimits/read` over `codex app-server`.
+  ['codex', 'app-server'],
+  // Claude: local `/usage` command (C-P6: num_turns 0, local_command "usage").
+  [
+    'claude',
+    '-p',
+    '/usage',
+    '--output-format',
+    'json',
+    '--restricted',
+    '--permission-mode',
+    'plan',
+    '--tools',
+    'Read,Grep,Glob',
+    '--model',
+    'haiku',
+  ],
+  // Antigravity: CLI-answered `/usage` (P1/P13: num_turns 0, zeroNewConversations).
+  ['agy', '-p', '/usage', '--output-format', 'json'],
+];
+
+function commandBaseName(command: string): string {
+  const base = command.split(/[\\/]/).pop() ?? command;
+  return base.replace(/\.(exe|cmd|bat|com)$/i, '').toLowerCase();
+}
+
+function isAllowListed(argv: readonly string[]): boolean {
+  return ZERO_TURN_ALLOW_LIST.some(
+    (allowed) => allowed.length === argv.length && allowed.every((arg, i) => arg === argv[i]),
+  );
+}
+
+/** `allowed` = exact allow-list match; `turn` = carries a turn token; `other` = neither. */
+function classifySpawn(call: { command: string; args: string[] }): 'allowed' | 'turn' | 'other' {
+  const argv = [commandBaseName(call.command), ...call.args];
+  if (isAllowListed(argv)) {
+    return 'allowed';
+  }
+  return findTurnArgs(argv).length > 0 ? 'turn' : 'other';
+}
+
+/** A PATH holding inert placeholder `codex`/`claude`/`agy` files: resolvable, never executed. */
+function createFakeCliPath(): string {
+  const binDir = join(createTempDir(), 'bin');
+  mkdirSync(binDir, { recursive: true });
+  for (const name of ['codex', 'claude', 'agy']) {
+    writeFileSync(join(binDir, process.platform === 'win32' ? `${name}.exe` : name), '');
+  }
+  return binDir;
+}
+
 describe('no-turn guard', () => {
   test('the detector flags every turn-opening argument token', () => {
     expect(findTurnArgs(['-p', '/usage'])).toEqual(['-p']);
@@ -452,37 +554,67 @@ describe('no-turn guard', () => {
     expect(findTurnArgs(['app-server'])).toEqual([]);
   });
 
-  test('startup, background refresh, explicit refresh and polling never spawn a turn', async () => {
+  test('the allow-list is exact: any deviation from the zero-turn shapes is rejected', () => {
+    const exe = (name: string) => `C:\\bin\\${name}.exe`;
+    expect(classifySpawn({ command: exe('codex'), args: ['app-server'] })).toBe('allowed');
+    expect(
+      classifySpawn({ command: '/usr/bin/agy', args: ['-p', '/usage', '--output-format', 'json'] }),
+    ).toBe('allowed');
+    expect(classifySpawn({ command: exe('codex'), args: ['exec', 'fix the bug'] })).toBe('turn');
+    expect(classifySpawn({ command: exe('claude'), args: ['-p', 'hello'] })).toBe('turn');
+    expect(
+      classifySpawn({ command: exe('claude'), args: ['-p', '/usage', '--output-format', 'json'] }),
+    ).toBe('turn');
+    expect(
+      classifySpawn({
+        command: exe('agy'),
+        args: ['-p', '/usage', '--output-format', 'json', '--model', 'x'],
+      }),
+    ).toBe('turn');
+    expect(classifySpawn({ command: exe('agy'), args: ['chat'] })).toBe('turn');
+    expect(classifySpawn({ command: exe('codex'), args: ['login', 'status'] })).toBe('other');
+  });
+
+  test('the real default readers only ever spawn the allow-listed zero-turn reads', async () => {
+    // Real composition, real reader classes, default command construction. PATH only holds
+    // inert placeholders and every child_process call is recorded and blocked.
+    vi.stubEnv('PATH', createFakeCliPath());
+    vi.stubEnv('PATHEXT', '.EXE');
     const dataDir = createTempDir();
-    const fixtures = await createFixtureReaders();
 
     const server = await runCoreMain({
       dataDir,
       pipePath: createUniquePipePath(),
       installSignalHandlers: false,
-      readers: fixtures.readers,
-      pollIntervalMs: 25,
       stdout() {},
       stderr() {},
     });
     servers.push(server);
 
+    // Background first refresh after ready.
+    await vi.waitFor(() =>
+      expect(new Set(spawnCalls.map((c) => commandBaseName(c.command)))).toEqual(
+        new Set(['codex', 'claude', 'agy']),
+      ),
+    );
+
+    // Explicit refresh via RPC (blocked spawns degrade to `unavailable`, never crash).
     const client = await helloClient(server);
     try {
-      await callCollecting(client, 2, 'quota.refresh', {});
+      const { response } = await callCollecting(client, 2, 'quota.refresh', {});
+      expect(response.error).toBeUndefined();
+      const windows = response.result as QuotaWindow[];
+      expect(windows.length).toBeGreaterThan(0);
+      expect(windows.some((w) => w.state === 'observed')).toBe(false);
     } finally {
       await client.close();
     }
-    // Background refresh + explicit refresh + at least one poll tick.
-    await vi.waitFor(() => expect(fixtures.claudeRun.mock.calls.length).toBeGreaterThanOrEqual(3));
-    expect(fixtures.codexFetch).toHaveBeenCalled();
-    expect(fixtures.agyRun).toHaveBeenCalled();
 
-    const offending = spawnCalls.filter(
-      (call) => findTurnArgs([call.command, ...call.args]).length > 0,
-    );
-    expect(offending).toEqual([]);
-    // Readers are injected, so nothing may be spawned at all.
-    expect(spawnCalls).toEqual([]);
+    const classified = spawnCalls.map((call) => ({
+      argv: [commandBaseName(call.command), ...call.args].join(' '),
+      verdict: classifySpawn(call),
+    }));
+    expect(classified.length).toBeGreaterThanOrEqual(3);
+    expect(classified.filter((c) => c.verdict !== 'allowed')).toEqual([]);
   });
 });
