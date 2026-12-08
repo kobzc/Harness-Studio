@@ -1,10 +1,11 @@
+import { PROVIDER_IDS, type ProviderId } from '@hs/protocol';
 import { create } from 'zustand';
 
 /**
  * Workspace layout store (ADR-0014, Arquitetura v4 §3–§5).
  *
- * Slices: `sidebar`, `dock`, `editor` (typed tabs) and `dispatcherLocation`. Only these four are
- * persisted, per project, under `settings` key `layout:<projectId>` (`layout:_none` without a
+ * Slices: `sidebar`, `dock`, `editor` (typed tabs), `dispatcherLocation`, `dispatcherMode` and the
+ * Agent Dock panes (`dockPanes`, `maximizedPaneId`). Only these are persisted, per project, under `settings` key `layout:<projectId>` (`layout:_none` without a
  * project); global preferences keep their own keys in `store/ui.ts`.
  * `dispatcherTargets` (DOM nodes) and `tabOrder` (MRU, drives the mount cap) are runtime only.
  */
@@ -56,11 +57,40 @@ export interface TabRef {
 
 export type DispatcherLocation = 'tab' | 'dock';
 
+export const DISPATCHER_MODES = ['zero', 'direct', 'orchestrator'] as const;
+export type DispatcherMode = (typeof DISPATCHER_MODES)[number];
+export const DEFAULT_DISPATCHER_MODE: DispatcherMode = 'zero';
+
+export const DOCK_PANE_KINDS = ['dispatcher', 'session'] as const;
+export type DockPaneKind = (typeof DOCK_PANE_KINDS)[number];
+export const DISPATCHER_PANE_ID = 'dispatcher';
+/** ADR-0018 §7: at most 3 session panes are visible; the 4th replaces the oldest visible. */
+export const MAX_VISIBLE_SESSION_PANES = 3;
+
+/**
+ * One Agent Dock pane (a view, not a session: closing it never interrupts anything).
+ * `hidden` is a closed pane that stays listed; `openedSeq` orders panes by when they were
+ * opened, which is what "oldest" means (the array order is the user's display order).
+ */
+export interface DockPaneState {
+  id: string;
+  kind: DockPaneKind;
+  /** Harness of a session pane; `null` for the Dispatcher pane. */
+  provider: ProviderId | null;
+  collapsed: boolean;
+  hidden: boolean;
+  openedSeq: number;
+}
+
 export interface ProjectLayout {
   sidebar: { visible: boolean; width: number; activity: SidebarActivity };
   dock: { visible: boolean; width: number };
   editor: { tabs: TabRef[]; activeTabId: string | null };
   dispatcherLocation: DispatcherLocation;
+  dispatcherMode: DispatcherMode;
+  /** Ordered Agent Dock panes; holds the Dispatcher pane exactly while it is docked. */
+  dockPanes: DockPaneState[];
+  maximizedPaneId: string | null;
 }
 
 export const SIDEBAR_WIDTH_BOUNDS = { min: 180, max: 480 } as const;
@@ -85,6 +115,9 @@ export function defaultLayout(): ProjectLayout {
     dock: { visible: true, width: DEFAULT_DOCK_WIDTH },
     editor: { tabs: [singletonTab('dispatcher')], activeTabId: DISPATCHER_TAB_ID },
     dispatcherLocation: 'tab',
+    dispatcherMode: DEFAULT_DISPATCHER_MODE,
+    dockPanes: [],
+    maximizedPaneId: null,
   };
 }
 
@@ -128,6 +161,93 @@ function normalizeEditor(
   return { tabs, activeTabId };
 }
 
+function isProviderId(value: unknown): value is ProviderId {
+  return (PROVIDER_IDS as readonly unknown[]).includes(value);
+}
+
+function sanitizePane(value: unknown, index: number): DockPaneState | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || value.id.length === 0) {
+    return null;
+  }
+  const openedSeq =
+    typeof value.openedSeq === 'number' && Number.isInteger(value.openedSeq) && value.openedSeq >= 0
+      ? value.openedSeq
+      : index;
+  const base = {
+    id: value.id,
+    collapsed: value.collapsed === true,
+    hidden: value.hidden === true,
+    openedSeq,
+  };
+  if (value.kind === 'dispatcher') {
+    return { ...base, kind: 'dispatcher', provider: null, hidden: false };
+  }
+  if (value.kind === 'session' && isProviderId(value.provider)) {
+    return { ...base, kind: 'session', provider: value.provider };
+  }
+  return null;
+}
+
+export function dispatcherPane(): DockPaneState {
+  return {
+    id: DISPATCHER_PANE_ID,
+    kind: 'dispatcher',
+    provider: null,
+    collapsed: false,
+    hidden: false,
+    openedSeq: 0,
+  };
+}
+
+/** Panes that are shown (not closed), in display order. */
+export function selectVisiblePanes(state: Pick<ProjectLayout, 'dockPanes'>): DockPaneState[] {
+  return state.dockPanes.filter((pane) => !pane.hidden);
+}
+
+/** Hides the oldest visible session panes until at most 3 remain. */
+function enforceSessionLimit(panes: DockPaneState[]): DockPaneState[] {
+  const visible = panes.filter((pane) => pane.kind === 'session' && !pane.hidden);
+  const excess = visible.length - MAX_VISIBLE_SESSION_PANES;
+  if (excess <= 0) {
+    return panes;
+  }
+  const hide = new Set(
+    [...visible]
+      .sort((a, b) => a.openedSeq - b.openedSeq)
+      .slice(0, excess)
+      .map((pane) => pane.id),
+  );
+  return panes.map((pane) => (hide.has(pane.id) ? { ...pane, hidden: true } : pane));
+}
+
+/**
+ * Keeps panes consistent: one Dispatcher pane exactly while it is docked (never hidden), unique
+ * ids, the 3 visible session limit, and a maximized id that names a visible pane.
+ */
+function normalizePanes(
+  panes: readonly DockPaneState[],
+  location: DispatcherLocation,
+  maximizedPaneId: string | null,
+): Pick<ProjectLayout, 'dockPanes' | 'maximizedPaneId'> {
+  const seen = new Set<string>();
+  let list = panes.filter((pane) => {
+    if (seen.has(pane.id) || (pane.kind === 'dispatcher' && location !== 'dock')) {
+      return false;
+    }
+    seen.add(pane.id);
+    return true;
+  });
+  if (location === 'dock' && !list.some((pane) => pane.kind === 'dispatcher')) {
+    list = [dispatcherPane(), ...list];
+  }
+  list = enforceSessionLimit(list);
+  const maximized =
+    maximizedPaneId !== null && list.some((pane) => pane.id === maximizedPaneId && !pane.hidden)
+      ? maximizedPaneId
+      : null;
+  return { dockPanes: list, maximizedPaneId: maximized };
+}
+
 /** Validates a stored layout; anything unusable falls back to the default for that field. */
 export function sanitizeLayout(value: unknown): ProjectLayout {
   const base = defaultLayout();
@@ -149,6 +269,21 @@ export function sanitizeLayout(value: unknown): ProjectLayout {
       }
     }
   }
+
+  const rawPanes: DockPaneState[] = [];
+  if (Array.isArray(value.dockPanes)) {
+    value.dockPanes.forEach((raw, index) => {
+      const pane = sanitizePane(raw, index);
+      if (pane) {
+        rawPanes.push(pane);
+      }
+    });
+  }
+  const panes = normalizePanes(
+    rawPanes,
+    location,
+    typeof value.maximizedPaneId === 'string' ? value.maximizedPaneId : null,
+  );
 
   return {
     sidebar: {
@@ -176,6 +311,10 @@ export function sanitizeLayout(value: unknown): ProjectLayout {
       location,
     ),
     dispatcherLocation: location,
+    dispatcherMode: (DISPATCHER_MODES as readonly unknown[]).includes(value.dispatcherMode)
+      ? (value.dispatcherMode as DispatcherMode)
+      : base.dispatcherMode,
+    ...panes,
   };
 }
 
@@ -200,6 +339,17 @@ export interface LayoutState extends ProjectLayout {
   closeTab: (id: string) => void;
   closeActiveTab: () => void;
   moveDispatcher: (location: DispatcherLocation) => void;
+  setDispatcherMode: (mode: DispatcherMode) => void;
+  /** Opens (or re-opens) a session pane; a 4th visible one hides the oldest visible. */
+  addSessionPane: (pane: { id: string; provider: ProviderId }) => void;
+  /** Hides a pane. Only a view change: it never interrupts a session. */
+  closePane: (id: string) => void;
+  togglePaneCollapsed: (id: string) => void;
+  toggleMaximizePane: (id: string) => void;
+  /** Swaps a pane with its previous (-1) or next (+1) visible neighbour. */
+  movePane: (id: string, delta: -1 | 1) => void;
+  /** Drag and drop: puts `id` where `targetId` is. */
+  reorderPane: (id: string, targetId: string) => void;
   focusDispatcher: () => void;
   registerDispatcherTarget: (location: DispatcherLocation, element: HTMLElement) => void;
   unregisterDispatcherTarget: (location: DispatcherLocation, element: HTMLElement) => void;
@@ -317,6 +467,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
           dock: { ...s.dock, visible: true },
           editor,
           tabOrder: s.tabOrder.filter((id) => id !== DISPATCHER_TAB_ID),
+          ...normalizePanes(s.dockPanes, 'dock', s.maximizedPaneId),
         };
       }
       const editor = normalizeEditor(
@@ -327,7 +478,89 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
         dispatcherLocation: 'tab',
         editor,
         tabOrder: touch(s.tabOrder, DISPATCHER_TAB_ID),
+        ...normalizePanes(s.dockPanes, 'tab', s.maximizedPaneId),
       };
+    }),
+
+  setDispatcherMode: (dispatcherMode) => set({ dispatcherMode }),
+
+  addSessionPane: ({ id, provider }) =>
+    set((s) => {
+      const nextSeq = s.dockPanes.reduce((max, pane) => Math.max(max, pane.openedSeq), 0) + 1;
+      const existing = s.dockPanes.find((pane) => pane.id === id);
+      const opened: DockPaneState = {
+        id,
+        kind: 'session',
+        provider,
+        collapsed: existing?.collapsed ?? false,
+        hidden: false,
+        openedSeq: nextSeq,
+      };
+      // A re-opened pane goes last, like a new one.
+      const panes = [...s.dockPanes.filter((pane) => pane.id !== id), opened];
+      return normalizePanes(panes, s.dispatcherLocation, s.maximizedPaneId);
+    }),
+
+  closePane: (id) =>
+    set((s) => {
+      const pane = s.dockPanes.find((candidate) => candidate.id === id);
+      if (pane?.kind !== 'session') {
+        return {};
+      }
+      return normalizePanes(
+        s.dockPanes.map((candidate) =>
+          candidate.id === id ? { ...candidate, hidden: true } : candidate,
+        ),
+        s.dispatcherLocation,
+        s.maximizedPaneId,
+      );
+    }),
+
+  togglePaneCollapsed: (id) =>
+    set((s) => ({
+      dockPanes: s.dockPanes.map((pane) =>
+        pane.id === id ? { ...pane, collapsed: !pane.collapsed } : pane,
+      ),
+    })),
+
+  toggleMaximizePane: (id) =>
+    set((s) => {
+      if (s.maximizedPaneId === id) {
+        return { maximizedPaneId: null };
+      }
+      return s.dockPanes.some((pane) => pane.id === id && !pane.hidden)
+        ? { maximizedPaneId: id }
+        : {};
+    }),
+
+  movePane: (id, delta) =>
+    set((s) => {
+      const visibleIndexes = s.dockPanes.flatMap((pane, index) => (pane.hidden ? [] : [index]));
+      const position = visibleIndexes.findIndex((index) => s.dockPanes[index]?.id === id);
+      const from = visibleIndexes[position];
+      const to = visibleIndexes[position + delta];
+      if (position < 0 || from === undefined || to === undefined) {
+        return {};
+      }
+      const dockPanes = [...s.dockPanes];
+      [dockPanes[from], dockPanes[to]] = [
+        dockPanes[to] as DockPaneState,
+        dockPanes[from] as DockPaneState,
+      ];
+      return { dockPanes };
+    }),
+
+  reorderPane: (id, targetId) =>
+    set((s) => {
+      const from = s.dockPanes.findIndex((pane) => pane.id === id);
+      const to = s.dockPanes.findIndex((pane) => pane.id === targetId);
+      if (from < 0 || to < 0 || from === to) {
+        return {};
+      }
+      const dockPanes = [...s.dockPanes];
+      const [moved] = dockPanes.splice(from, 1);
+      dockPanes.splice(to, 0, moved as DockPaneState);
+      return { dockPanes };
     }),
 
   focusDispatcher: () => {
@@ -366,6 +599,9 @@ export function pickPersistedLayout(state: ProjectLayout): ProjectLayout {
       activeTabId: state.editor.activeTabId,
     },
     dispatcherLocation: state.dispatcherLocation,
+    dispatcherMode: state.dispatcherMode,
+    dockPanes: state.dockPanes.map((pane) => ({ ...pane })),
+    maximizedPaneId: state.maximizedPaneId,
   };
 }
 
