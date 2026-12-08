@@ -11,7 +11,8 @@ const VARIABLE_TOKENS = {
   tertiaryColor: '--surface-2',
   mainBkg: '--panel',
   nodeBorder: '--accent',
-  lineColor: '--line-strong',
+  // Edges need contrast against the canvas: --line-strong measured ~1.5:1.
+  lineColor: '--muted',
   textColor: '--fg',
   titleColor: '--fg',
   clusterBkg: '--surface',

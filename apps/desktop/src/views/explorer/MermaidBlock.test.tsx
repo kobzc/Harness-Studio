@@ -93,6 +93,32 @@ describe('MermaidBlock', () => {
       expect(renderMock).toHaveBeenCalledTimes(1);
     });
   });
+  it('keeps the previous diagram on screen while a theme re-render is pending (no placeholder flash)', async () => {
+    renderMock.mockResolvedValueOnce({
+      svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>First</text></svg>',
+    });
+    render(<MermaidBlock code="flowchart LR\nA-->B" />);
+    expect(await screen.findByTestId('mermaid-block')).toHaveTextContent('First');
+
+    let resolveSecond: (value: { svg: string }) => void = () => {};
+    renderMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSecond = resolve;
+      }),
+    );
+    act(() => {
+      window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT));
+    });
+    await waitFor(() => expect(renderMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('mermaid-block-loading')).not.toBeInTheDocument();
+    expect(screen.getByTestId('mermaid-block')).toHaveTextContent('First');
+
+    await act(async () => {
+      resolveSecond({ svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>Second</text></svg>' });
+    });
+    expect(await screen.findByText('Second')).toBeInTheDocument();
+  });
+
   it('initializes mermaid with the base theme from CSS tokens and re-renders on hs:themechange', async () => {
     const root = document.documentElement;
     const setTokens = (tokens: Record<string, string>) => {
@@ -104,7 +130,7 @@ describe('MermaidBlock', () => {
       '--surface-2': 'rgb(10, 15, 31)',
       '--panel': 'rgb(17, 23, 51)',
       '--fg': 'rgb(205, 214, 244)',
-      '--line-strong': 'rgb(37, 48, 99)',
+      '--muted': 'rgb(37, 48, 99)',
       '--accent': 'rgb(122, 162, 247)',
     });
     renderMock.mockResolvedValue({

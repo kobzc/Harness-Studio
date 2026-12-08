@@ -44,21 +44,34 @@ const editorTheme = EditorView.theme({
     borderLeftColor: 'var(--ed-cursor)',
     borderLeftWidth: '2px',
   },
-  // @codemirror/merge change markers.
-  '.cm-changedLine': {
-    backgroundColor: 'var(--accent-soft)',
-  },
-  '.cm-changedText': {
-    backgroundColor: 'var(--active)',
-  },
-  '.cm-deletedChunk': {
+  // @codemirror/merge change markers. Selectors mirror the merge base theme (`&.cm-merge-a …`,
+  // `&light.cm-merge-a …`) so they have the same specificity and win by mount order; `background`
+  // (shorthand) replaces its light-only gradient underlines, which would otherwise show in dark
+  // themes (this theme is not flagged dark, so CodeMirror applies the `&light` rules).
+  '&.cm-merge-a .cm-changedLine, .cm-deletedChunk': {
     backgroundColor: 'var(--crit-soft)',
   },
-  '.cm-insertedLine': {
+  '&.cm-merge-b .cm-changedLine, .cm-inlineChangedLine': {
     backgroundColor: 'var(--ok-soft)',
   },
-  '.cm-deletedLine': {
-    backgroundColor: 'var(--crit-soft)',
+  '&.cm-merge-a .cm-changedText, .cm-deletedChunk .cm-deletedText': {
+    background: 'linear-gradient(var(--crit), var(--crit)) bottom / 100% 2px no-repeat',
+  },
+  '&.cm-merge-b .cm-changedText': {
+    background: 'linear-gradient(var(--ok), var(--ok)) bottom / 100% 2px no-repeat',
+  },
+  '&.cm-merge-b .cm-deletedText': {
+    background: 'var(--crit-soft)',
+  },
+  '&.cm-merge-a .cm-changedLineGutter, .cm-deletedLineGutter': {
+    background: 'var(--crit)',
+  },
+  '&.cm-merge-b .cm-changedLineGutter': {
+    background: 'var(--ok)',
+  },
+  '.cm-collapsedLines': {
+    color: 'var(--muted)',
+    background: 'var(--surface)',
   },
 });
 

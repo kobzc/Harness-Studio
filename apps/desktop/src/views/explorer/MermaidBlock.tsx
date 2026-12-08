@@ -15,6 +15,7 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
   const rawId = useId();
   const diagramId = `hs-mermaid-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const renderSeqRef = useRef(0);
+  const renderedCodeRef = useRef<string | null>(null);
   const [svgMarkup, setSvgMarkup] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [themeVersion, setThemeVersion] = useState(0);
@@ -30,7 +31,11 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
   useEffect(() => {
     let cancelled = false;
     const renderId = `${diagramId}-${++renderSeqRef.current}`;
-    setSvgMarkup(null);
+    // The previous SVG stays on screen until the new render resolves (no placeholder flash on
+    // theme switch); only a new diagram source shows the placeholder.
+    if (renderedCodeRef.current !== code) {
+      setSvgMarkup(null);
+    }
     setError(null);
 
     void (async () => {
@@ -53,6 +58,7 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
         const safeSvg = DOMPurify.sanitize(rendered.svg, {
           USE_PROFILES: { svg: true, svgFilters: true },
         });
+        renderedCodeRef.current = code;
         setSvgMarkup(safeSvg);
       } catch (err) {
         if (!cancelled) {
