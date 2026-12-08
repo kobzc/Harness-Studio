@@ -2,6 +2,7 @@ import { type GeminiDockSettings, GeminiDockSettingsSchema } from '@hs/protocol'
 import { create } from 'zustand';
 import type { CoreStatus } from '../lib/core';
 import type { Locale } from '../lib/i18n';
+import type { ThemeMode, ThemeName } from '../theme/theme';
 
 export const VIEW_IDS = [
   'overview',
@@ -14,7 +15,6 @@ export const VIEW_IDS = [
 ] as const;
 
 export type ViewId = (typeof VIEW_IDS)[number];
-export type ThemeMode = 'dark' | 'light' | 'system';
 
 export const DEFAULT_GEMINI_DOCK: GeminiDockSettings = GeminiDockSettingsSchema.parse(undefined);
 
@@ -24,6 +24,7 @@ export interface UiState {
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
   theme: ThemeMode;
+  themeName: ThemeName;
   locale: Locale;
   coreStatus: CoreStatus;
   activeProjectId: string | null;
@@ -34,6 +35,7 @@ export interface UiState {
   setCommandPaletteOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setTheme: (theme: ThemeMode) => void;
+  setThemeName: (themeName: ThemeName) => void;
   setLocale: (locale: Locale) => void;
   setCoreStatus: (status: CoreStatus) => void;
   setActiveProjectId: (projectId: string | null) => void;
@@ -46,7 +48,9 @@ const initialState = {
   sidebarCollapsed: false,
   commandPaletteOpen: false,
   settingsOpen: false,
-  theme: 'dark' as ThemeMode,
+  // Defaults when nothing is persisted (main.tsx seeds these from the localStorage mirror).
+  theme: 'system' as ThemeMode,
+  themeName: 'midnight' as ThemeName,
   locale: 'pt-BR' as Locale,
   coreStatus: { state: 'starting' as const } as CoreStatus,
   activeProjectId: null as string | null,
@@ -61,6 +65,7 @@ export const useUiStore = create<UiState>((set) => ({
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setTheme: (theme) => set({ theme }),
+  setThemeName: (themeName) => set({ themeName }),
   setLocale: (locale) => set({ locale }),
   setCoreStatus: (coreStatus) => set({ coreStatus }),
   setActiveProjectId: (activeProjectId) => set({ activeProjectId }),

@@ -30,15 +30,15 @@ export interface TaskDetailProps {
 function StepStatusIcon({ status }: { status: 'running' | VerifyStepStatus }) {
   switch (status) {
     case 'running':
-      return <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />;
+      return <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />;
     case 'passed':
-      return <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />;
+      return <CheckCircle2 className="h-3.5 w-3.5 text-ok" />;
     case 'failed':
-      return <XCircle className="h-3.5 w-3.5 text-rose-400" />;
+      return <XCircle className="h-3.5 w-3.5 text-crit" />;
     case 'timeout':
-      return <Clock className="h-3.5 w-3.5 text-amber-400" />;
+      return <Clock className="h-3.5 w-3.5 text-warn" />;
     case 'skipped':
-      return <SkipForward className="h-3.5 w-3.5 text-slate-400" />;
+      return <SkipForward className="h-3.5 w-3.5 text-muted" />;
   }
 }
 
@@ -61,18 +61,18 @@ export function VerifyProgressPanel({
   return (
     <div
       data-testid="verify-progress-panel"
-      className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3"
+      className="space-y-2 rounded-lg border border-line bg-ground/60 p-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-xs font-semibold text-slate-200">{t('tasks.verifyProgressTitle')}</h4>
+        <h4 className="text-xs font-semibold text-fg">{t('tasks.verifyProgressTitle')}</h4>
         {verifyResult ? (
           <span
-            className={`rounded border px-1.5 py-0.5 font-mono text-[11px] ${
+            className={`rounded border px-1.5 py-0.5 font-code text-[11px] ${
               verifyResult.status === 'passed'
-                ? 'border-emerald-700 bg-emerald-950/60 text-emerald-300'
+                ? 'border-ok/50 bg-ok/15 text-ok'
                 : verifyResult.status === 'stale'
-                  ? 'border-amber-700 bg-amber-950/60 text-amber-300'
-                  : 'border-rose-700 bg-rose-950/60 text-rose-300'
+                  ? 'border-warn/50 bg-warn/15 text-warn'
+                  : 'border-crit/50 bg-crit/15 text-crit'
             }`}
           >
             {verifyResult.status}
@@ -80,11 +80,11 @@ export function VerifyProgressPanel({
         ) : null}
       </div>
 
-      {verifyError ? <p className="text-xs text-rose-400">{verifyError}</p> : null}
+      {verifyError ? <p className="text-xs text-crit">{verifyError}</p> : null}
 
       {verifyResult?.status === 'stale' ? (
-        <div className="flex items-center gap-2 rounded border border-amber-700/70 bg-amber-950/50 px-2.5 py-1.5 text-xs text-amber-200">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+        <div className="flex items-center gap-2 rounded border border-warn/50 bg-warn/10 px-2.5 py-1.5 text-xs text-warn">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warn" />
           <span>{t('tasks.verifyStaleWarning')}</span>
         </div>
       ) : null}
@@ -95,13 +95,13 @@ export function VerifyProgressPanel({
             <li
               key={step.stepId}
               data-testid={`verify-step-${step.stepId}`}
-              className="flex items-center justify-between rounded border border-slate-800/80 bg-slate-900/70 px-2.5 py-1.5 text-xs"
+              className="flex items-center justify-between rounded border border-line/80 bg-panel/70 px-2.5 py-1.5 text-xs"
             >
-              <span className="flex items-center gap-2 font-mono text-slate-200">
+              <span className="flex items-center gap-2 font-code text-fg">
                 <StepStatusIcon status={step.status} />
                 {step.stepId}
               </span>
-              <span className="font-mono text-[11px] text-slate-400">
+              <span className="font-code text-[11px] text-muted">
                 {t(`tasks.verifyStep.${step.status}`)}
               </span>
             </li>
@@ -110,7 +110,7 @@ export function VerifyProgressPanel({
       ) : null}
 
       {verifyResult ? (
-        <div className="flex flex-wrap gap-3 pt-1 font-mono text-[11px] text-slate-400">
+        <div className="flex flex-wrap gap-3 pt-1 font-code text-[11px] text-muted">
           <span>SHA: {verifyResult.headSha.slice(0, 7)}</span>
           <span>hash: {verifyResult.treeStateHash.slice(0, 10)}</span>
           {verifyResult.junitTotals ? (
@@ -139,21 +139,21 @@ export function TaskDetail({
 
   return (
     <div data-testid="task-detail" className="space-y-4">
-      <section className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/60 p-4">
+      <section className="space-y-3 rounded-lg border border-line bg-panel/60 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold text-slate-100">{task.title}</h2>
+              <h2 className="text-base font-semibold text-fg">{task.title}</h2>
               {task.class ? (
-                <span className="rounded border border-indigo-700/70 bg-indigo-950/60 px-1.5 py-0.5 font-mono text-[11px] text-indigo-300">
+                <span className="rounded border border-accent/50 bg-accent/15 px-1.5 py-0.5 font-code text-[11px] text-accent">
                   {task.class}
                 </span>
               ) : null}
-              <span className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
+              <span className="rounded border border-line-strong bg-ground px-1.5 py-0.5 font-code text-[11px] text-fg">
                 {task.status}
               </span>
             </div>
-            <div className="flex flex-wrap gap-3 font-mono text-xs text-slate-400">
+            <div className="flex flex-wrap gap-3 font-code text-xs text-muted">
               <span>id: {task.id}</span>
               <span>base: {task.baseSha.slice(0, 8)}</span>
               {task.specRef ? <span>spec: {task.specRef}</span> : null}
@@ -164,7 +164,7 @@ export function TaskDetail({
             type="button"
             onClick={() => onRunVerify(task.id)}
             disabled={isVerifying}
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg hover:brightness-110 disabled:opacity-60"
           >
             {isVerifying ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -182,20 +182,20 @@ export function TaskDetail({
         />
 
         <div className="space-y-1.5">
-          <h3 className="text-xs font-semibold text-slate-300">
+          <h3 className="text-xs font-semibold text-fg">
             {t('tasks.baselineTitle')} ({task.baselineChanges.length})
           </h3>
           {task.baselineChanges.length === 0 ? (
-            <p className="text-xs text-slate-500">{t('tasks.baselineEmpty')}</p>
+            <p className="text-xs text-subtle">{t('tasks.baselineEmpty')}</p>
           ) : (
             <ul className="space-y-1">
               {task.baselineChanges.map((change) => (
                 <li
                   key={`${change.kind}:${change.path}`}
-                  className="flex items-center justify-between rounded border border-slate-800 bg-slate-950/50 px-2.5 py-1 font-mono text-xs text-slate-300"
+                  className="flex items-center justify-between rounded border border-line bg-ground/50 px-2.5 py-1 font-code text-xs text-fg"
                 >
                   <span>{change.path}</span>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-muted">
                     {change.kind} {change.added !== null ? `+${change.added}` : ''}{' '}
                     {change.removed !== null ? `-${change.removed}` : ''}
                   </span>

@@ -58,10 +58,10 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
 
   const statusDotColor =
     coreStatus.state === 'ready'
-      ? 'bg-emerald-400'
+      ? 'bg-ok'
       : coreStatus.state === 'starting'
-        ? 'bg-amber-400 animate-pulse'
-        : 'bg-rose-500';
+        ? 'bg-warn animate-pulse'
+        : 'bg-crit';
 
   return (
     <aside
@@ -70,19 +70,19 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
       style={{
         width: `${sidebarCollapsed ? COMPACT_SIDEBAR_WIDTH_PX : EXPANDED_SIDEBAR_WIDTH_PX}px`,
       }}
-      className="flex h-full shrink-0 flex-col border-r border-slate-800/80 bg-slate-900/95 text-slate-200 transition-[width] duration-150 select-none"
+      className="flex h-full shrink-0 flex-col border-r border-line/80 bg-panel/95 text-fg transition-[width] duration-150 select-none"
     >
       {/* Brand header */}
-      <div className="flex h-12 items-center justify-between border-b border-slate-800/80 px-2.5">
+      <div className="flex h-12 items-center justify-between border-b border-line/80 px-2.5">
         {!sidebarCollapsed && (
           <div className="flex min-w-0 items-center gap-2">
             <span
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent/20 text-accent ring-1 ring-accent/40"
               aria-hidden="true"
             >
               <Activity className="h-4 w-4" />
             </span>
-            <span className="truncate text-sm font-semibold tracking-tight text-slate-100">
+            <span className="truncate text-sm font-semibold tracking-tight text-fg">
               {t('app.name')}
             </span>
           </div>
@@ -92,7 +92,7 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
           onClick={toggleSidebar}
           aria-label={sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}
           title={sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}
-          className={`flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-slate-800 hover:text-slate-100 ${
+          className={`flex h-8 w-8 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg ${
             sidebarCollapsed ? 'mx-auto' : ''
           }`}
         >
@@ -106,10 +106,10 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
 
       {/* Project selector (expanded) */}
       {!sidebarCollapsed && (
-        <div className="border-b border-slate-800/80 p-2.5">
+        <div className="border-b border-line/80 p-2.5">
           <label
             htmlFor="hs-active-project"
-            className="mb-1 block text-[11px] font-medium tracking-wide text-slate-400 uppercase"
+            className="mb-1 block text-[11px] font-medium tracking-wide text-muted uppercase"
           >
             {t('sidebar.projectLabel')}
           </label>
@@ -118,7 +118,7 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
             aria-label={t('sidebar.projectLabel')}
             value={activeProjectId ?? ''}
             onChange={(e) => handleProjectChange(e.target.value)}
-            className="w-full rounded-md border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+            className="w-full rounded-md border border-line-strong/80 bg-ground px-2.5 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
           >
             {projects.length === 0 ? (
               <option value="">{t('sidebar.noProjects')}</option>
@@ -143,7 +143,7 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
           onClick={() => setCommandPaletteOpen(true)}
           title={`${t('sidebar.search')} (Ctrl+K)`}
           aria-label={t('sidebar.search')}
-          className={`flex w-full items-center rounded-md border border-slate-800 bg-slate-950/70 text-xs text-slate-400 hover:border-slate-700 hover:text-slate-100 ${
+          className={`flex w-full items-center rounded-md border border-line bg-ground/70 text-xs text-muted hover:border-line-strong hover:text-fg ${
             sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-1.5'
           }`}
         >
@@ -152,7 +152,7 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
             {!sidebarCollapsed && <span>{t('sidebar.search')}</span>}
           </span>
           {!sidebarCollapsed && (
-            <kbd className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+            <kbd className="rounded bg-surface-2 px-1.5 py-0.5 font-code text-[10px] text-fg">
               Ctrl+K
             </kbd>
           )}
@@ -178,8 +178,8 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
                 sidebarCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-2.5 py-2'
               } ${
                 isActive
-                  ? 'bg-indigo-500/20 text-indigo-200 ring-1 ring-indigo-500/30'
-                  : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                  ? 'bg-accent/20 text-accent ring-1 ring-accent/30'
+                  : 'text-muted hover:bg-hover hover:text-fg'
               }`}
             >
               <Icon className="h-4 w-4 shrink-0" />
@@ -190,13 +190,13 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
       </nav>
 
       {/* Footer: Core indicator + Settings */}
-      <div className="border-t border-slate-800/80 p-2">
+      <div className="border-t border-line/80 p-2">
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
           title={t('sidebar.settings')}
           aria-label={t('sidebar.settings')}
-          className={`flex w-full items-center rounded-md text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-100 ${
+          className={`flex w-full items-center rounded-md text-xs font-medium text-muted hover:bg-hover hover:text-fg ${
             sidebarCollapsed ? 'justify-center p-2.5' : 'justify-between px-2.5 py-2'
           }`}
         >
@@ -205,7 +205,7 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
             {!sidebarCollapsed && <span>{t('sidebar.settings')}</span>}
           </span>
           {!sidebarCollapsed && (
-            <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
+            <span className="flex items-center gap-1.5 text-[11px] text-muted">
               <span className={`h-2 w-2 rounded-full ${statusDotColor}`} />
               <span>{t('sidebar.coreStatus')}</span>
             </span>

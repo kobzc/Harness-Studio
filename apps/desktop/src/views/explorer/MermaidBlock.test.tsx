@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUiStore } from '../../store/ui';
+import { THEME_CHANGE_EVENT } from '../../theme/theme';
 import { MermaidBlock } from './MermaidBlock';
 
 const initializeMock = vi.fn();
@@ -91,5 +92,68 @@ describe('MermaidBlock', () => {
     await waitFor(() => {
       expect(renderMock).toHaveBeenCalledTimes(1);
     });
+  });
+  it('initializes mermaid with the base theme from CSS tokens and re-renders on hs:themechange', async () => {
+    const root = document.documentElement;
+    const setTokens = (tokens: Record<string, string>) => {
+      for (const [name, value] of Object.entries(tokens)) {
+        root.style.setProperty(name, value);
+      }
+    };
+    setTokens({
+      '--surface-2': 'rgb(10, 15, 31)',
+      '--panel': 'rgb(17, 23, 51)',
+      '--fg': 'rgb(205, 214, 244)',
+      '--line-strong': 'rgb(37, 48, 99)',
+      '--accent': 'rgb(122, 162, 247)',
+    });
+    renderMock.mockResolvedValue({
+      svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>OK</text></svg>',
+    });
+
+    try {
+      render(
+        <MermaidBlock
+          code="flowchart LR
+A-->B"
+        />,
+      );
+      await screen.findByTestId('mermaid-block');
+
+      expect(initializeMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          theme: 'base',
+          securityLevel: 'strict',
+          themeVariables: expect.objectContaining({
+            background: 'rgb(10, 15, 31)',
+            primaryColor: 'rgb(17, 23, 51)',
+            primaryTextColor: 'rgb(205, 214, 244)',
+            lineColor: 'rgb(37, 48, 99)',
+          }),
+        }),
+      );
+      const rendersBefore = renderMock.mock.calls.length;
+
+      setTokens({ '--surface-2': 'rgb(243, 243, 243)', '--fg': 'rgb(26, 35, 66)' });
+      act(() => {
+        window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT));
+      });
+
+      await waitFor(() => {
+        expect(renderMock.mock.calls.length).toBeGreaterThan(rendersBefore);
+      });
+      await screen.findByTestId('mermaid-block');
+      expect(initializeMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          theme: 'base',
+          themeVariables: expect.objectContaining({
+            background: 'rgb(243, 243, 243)',
+            primaryTextColor: 'rgb(26, 35, 66)',
+          }),
+        }),
+      );
+    } finally {
+      root.removeAttribute('style');
+    }
   });
 });

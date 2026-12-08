@@ -37,15 +37,15 @@ export function MapMode({
   };
 
   if (loading) {
-    return <div className="p-4 text-xs text-slate-400">{t('explorer.loadingFiles')}</div>;
+    return <div className="p-4 text-xs text-muted">{t('explorer.loadingFiles')}</div>;
   }
 
   if (groups.length === 0) {
-    return <div className="p-4 text-xs text-slate-400">{t('explorer.noFiles')}</div>;
+    return <div className="p-4 text-xs text-muted">{t('explorer.noFiles')}</div>;
   }
 
   return (
-    <div data-testid="map-mode" className="divide-y divide-slate-800/70">
+    <div data-testid="map-mode" className="divide-y divide-line/70">
       {groups.map(({ role, items }) => {
         const isCollapsed = Boolean(collapsedRoles[role]);
         const changedCount = items.reduce(
@@ -59,23 +59,23 @@ export function MapMode({
               type="button"
               onClick={() => toggleRole(role)}
               aria-expanded={!isCollapsed}
-              className="flex w-full items-center justify-between bg-slate-900/50 px-3 py-2 text-left text-xs font-medium text-slate-300 hover:bg-slate-900"
+              className="flex w-full items-center justify-between bg-panel/50 px-3 py-2 text-left text-xs font-medium text-fg hover:bg-hover"
             >
               <span className="flex items-center gap-1.5">
                 {isCollapsed ? (
-                  <ChevronRight className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <ChevronRight className="h-3.5 w-3.5 text-subtle" aria-hidden="true" />
                 ) : (
-                  <ChevronDown className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <ChevronDown className="h-3.5 w-3.5 text-subtle" aria-hidden="true" />
                 )}
                 <span>{t(`explorer.role.${role}`)}</span>
               </span>
-              <span className="flex items-center gap-1.5 font-mono text-[11px]">
+              <span className="flex items-center gap-1.5 font-code text-[11px]">
                 {changedCount > 0 && (
-                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                  <span className="rounded bg-warn/15 px-1.5 py-0.5 text-[10px] text-warn">
                     {changedCount}
                   </span>
                 )}
-                <span className="text-slate-500">{items.length}</span>
+                <span className="text-subtle">{items.length}</span>
               </span>
             </button>
 
@@ -92,23 +92,18 @@ export function MapMode({
                       type="button"
                       onClick={() => onSelectFile(item.path)}
                       className={`flex w-full items-center justify-between gap-2 px-4 py-1.5 text-left text-xs transition ${
-                        isSelected
-                          ? 'bg-indigo-500/15 text-indigo-100'
-                          : 'text-slate-300 hover:bg-slate-900/70'
+                        isSelected ? 'bg-accent/15 text-fg' : 'text-fg hover:bg-hover'
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-2">
-                        <FileText
-                          className="h-3.5 w-3.5 shrink-0 text-slate-500"
-                          aria-hidden="true"
-                        />
-                        <span className="truncate font-mono text-[11px]" title={item.path}>
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />
+                        <span className="truncate font-code text-[11px]" title={item.path}>
                           {item.path}
                         </span>
                       </span>
                       {badgeMeta && (
                         <span
-                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded font-mono text-[10px] font-semibold ring-1 ${badgeMeta.className}`}
+                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded font-code text-[10px] font-semibold ring-1 ${badgeMeta.className}`}
                         >
                           {badgeMeta.badge}
                         </span>

@@ -7,8 +7,8 @@ export function SessionsView() {
 
   return (
     <div className="space-y-2 p-6">
-      <h1 className="text-xl font-semibold tracking-tight text-slate-100">{t('nav.sessions')}</h1>
-      <p className="text-sm text-slate-400">{t('view.sessions.description')}</p>
+      <h1 className="text-xl font-semibold tracking-tight text-fg">{t('nav.sessions')}</h1>
+      <p className="text-sm text-muted">{t('view.sessions.description')}</p>
     </div>
   );
 }

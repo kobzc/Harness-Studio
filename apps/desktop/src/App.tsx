@@ -18,7 +18,8 @@ import {
   subscribeCoreStatus,
 } from './lib/core';
 import { type Locale, translate } from './lib/i18n';
-import { type ThemeMode, useUiStore } from './store/ui';
+import { useUiStore } from './store/ui';
+import { isThemeMode, isThemeName, useTheme } from './theme/theme';
 import { DispatcherView } from './views/dispatcher';
 import { OverviewView } from './views/overview';
 import { PromptLabView } from './views/promptlab';
@@ -42,25 +43,15 @@ function DesktopShell() {
   const activeView = useUiStore((s) => s.activeView);
   const coreStatus = useUiStore((s) => s.coreStatus);
   const setCoreStatus = useUiStore((s) => s.setCoreStatus);
-  const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
+  const setThemeName = useUiStore((s) => s.setThemeName);
   const locale = useUiStore((s) => s.locale);
   const setLocale = useUiStore((s) => s.setLocale);
   const setActiveProjectId = useUiStore((s) => s.setActiveProjectId);
   const setGeminiDock = useUiStore((s) => s.setGeminiDock);
 
-  // Apply theme to document element.
-  useEffect(() => {
-    const root = document.documentElement;
-    const effectiveDark =
-      theme === 'dark' ||
-      (theme === 'system' &&
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-color-scheme: dark)').matches);
-    root.classList.toggle('dark', effectiveDark);
-    root.classList.toggle('light', !effectiveDark);
-  }, [theme]);
+  // Apply theme attributes on <html> (and follow the OS while the mode is "system").
+  useTheme();
 
   // Subscribe to core://status and core://notification events from the Rust shell.
   useEffect(() => {
@@ -122,18 +113,19 @@ function DesktopShell() {
     let cancelled = false;
     void Promise.allSettled([
       coreCall('settings.get', { key: 'theme' }),
+      coreCall('settings.get', { key: 'theme_name' }),
       coreCall('settings.get', { key: 'locale' }),
       coreCall('settings.get', { key: 'active_project_id' }),
       coreCall('settings.get', { key: 'gemini_dock' }),
-    ]).then(([themeRes, localeRes, projectRes, dockRes]) => {
+    ]).then(([themeRes, themeNameRes, localeRes, projectRes, dockRes]) => {
       if (cancelled) {
         return;
       }
-      if (
-        themeRes.status === 'fulfilled' &&
-        (themeRes.value === 'dark' || themeRes.value === 'light' || themeRes.value === 'system')
-      ) {
-        setTheme(themeRes.value as ThemeMode);
+      if (themeRes.status === 'fulfilled' && isThemeMode(themeRes.value)) {
+        setTheme(themeRes.value);
+      }
+      if (themeNameRes.status === 'fulfilled' && isThemeName(themeNameRes.value)) {
+        setThemeName(themeNameRes.value);
       }
       if (
         localeRes.status === 'fulfilled' &&
@@ -155,7 +147,7 @@ function DesktopShell() {
     return () => {
       cancelled = true;
     };
-  }, [isCoreReady, setActiveProjectId, setGeminiDock, setLocale, setTheme]);
+  }, [isCoreReady, setActiveProjectId, setGeminiDock, setLocale, setTheme, setThemeName]);
 
   const projectsQuery = useQuery<Project[]>({
     queryKey: ['projects'],
@@ -181,7 +173,7 @@ function DesktopShell() {
         return (
           <Suspense
             fallback={
-              <div className="p-6 text-xs text-slate-400">
+              <div className="p-6 text-xs text-muted">
                 {translate(locale, 'explorer.loadingFiles')}
               </div>
             }
@@ -201,14 +193,14 @@ function DesktopShell() {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-ground text-fg">
       <StatusBanner />
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <Sidebar
           projects={projectsQuery.data}
           onSelectProject={(projectId) => setActiveProjectMutation.mutate(projectId)}
         />
-        <main className="min-w-0 flex-1 overflow-y-auto bg-slate-950">{renderActiveView()}</main>
+        <main className="min-w-0 flex-1 overflow-y-auto bg-ground">{renderActiveView()}</main>
       </div>
       <CommandPalette />
       <SettingsModal />

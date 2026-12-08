@@ -54,4 +54,24 @@ describe('SettingsModal', () => {
     await user.selectOptions(onUndockSelect, 'leave_open');
     expect(screen.queryByText(/configurações salvas/i)).not.toBeInTheDocument();
   });
+
+  it('persists the colour theme as settings.theme_name next to settings.theme', async () => {
+    const user = userEvent.setup();
+    render(<SettingsModal />);
+
+    await user.selectOptions(screen.getByLabelText(/tema de cores/i), 'violet');
+    await user.selectOptions(screen.getByLabelText(/^modo$/i), 'light');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(invokeMock).toHaveBeenCalledWith('core_call', {
+      method: 'settings.set',
+      params: { key: 'theme_name', value: 'violet' },
+    });
+    expect(invokeMock).toHaveBeenCalledWith('core_call', {
+      method: 'settings.set',
+      params: { key: 'theme', value: 'light' },
+    });
+    expect(useUiStore.getState().themeName).toBe('violet');
+    expect(useUiStore.getState().theme).toBe('light');
+  });
 });

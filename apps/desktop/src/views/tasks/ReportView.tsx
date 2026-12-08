@@ -85,24 +85,24 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
   return (
     <section
       data-testid="report-view"
-      className="space-y-4 rounded-lg border border-slate-800 bg-slate-900/60 p-4"
+      className="space-y-4 rounded-lg border border-line bg-panel/60 p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <FileText className="h-4 w-4 text-indigo-400" />
-          <h3 className="text-sm font-semibold text-slate-100">{t('tasks.reportTitle')}</h3>
+          <FileText className="h-4 w-4 text-accent" />
+          <h3 className="text-sm font-semibold text-fg">{t('tasks.reportTitle')}</h3>
         </div>
         <div className="flex items-center gap-2">
           {reportData ? (
             <>
-              <div className="inline-flex rounded-md border border-slate-800 bg-slate-950 p-0.5 text-xs">
+              <div className="inline-flex rounded-md border border-line bg-ground p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => setViewMode('rendered')}
                   className={`rounded px-2 py-0.5 ${
                     viewMode === 'rendered'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-accent text-accent-fg'
+                      : 'text-muted hover:text-fg'
                   }`}
                 >
                   {t('tasks.reportRendered')}
@@ -111,9 +111,7 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
                   type="button"
                   onClick={() => setViewMode('raw')}
                   className={`rounded px-2 py-0.5 ${
-                    viewMode === 'raw'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
+                    viewMode === 'raw' ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg'
                   }`}
                 >
                   {t('tasks.reportRaw')}
@@ -122,11 +120,11 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
+                className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-panel px-2.5 py-1 text-xs text-fg hover:bg-hover"
               >
                 {copied ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    <Check className="h-3.5 w-3.5 text-ok" />
                     {t('tasks.reportCopied')}
                   </>
                 ) : (
@@ -142,7 +140,7 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
             type="button"
             onClick={() => buildMutation.mutate()}
             disabled={buildMutation.isPending}
-            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg hover:brightness-110 disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${buildMutation.isPending ? 'animate-spin' : ''}`} />
             {buildMutation.isPending ? t('tasks.reportBuilding') : t('tasks.reportBuild')}
@@ -153,12 +151,12 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
       <div className="grid gap-3 md:grid-cols-3">
         <div className="space-y-1 md:col-span-2">
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor="report-summary-input" className="text-xs font-medium text-slate-300">
+            <label htmlFor="report-summary-input" className="text-xs font-medium text-fg">
               {t('tasks.reportSummaryLabel')}
             </label>
             <span
-              className={`font-mono text-[11px] ${
-                liveTokenCount > SUMMARY_TARGET_TOKENS ? 'text-amber-300' : 'text-slate-400'
+              className={`font-code text-[11px] ${
+                liveTokenCount > SUMMARY_TARGET_TOKENS ? 'text-warn' : 'text-muted'
               }`}
             >
               {liveTokenCount}/{SUMMARY_TARGET_TOKENS} tokens
@@ -170,12 +168,12 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
             placeholder={t('tasks.reportSummaryPlaceholder')}
-            className="w-full rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+            className="w-full rounded-md border border-line bg-ground px-2.5 py-1.5 text-xs text-fg placeholder-subtle focus:border-accent focus:outline-none"
           />
         </div>
 
         <div className="space-y-1">
-          <label htmlFor="report-base-input" className="text-xs font-medium text-slate-300">
+          <label htmlFor="report-base-input" className="text-xs font-medium text-fg">
             {t('tasks.reportBaseLabel')}
           </label>
           <input
@@ -184,13 +182,13 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
             value={base}
             onChange={(e) => setBase(e.target.value)}
             placeholder={t('tasks.reportBasePlaceholder')}
-            className="w-full rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+            className="w-full rounded-md border border-line bg-ground px-2.5 py-1.5 font-code text-xs text-fg placeholder-subtle focus:border-accent focus:outline-none"
           />
         </div>
       </div>
 
       {buildMutation.isError ? (
-        <div className="rounded-md border border-rose-800 bg-rose-950/40 px-3 py-2 text-xs text-rose-300">
+        <div className="rounded-md border border-crit/50 bg-crit/10 px-3 py-2 text-xs text-crit">
           {buildMutation.error instanceof Error
             ? buildMutation.error.message
             : String(buildMutation.error)}
@@ -200,9 +198,9 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
       {isStale ? (
         <div
           data-testid="report-stale-banner"
-          className="flex items-center gap-2 rounded-md border border-amber-700/70 bg-amber-950/50 px-3 py-2 text-xs text-amber-200"
+          className="flex items-center gap-2 rounded-md border border-warn/50 bg-warn/10 px-3 py-2 text-xs text-warn"
         >
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+          <AlertTriangle className="h-4 w-4 shrink-0 text-warn" />
           <span>{t('tasks.reportStaleWarning')}</span>
         </div>
       ) : null}
@@ -210,28 +208,28 @@ export function ReportView({ projectId, taskId = null, baseRef = null }: ReportV
       {isOverTarget ? (
         <div
           data-testid="report-overtarget-banner"
-          className="flex items-center gap-2 rounded-md border border-amber-700/70 bg-amber-950/40 px-3 py-2 text-xs text-amber-200"
+          className="flex items-center gap-2 rounded-md border border-warn/50 bg-warn/10 px-3 py-2 text-xs text-warn"
         >
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+          <AlertTriangle className="h-4 w-4 shrink-0 text-warn" />
           <span>{t('tasks.reportOverTargetWarning')}</span>
         </div>
       ) : null}
 
       {reportData ? (
         viewMode === 'rendered' ? (
-          <div className="rounded-md border border-slate-800 bg-slate-950/70 p-4">
+          <div className="rounded-md border border-line bg-ground/70 p-4">
             <MarkdownView content={reportData.markdown} />
           </div>
         ) : (
           <pre
             data-testid="report-raw-markdown"
-            className="max-h-[480px] overflow-auto rounded-md border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-200"
+            className="max-h-[480px] overflow-auto rounded-md border border-line bg-ground p-3 font-code text-xs text-fg"
           >
             {reportData.markdown}
           </pre>
         )
       ) : (
-        <p className="text-xs text-slate-400">{t('tasks.reportEmpty')}</p>
+        <p className="text-xs text-muted">{t('tasks.reportEmpty')}</p>
       )}
     </section>
   );

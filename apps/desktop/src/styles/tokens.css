@@ -1,0 +1,107 @@
+/*
+ * Semantic tokens → Tailwind 4 utilities (ADR-0015).
+ * Values live in ./themes.css; components only use these semantic utilities
+ * (bg-surface, text-muted, border-line, bg-accent/20...). Translucent variants come from the
+ * opacity modifier, which Tailwind compiles to color-mix() over the CSS variable.
+ * The default Tailwind palette is removed so raw classes (bg-slate-950...) generate nothing;
+ * theme/no-raw-palette.test.ts also rejects them in source.
+ */
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme {
+  --color-*: initial;
+  --font-*: initial;
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --default-transition-duration: 220ms;
+  --default-transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@theme inline {
+  --color-ground: var(--ground);
+  --color-chrome: var(--chrome);
+  --color-chrome-fg: var(--chrome-fg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-panel: var(--panel);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-crit: var(--crit);
+  --color-info: var(--info);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn-soft: var(--warn-soft);
+  --color-crit-soft: var(--crit-soft);
+  --color-codex: var(--codex);
+  --color-antigravity: var(--antigravity);
+  --color-claude: var(--claude);
+  --color-ed-bg: var(--ed-bg);
+  --color-ed-fg: var(--ed-fg);
+  --font-head: var(--font-head-stack);
+  --font-ui: var(--font-ui-stack);
+  --font-code: var(--font-code-stack);
+  --default-font-family: var(--font-ui-stack);
+  --default-mono-font-family: var(--font-code-stack);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  [data-theme="light"] {
+    color-scheme: light;
+  }
+
+  body {
+    background: var(--ground);
+    color: var(--fg);
+    font-family: var(--font-ui-stack);
+    font-size: var(--fs);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: var(--ed-selection);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
+
+/* biome-ignore-start lint/complexity/noImportantStyles: reduced motion must beat component transitions */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* biome-ignore-end lint/complexity/noImportantStyles: reduced motion must beat component transitions */

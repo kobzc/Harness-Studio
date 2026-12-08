@@ -74,43 +74,39 @@ function formatAsOfTimestamp(asOf: string, locale: Locale): string {
 function getToneClasses(tone: BlockTone): string {
   switch (tone) {
     case 'warning':
-      return 'border-amber-500/40 bg-amber-950/30 text-amber-200';
+      return 'border-warn/40 bg-warn/10 text-warn';
     case 'error':
-      return 'border-rose-500/40 bg-rose-950/30 text-rose-200';
+      return 'border-crit/40 bg-crit/10 text-crit';
     case 'success':
-      return 'border-emerald-500/40 bg-emerald-950/25 text-emerald-200';
+      return 'border-ok/40 bg-ok/10 text-ok';
     default:
-      return 'border-slate-800 bg-slate-950/40 text-slate-200';
+      return 'border-line bg-ground/40 text-fg';
   }
 }
 
 function getBadgeClasses(tone: BlockTone): string {
   switch (tone) {
     case 'warning':
-      return 'border-amber-500/40 bg-amber-950/50 text-amber-300';
+      return 'border-warn/40 bg-warn/10 text-warn';
     case 'error':
-      return 'border-rose-500/40 bg-rose-950/50 text-rose-300';
+      return 'border-crit/40 bg-crit/10 text-crit';
     case 'success':
-      return 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300';
+      return 'border-ok/40 bg-ok/10 text-ok';
     default:
-      return 'border-slate-700 bg-slate-800/80 text-slate-300';
+      return 'border-line-strong bg-surface-2/80 text-fg';
   }
 }
 
 function ToneIcon({ tone }: { tone: BlockTone }) {
   switch (tone) {
     case 'warning':
-      return (
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
-      );
+      return <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />;
     case 'error':
-      return <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />;
+      return <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-crit" aria-hidden="true" />;
     case 'success':
-      return (
-        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-      );
+      return <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-ok" aria-hidden="true" />;
     default:
-      return <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />;
+      return <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-hidden="true" />;
   }
 }
 
@@ -171,9 +167,9 @@ function renderTableBlock(data: unknown) {
   });
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/50">
+    <div className="overflow-x-auto rounded-lg border border-line bg-ground/50">
       <table className="min-w-full border-collapse text-left text-xs">
-        <thead className="border-b border-slate-800 bg-slate-900/80 text-slate-400">
+        <thead className="border-b border-line bg-panel/80 text-muted">
           <tr>
             {headerEntries.map((header) => (
               <th key={header.key} className="px-3 py-2 font-medium">
@@ -182,9 +178,9 @@ function renderTableBlock(data: unknown) {
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-800/70 text-slate-200">
+        <tbody className="divide-y divide-line/70 text-fg">
           {rowEntries.map((row) => (
-            <tr key={row.rowKey} className="hover:bg-slate-900/40">
+            <tr key={row.rowKey} className="hover:bg-hover">
               {row.cells.map((cell) => (
                 <td key={cell.key} className="px-3 py-2 align-top">
                   {cell.value}
@@ -223,7 +219,7 @@ function renderListBlock(
 
   return (
     <div className="space-y-2">
-      {payload.title ? <p className="text-xs font-medium text-slate-400">{payload.title}</p> : null}
+      {payload.title ? <p className="text-xs font-medium text-muted">{payload.title}</p> : null}
 
       {isSuggestionList ? (
         <div className="flex flex-wrap gap-2">
@@ -236,7 +232,7 @@ function renderListBlock(
                 type="button"
                 disabled={disabled}
                 onClick={() => onAskSuggestion?.(promptText)}
-                className="rounded-full border border-indigo-500/40 bg-indigo-950/40 px-3 py-1.5 text-xs font-medium text-indigo-200 transition-colors hover:border-indigo-400 hover:bg-indigo-900/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-full border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent transition-colors hover:border-accent hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {item.label}
               </button>
@@ -244,7 +240,7 @@ function renderListBlock(
           })}
         </div>
       ) : (
-        <ul className="divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-slate-950/40">
+        <ul className="divide-y divide-line/80 rounded-lg border border-line bg-ground/40">
           {items.map((item) => {
             const tone = parseTone(item.tone);
             const itemKey = nextUniqueKey(
@@ -257,11 +253,9 @@ function renderListBlock(
                 className="flex items-start justify-between gap-3 px-3 py-2 text-xs"
               >
                 <div className="min-w-0 space-y-0.5">
-                  <p className="font-medium text-slate-100">{item.label}</p>
+                  <p className="font-medium text-fg">{item.label}</p>
                   {item.detail ? (
-                    <p className="break-words font-mono text-[11px] text-slate-400">
-                      {item.detail}
-                    </p>
+                    <p className="break-words font-code text-[11px] text-muted">{item.detail}</p>
                   ) : null}
                 </div>
                 {item.badge ? (
@@ -295,7 +289,7 @@ function renderLinkBlock(data: unknown, setActiveView: (view: ViewId) => void) {
       <button
         type="button"
         onClick={() => setActiveView(targetView)}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900 px-3 py-1.5 text-xs font-medium text-indigo-300 transition-colors hover:border-indigo-500/60 hover:bg-indigo-950/40 hover:text-indigo-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong/80 bg-panel px-3 py-1.5 text-xs font-medium text-accent transition-colors hover:border-accent/60 hover:bg-accent/10 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         <span>{payload.label}</span>
         <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -337,24 +331,24 @@ export function AnswerCard({ answer, locale, disabled = false, onAskSuggestion }
     <article
       data-testid="chat-answer-card"
       data-intent={answer.intent}
-      className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/75 p-4"
+      className="space-y-3 rounded-xl border border-line bg-panel/75 p-4"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line/80 pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full border border-emerald-500/40 bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+          <span className="rounded-full border border-ok/40 bg-ok/10 px-2.5 py-0.5 text-[11px] font-medium text-ok">
             {t('chat.cardBadge')}
           </span>
-          <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+          <span className="rounded-full border border-line-strong bg-surface-2/80 px-2 py-0.5 text-[11px] font-medium text-fg">
             {t(`chat.intent.${answer.intent}`)}
           </span>
-          <h3 className="text-sm font-semibold text-slate-100">{answer.title}</h3>
+          <h3 className="text-sm font-semibold text-fg">{answer.title}</h3>
         </div>
 
         <time
           data-testid="chat-answer-asof"
           dateTime={answer.asOf}
           title={answer.asOf}
-          className="inline-flex items-center gap-1 text-[11px] text-slate-400"
+          className="inline-flex items-center gap-1 text-[11px] text-muted"
         >
           <Clock className="h-3 w-3" aria-hidden="true" />
           <span>
@@ -367,14 +361,14 @@ export function AnswerCard({ answer, locale, disabled = false, onAskSuggestion }
 
       <footer
         data-testid="chat-answer-sources"
-        className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-2.5 text-[11px] text-slate-400"
+        className="flex flex-wrap items-center gap-1.5 border-t border-line/80 pt-2.5 text-[11px] text-muted"
       >
-        <Database className="h-3 w-3 shrink-0 text-slate-500" aria-hidden="true" />
-        <span className="font-medium text-slate-400">{t('chat.sourcesLabel')}:</span>
+        <Database className="h-3 w-3 shrink-0 text-subtle" aria-hidden="true" />
+        <span className="font-medium text-muted">{t('chat.sourcesLabel')}:</span>
         {answer.sources.map((source) => (
           <span
             key={source}
-            className="rounded border border-slate-700/80 bg-slate-950/60 px-1.5 py-0.5 font-mono text-[10px] text-slate-300"
+            className="rounded border border-line-strong/80 bg-ground/60 px-1.5 py-0.5 font-code text-[10px] text-fg"
           >
             {source}
           </span>

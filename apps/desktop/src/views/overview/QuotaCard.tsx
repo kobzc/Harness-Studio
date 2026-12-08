@@ -62,26 +62,26 @@ function groupWindowsByBucket(
 function getToneBarClass(tone: QuotaTone): string {
   switch (tone) {
     case 'crit':
-      return 'bg-rose-500';
+      return 'bg-crit';
     case 'warn':
-      return 'bg-amber-400';
+      return 'bg-warn';
     case 'ok':
-      return 'bg-emerald-500';
+      return 'bg-ok';
     default:
-      return 'bg-slate-600';
+      return 'bg-line-strong';
   }
 }
 
 function getToneTextClass(tone: QuotaTone): string {
   switch (tone) {
     case 'crit':
-      return 'text-rose-300';
+      return 'text-crit';
     case 'warn':
-      return 'text-amber-300';
+      return 'text-warn';
     case 'ok':
-      return 'text-emerald-300';
+      return 'text-ok';
     default:
-      return 'text-slate-400';
+      return 'text-muted';
   }
 }
 
@@ -110,16 +110,16 @@ export function QuotaCard({
   return (
     <article
       data-testid={`quota-card-${providerId}`}
-      className="flex flex-col rounded-xl border border-slate-800 bg-slate-900/70 p-4"
+      className="flex flex-col rounded-xl border border-line bg-panel/70 p-4"
     >
-      <header className="flex items-start justify-between gap-2 border-b border-slate-800/80 pb-3">
+      <header className="flex items-start justify-between gap-2 border-b border-line/80 pb-3">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2">
-            <Gauge className="h-4 w-4 shrink-0 text-indigo-400" aria-hidden="true" />
-            <h3 className="truncate text-sm font-semibold text-slate-100">{providerName}</h3>
+            <Gauge className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+            <h3 className="truncate text-sm font-semibold text-fg">{providerName}</h3>
           </div>
           {detectedPlan && (
-            <span className="inline-flex items-center rounded-md border border-slate-700/80 bg-slate-950/80 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+            <span className="inline-flex items-center rounded-md border border-line-strong/80 bg-ground/80 px-2 py-0.5 text-[11px] font-medium text-fg">
               {formatPlanLabel(detectedPlan, locale)}
             </span>
           )}
@@ -130,10 +130,10 @@ export function QuotaCard({
           onClick={() => onRefresh?.(providerId)}
           disabled={disabled || isRefreshing}
           aria-label={`${t('overview.quotaRefreshProvider')} ${providerName}`}
-          className="inline-flex items-center justify-center rounded-md border border-slate-700/80 bg-slate-950/70 p-1.5 text-slate-300 transition hover:border-indigo-500/50 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center justify-center rounded-md border border-line-strong/80 bg-ground/70 p-1.5 text-muted transition hover:border-accent/50 hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
         >
           <RefreshCw
-            className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-indigo-400' : ''}`}
+            className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-accent' : ''}`}
             aria-hidden="true"
           />
         </button>
@@ -141,14 +141,14 @@ export function QuotaCard({
 
       <div className="mt-3 flex-1 space-y-4">
         {bucketGroups.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-3 py-4 text-center text-xs text-slate-400">
+          <p className="rounded-lg border border-dashed border-line bg-ground/40 px-3 py-4 text-center text-xs text-muted">
             {t('overview.quotaEmpty')}
           </p>
         ) : (
           bucketGroups.map(({ bucket, items }) => (
             <div key={bucket} className="space-y-2.5">
               {showBucketHeaders && (
-                <div className="text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
+                <div className="text-[11px] font-semibold tracking-wide text-muted uppercase">
                   {formatBucketLabel(providerId, bucket, locale)}
                 </div>
               )}
@@ -162,12 +162,12 @@ export function QuotaCard({
                     return (
                       <div
                         key={`${win.bucket}:${win.window}`}
-                        className="space-y-1.5 rounded-lg border border-slate-800/80 bg-slate-950/50 p-2.5"
+                        className="space-y-1.5 rounded-lg border border-line/80 bg-ground/50 p-2.5"
                       >
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-medium text-slate-200">{windowLabel}</span>
+                          <span className="font-medium text-fg">{windowLabel}</span>
                           <span
-                            className={`font-mono font-semibold ${getToneTextClass(formatted.tone)}`}
+                            className={`font-code font-semibold ${getToneTextClass(formatted.tone)}`}
                           >
                             {formatted.label}
                           </span>
@@ -179,7 +179,7 @@ export function QuotaCard({
                           aria-valuenow={formatted.progressPct}
                           aria-valuemin={0}
                           aria-valuemax={100}
-                          className="h-2 w-full overflow-hidden rounded-full bg-slate-800"
+                          className="h-2 w-full overflow-hidden rounded-full bg-surface-2"
                         >
                           <div
                             className={`h-full rounded-full transition-all ${getToneBarClass(formatted.tone)}`}
@@ -188,7 +188,7 @@ export function QuotaCard({
                         </div>
 
                         {formatted.resetLabel && (
-                          <div className="text-[11px] text-slate-400">{formatted.resetLabel}</div>
+                          <div className="text-[11px] text-muted">{formatted.resetLabel}</div>
                         )}
                       </div>
                     );
@@ -198,17 +198,17 @@ export function QuotaCard({
                     return (
                       <div
                         key={`${win.bucket}:${win.window}`}
-                        className="space-y-1 rounded-lg border border-slate-800/70 bg-slate-950/40 p-2.5"
+                        className="space-y-1 rounded-lg border border-line/70 bg-ground/40 p-2.5"
                       >
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-medium text-slate-300">{windowLabel}</span>
-                          <span className="inline-flex items-center gap-1 rounded-full border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-400">
+                          <span className="font-medium text-fg">{windowLabel}</span>
+                          <span className="inline-flex items-center gap-1 rounded-full border border-line-strong/80 bg-panel px-2 py-0.5 text-[11px] font-medium text-muted">
                             <MinusCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
                             {formatted.label}
                           </span>
                         </div>
                         {formatted.reasonLabel && (
-                          <div className="text-[11px] text-slate-500">{formatted.reasonLabel}</div>
+                          <div className="text-[11px] text-subtle">{formatted.reasonLabel}</div>
                         )}
                       </div>
                     );
@@ -217,33 +217,30 @@ export function QuotaCard({
                   return (
                     <div
                       key={`${win.bucket}:${win.window}`}
-                      className="space-y-1.5 rounded-lg border border-amber-500/25 bg-amber-950/20 p-2.5"
+                      className="space-y-1.5 rounded-lg border border-warn/25 bg-warn/10 p-2.5"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-medium text-slate-200">{windowLabel}</span>
-                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/60 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+                        <span className="font-medium text-fg">{windowLabel}</span>
+                        <span className="inline-flex items-center gap-1 rounded-full border border-warn/40 bg-warn/15 px-2 py-0.5 text-[11px] font-medium text-warn">
                           <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
                           {formatted.label}
                         </span>
                       </div>
 
                       {formatted.reasonLabel && (
-                        <div className="text-[11px] text-amber-200/80">{formatted.reasonLabel}</div>
+                        <div className="text-[11px] text-muted">{formatted.reasonLabel}</div>
                       )}
 
                       {formatted.lastValidLabel && (
-                        <div className="text-[11px] text-slate-400">{formatted.lastValidLabel}</div>
+                        <div className="text-[11px] text-muted">{formatted.lastValidLabel}</div>
                       )}
 
                       {formatted.rawRef && (
                         <div
                           title={formatted.rawRef}
-                          className="inline-flex max-w-full items-center gap-1 rounded border border-slate-700/80 bg-slate-950/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
+                          className="inline-flex max-w-full items-center gap-1 rounded border border-line-strong/80 bg-ground/70 px-1.5 py-0.5 font-code text-[10px] text-muted"
                         >
-                          <FileText
-                            className="h-3 w-3 shrink-0 text-slate-500"
-                            aria-hidden="true"
-                          />
+                          <FileText className="h-3 w-3 shrink-0 text-subtle" aria-hidden="true" />
                           <span className="truncate">
                             {t('overview.quotaRawRef')}: {getRawRefBasename(formatted.rawRef)}
                           </span>

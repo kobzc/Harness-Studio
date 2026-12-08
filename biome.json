@@ -18,7 +18,12 @@
       "!!**/Relatórios de planejamento",
       "!!docs",
       "!!fixtures",
-      "!!packages/core/src/adapters/codex/generated"
+      "!!packages/core/src/adapters/codex/generated",
+      "!!.agent",
+      "!!.agents",
+      "!!.claude",
+      "!!.codex",
+      "!!prototypes"
     ]
   },
   "formatter": {
@@ -27,6 +32,11 @@
     "indentWidth": 2,
     "lineEnding": "lf",
     "lineWidth": 100
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
   },
   "javascript": {
     "formatter": {

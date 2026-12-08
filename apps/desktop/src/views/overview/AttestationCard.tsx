@@ -141,19 +141,19 @@ export function AttestationCard({
   return (
     <section
       aria-labelledby="hs-attestations-heading"
-      className="rounded-xl border border-slate-800 bg-slate-900/70 p-4"
+      className="rounded-xl border border-line bg-panel/70 p-4"
     >
-      <header className="flex items-start gap-2.5 border-b border-slate-800/80 pb-3">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" aria-hidden="true" />
+      <header className="flex items-start gap-2.5 border-b border-line/80 pb-3">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
         <div className="space-y-0.5">
-          <h2 id="hs-attestations-heading" className="text-sm font-semibold text-slate-100">
+          <h2 id="hs-attestations-heading" className="text-sm font-semibold text-fg">
             {t('overview.attestationsTitle')}
           </h2>
-          <p className="text-xs text-slate-400">{t('overview.attestationsSubtitle')}</p>
+          <p className="text-xs text-muted">{t('overview.attestationsSubtitle')}</p>
         </div>
       </header>
 
-      <div className="mt-3 divide-y divide-slate-800/70">
+      <div className="mt-3 divide-y divide-line/70">
         {REQUIRED_ATTESTATION_DEFINITIONS.map((def) => {
           const row = findLatestRow(attestations, def.provider, def.name);
           const evalResult = evaluateAttestationDisplay(row, now);
@@ -163,17 +163,17 @@ export function AttestationCard({
 
           const statusBadge =
             evalResult.status === 'valid' ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-950/60 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+              <span className="inline-flex items-center gap-1 rounded-full border border-ok/40 bg-ok/15 px-2 py-0.5 text-[11px] font-medium text-ok">
                 <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                 {t('overview.attestation.valid')}
               </span>
             ) : evalResult.status === 'expired' ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-950/60 px-2 py-0.5 text-[11px] font-medium text-rose-300">
+              <span className="inline-flex items-center gap-1 rounded-full border border-crit/40 bg-crit/15 px-2 py-0.5 text-[11px] font-medium text-crit">
                 <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
                 {t('overview.attestation.expired')}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-950/60 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+              <span className="inline-flex items-center gap-1 rounded-full border border-warn/40 bg-warn/15 px-2 py-0.5 text-[11px] font-medium text-warn">
                 <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
                 {t('overview.attestation.pending')}
               </span>
@@ -210,14 +210,14 @@ export function AttestationCard({
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-slate-300">
+                  <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[11px] font-medium text-fg">
                     {formatProviderName(def.provider)}
                   </span>
-                  <span className="text-xs font-semibold text-slate-100">{t(def.titleKey)}</span>
+                  <span className="text-xs font-semibold text-fg">{t(def.titleKey)}</span>
                   {statusBadge}
                 </div>
-                <p className="text-xs text-slate-400">{t(def.descriptionKey)}</p>
-                <p className="text-[11px] text-slate-500">{statusDetail}</p>
+                <p className="text-xs text-muted">{t(def.descriptionKey)}</p>
+                <p className="text-[11px] text-subtle">{statusDetail}</p>
               </div>
 
               <div className="shrink-0">
@@ -233,8 +233,8 @@ export function AttestationCard({
                   }
                   className={
                     evalResult.status === 'valid'
-                      ? 'rounded-md border border-slate-700 bg-slate-950/70 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50'
-                      : 'rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50'
+                      ? 'rounded-md border border-line bg-ground/70 px-3 py-1.5 text-xs font-medium text-fg transition hover:border-line-strong hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50'
+                      : 'rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50'
                   }
                 >
                   {actionLabel}
@@ -245,7 +245,7 @@ export function AttestationCard({
         })}
       </div>
 
-      <p className="mt-3 rounded-md border border-slate-800 bg-slate-950/50 px-3 py-2 text-[11px] text-slate-400">
+      <p className="mt-3 rounded-md border border-line bg-ground/50 px-3 py-2 text-[11px] text-muted">
         {t('overview.attestation.disclaimer')}
       </p>
     </section>

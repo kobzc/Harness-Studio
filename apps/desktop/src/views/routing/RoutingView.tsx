@@ -126,7 +126,7 @@ export function RoutingView() {
   if (!activeProjectId) {
     return (
       <div className="p-6">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-400">
+        <div className="rounded-xl border border-line bg-panel/50 p-6 text-sm text-muted">
           {t('routing.noActiveProject')}
         </div>
       </div>
@@ -139,17 +139,15 @@ export function RoutingView() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-semibold tracking-tight text-slate-100">
-              {t('nav.routing')}
-            </h1>
+            <h1 className="text-xl font-semibold tracking-tight text-fg">{t('nav.routing')}</h1>
             <span
               data-testid="routing-version-badge"
-              className="rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-sky-300"
+              className="rounded-full border border-info/40 bg-info/15 px-2.5 py-0.5 font-code text-xs font-semibold text-info"
             >
               v{currentVersion}
             </span>
           </div>
-          <p className="mt-1 text-sm text-slate-400">{t('view.routing.description')}</p>
+          <p className="mt-1 text-sm text-muted">{t('view.routing.description')}</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -161,7 +159,7 @@ export function RoutingView() {
               setIsDirty(true);
               setApplyError(null);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-800 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-3 py-2 text-xs font-medium text-fg transition hover:bg-hover disabled:opacity-60"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             {t('routing.resetDefault')}
@@ -174,7 +172,7 @@ export function RoutingView() {
               setApplyError(null);
               applyMutation.mutate(effectivePolicy);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition hover:brightness-110 disabled:opacity-60"
           >
             <Sparkles className="h-3.5 w-3.5" />
             {applyMutation.isPending ? t('routing.applying') : t('routing.apply')}
@@ -186,7 +184,7 @@ export function RoutingView() {
       {invalidCount > 0 && (
         <div
           role="alert"
-          className="flex items-center gap-2 rounded-lg border border-rose-500/50 bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-200"
+          className="flex items-center gap-2 rounded-lg border border-crit/50 bg-crit/10 px-3.5 py-2.5 text-xs text-crit"
         >
           <ShieldAlert className="h-4 w-4 shrink-0" />
           <span>
@@ -199,9 +197,9 @@ export function RoutingView() {
         <div
           role="alert"
           data-testid="routing-apply-error"
-          className="flex items-center gap-2 rounded-lg border border-rose-500/60 bg-rose-950/40 px-3.5 py-2.5 text-xs text-rose-100"
+          className="flex items-center gap-2 rounded-lg border border-crit/60 bg-crit/10 px-3.5 py-2.5 text-xs text-fg"
         >
-          <ShieldAlert className="h-4 w-4 shrink-0" />
+          <ShieldAlert className="h-4 w-4 shrink-0 text-crit" />
           <span>{applyError}</span>
         </div>
       )}
@@ -209,7 +207,7 @@ export function RoutingView() {
       {appliedBannerVersion !== null && !isDirty && !applyError && (
         <div
           data-testid="routing-apply-success"
-          className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-3.5 py-2 text-xs text-emerald-200"
+          className="flex items-center gap-2 rounded-lg border border-ok/40 bg-ok/10 px-3.5 py-2 text-xs text-ok"
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>
@@ -220,7 +218,7 @@ export function RoutingView() {
 
       {/* Matrix Editor */}
       {routingQuery.isLoading && !draft ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-sm text-slate-400">
+        <div className="rounded-xl border border-line bg-panel/50 p-6 text-sm text-muted">
           {t('routing.loading')}
         </div>
       ) : (
@@ -236,13 +234,13 @@ export function RoutingView() {
       )}
 
       {/* Live Preview of active-routing.md */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+      <section className="rounded-xl border border-line bg-panel/50 p-4">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-100">{t('routing.previewTitle')}</h2>
+          <h2 className="text-sm font-semibold text-fg">{t('routing.previewTitle')}</h2>
           <span
             data-testid="routing-preview-counter"
-            className={`font-mono text-xs ${
-              previewMd.length > MAX_ACTIVE_ROUTING_CHARS ? 'text-rose-400' : 'text-slate-400'
+            className={`font-code text-xs ${
+              previewMd.length > MAX_ACTIVE_ROUTING_CHARS ? 'text-crit' : 'text-muted'
             }`}
           >
             {previewMd.length} / {MAX_ACTIVE_ROUTING_CHARS}
@@ -250,7 +248,7 @@ export function RoutingView() {
         </div>
         <pre
           data-testid="routing-preview-md"
-          className="mt-3 max-h-64 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-200"
+          className="mt-3 max-h-64 overflow-auto rounded-lg border border-line bg-ground p-3 font-code text-[11px] leading-relaxed text-fg"
         >
           {previewMd}
         </pre>

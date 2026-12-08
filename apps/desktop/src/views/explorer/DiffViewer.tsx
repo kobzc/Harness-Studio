@@ -1,13 +1,13 @@
 import { MergeView } from '@codemirror/merge';
 import { EditorState } from '@codemirror/state';
-import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, lineNumbers } from '@codemirror/view';
 import type { FileChangeKind } from '@hs/protocol';
 import { ExternalLink } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { translate } from '../../lib/i18n';
 import { useUiStore } from '../../store/ui';
-import { createReadOnlyViewerTheme, getLanguageExtension } from './FileViewer';
+import { hsEditorTheme } from '../../theme/codemirror';
+import { getLanguageExtension } from './FileViewer';
 import { joinProjectPath, openInVsCode } from './openInVsCode';
 
 export interface DiffViewerProps {
@@ -47,8 +47,7 @@ export function DiffViewer({
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
       lineNumbers(),
-      oneDark,
-      createReadOnlyViewerTheme(),
+      hsEditorTheme,
       ...getLanguageExtension(path),
     ];
 
@@ -84,19 +83,19 @@ export function DiffViewer({
     <section
       data-testid="diff-viewer"
       data-readonly="true"
-      className="flex h-full min-h-0 flex-col bg-slate-950"
+      className="flex h-full min-h-0 flex-col bg-ground"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/70 px-3 py-2">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel/70 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-mono text-xs text-slate-200" title={path}>
+          <span className="truncate font-code text-xs text-fg" title={path}>
             {path}
           </span>
           {kind && (
-            <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-300">
+            <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 font-code text-[10px] uppercase text-fg">
               {kind}
             </span>
           )}
-          <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+          <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted">
             {t('explorer.readOnly')}
           </span>
         </div>
@@ -104,14 +103,14 @@ export function DiffViewer({
         <button
           type="button"
           onClick={handleOpenVsCode}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:bg-slate-800"
+          className="inline-flex items-center gap-1.5 rounded-md border border-line-strong/80 bg-panel px-2.5 py-1 text-xs font-medium text-fg transition hover:border-accent/50 hover:bg-hover"
         >
           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           {t('explorer.openInVsCode')}
         </button>
       </header>
 
-      <div className="grid grid-cols-2 border-b border-slate-800/80 bg-slate-900/40 px-3 py-1 font-mono text-[11px] text-slate-400">
+      <div className="grid grid-cols-2 border-b border-line/80 bg-panel/40 px-3 py-1 font-code text-[11px] text-muted">
         <span>HEAD{head === null ? ` (${t('explorer.diffNewFile')})` : ''}</span>
         <span>
           {t('explorer.diffWorkingTree')}
@@ -121,11 +120,11 @@ export function DiffViewer({
 
       <div className="min-h-0 flex-1 overflow-auto">
         {loading ? (
-          <div className="p-6 text-xs text-slate-400">{t('explorer.loadingDiff')}</div>
+          <div className="p-6 text-xs text-muted">{t('explorer.loadingDiff')}</div>
         ) : error ? (
-          <div className="p-6 text-xs text-rose-300">{error}</div>
+          <div className="p-6 text-xs text-crit">{error}</div>
         ) : head === null && working === null ? (
-          <div className="p-6 text-xs text-slate-400">{t('explorer.diffUnavailable')}</div>
+          <div className="p-6 text-xs text-muted">{t('explorer.diffUnavailable')}</div>
         ) : (
           <div ref={mergeContainerRef} className="h-full w-full" />
         )}

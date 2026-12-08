@@ -17,26 +17,26 @@ type SpecFilter = 'all' | SpecEvidenceStatus;
 function statusBadgeClasses(status: SpecEvidenceStatus): string {
   switch (status) {
     case 'done_verified':
-      return 'border-emerald-700/60 bg-emerald-950/60 text-emerald-300';
+      return 'border-ok/50 bg-ok/15 text-ok';
     case 'done_unverified':
-      return 'border-amber-600/70 bg-amber-950/60 text-amber-300';
+      return 'border-warn/70 bg-warn/15 text-warn';
     case 'verified_stale':
-      return 'border-orange-600/70 bg-orange-950/60 text-orange-300';
+      return 'border-info/70 bg-info/15 text-info';
     case 'pending':
-      return 'border-slate-700 bg-slate-900 text-slate-400';
+      return 'border-line-strong bg-panel text-muted';
   }
 }
 
 function StatusIcon({ status }: { status: SpecEvidenceStatus }) {
   switch (status) {
     case 'done_verified':
-      return <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />;
+      return <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-ok" />;
     case 'done_unverified':
-      return <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />;
+      return <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warn" />;
     case 'verified_stale':
-      return <Clock className="h-3.5 w-3.5 shrink-0 text-orange-400" />;
+      return <Clock className="h-3.5 w-3.5 shrink-0 text-info" />;
     case 'pending':
-      return <Circle className="h-3.5 w-3.5 shrink-0 text-slate-500" />;
+      return <Circle className="h-3.5 w-3.5 shrink-0 text-subtle" />;
   }
 }
 
@@ -85,11 +85,11 @@ export function SpecStatusList({
   return (
     <section
       data-testid="spec-status-list"
-      className="rounded-lg border border-slate-800 bg-slate-900/60 p-4"
+      className="rounded-lg border border-line bg-panel/60 p-4"
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-100">{t('tasks.specTitle')}</h2>
-        <span className="text-xs text-slate-400">{items.length}</span>
+        <h2 className="text-sm font-semibold text-fg">{t('tasks.specTitle')}</h2>
+        <span className="text-xs text-muted">{items.length}</span>
       </div>
 
       <div className="mb-3 flex flex-wrap gap-1.5">
@@ -102,8 +102,8 @@ export function SpecStatusList({
               onClick={() => setFilter(btn.id)}
               className={`rounded-md border px-2 py-0.5 text-xs transition ${
                 active
-                  ? 'border-indigo-500/70 bg-indigo-950/60 text-indigo-200'
-                  : 'border-slate-800 bg-slate-950/50 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  ? 'border-accent/70 bg-accent/15 text-accent'
+                  : 'border-line bg-ground/50 text-muted hover:border-line-strong hover:text-fg'
               }`}
             >
               {btn.label} ({btn.count})
@@ -113,11 +113,11 @@ export function SpecStatusList({
       </div>
 
       {isLoading ? (
-        <p className="text-xs text-slate-400">{t('tasks.loading')}</p>
+        <p className="text-xs text-muted">{t('tasks.loading')}</p>
       ) : error ? (
-        <p className="text-xs text-rose-400">{error}</p>
+        <p className="text-xs text-crit">{error}</p>
       ) : filteredItems.length === 0 ? (
-        <p className="text-xs text-slate-400">{t('tasks.specEmpty')}</p>
+        <p className="text-xs text-muted">{t('tasks.specEmpty')}</p>
       ) : (
         <ul className="space-y-2">
           {filteredItems.map((item) => {
@@ -128,9 +128,7 @@ export function SpecStatusList({
                 key={`${item.file}:${item.line}:${item.id}`}
                 data-testid={`spec-item-${item.id}`}
                 className={`rounded-md border p-2.5 text-xs transition ${
-                  isSelected
-                    ? 'border-indigo-500/70 bg-indigo-950/30'
-                    : 'border-slate-800 bg-slate-950/50'
+                  isSelected ? 'border-accent/70 bg-accent/10' : 'border-line bg-ground/50'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -142,18 +140,18 @@ export function SpecStatusList({
                           <button
                             type="button"
                             onClick={() => onSelectSpecRef(item.id)}
-                            className="font-mono font-semibold text-indigo-300 hover:underline"
+                            className="font-code font-semibold text-accent hover:underline"
                           >
                             {item.id}
                           </button>
                         ) : (
-                          <span className="font-mono font-semibold text-slate-200">{item.id}</span>
+                          <span className="font-code font-semibold text-fg">{item.id}</span>
                         )}
-                        <span className="font-mono text-[11px] text-slate-500">
+                        <span className="font-code text-[11px] text-subtle">
                           {item.file}:{item.line}
                         </span>
                       </div>
-                      <p className="text-slate-200">{item.text}</p>
+                      <p className="text-fg">{item.text}</p>
                     </div>
                   </div>
                   <span
@@ -164,7 +162,7 @@ export function SpecStatusList({
                 </div>
 
                 {item.evidence ? (
-                  <div className="mt-1.5 flex flex-wrap gap-2 pl-5 font-mono text-[11px] text-slate-400">
+                  <div className="mt-1.5 flex flex-wrap gap-2 pl-5 font-code text-[11px] text-muted">
                     <span>SHA: {item.evidence.headSha.slice(0, 7)}</span>
                     <span>run: {item.evidence.runId}</span>
                   </div>

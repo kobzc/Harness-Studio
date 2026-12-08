@@ -135,19 +135,19 @@ export function TreeMode({
             onClick={() => toggleDir(node.path, depth)}
             aria-expanded={open}
             style={{ paddingLeft: `${paddingLeft}px` }}
-            className="flex w-full items-center gap-1.5 py-1.5 pr-3 text-left text-xs text-slate-300 hover:bg-slate-900/80"
+            className="flex w-full items-center gap-1.5 py-1.5 pr-3 text-left text-xs text-fg hover:bg-hover"
           >
             {open ? (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />
             ) : (
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />
             )}
             {open ? (
-              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-indigo-400/80" aria-hidden="true" />
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
             ) : (
-              <Folder className="h-3.5 w-3.5 shrink-0 text-indigo-400/80" aria-hidden="true" />
+              <Folder className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
             )}
-            <span className="truncate font-mono text-[11px]">{node.name}</span>
+            <span className="truncate font-code text-[11px]">{node.name}</span>
           </button>
           {open && node.children.map((child) => renderNode(child, depth + 1))}
         </div>
@@ -165,18 +165,18 @@ export function TreeMode({
         onClick={() => onSelectFile(node.path)}
         style={{ paddingLeft: `${paddingLeft + 16}px` }}
         className={`flex w-full items-center justify-between gap-2 py-1.5 pr-3 text-left text-xs transition ${
-          isSelected ? 'bg-indigo-500/15 text-indigo-100' : 'text-slate-300 hover:bg-slate-900/70'
+          isSelected ? 'bg-accent/15 text-fg' : 'text-fg hover:bg-hover'
         }`}
       >
         <span className="flex min-w-0 items-center gap-1.5">
-          <FileText className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
-          <span className="truncate font-mono text-[11px]" title={node.path}>
+          <FileText className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden="true" />
+          <span className="truncate font-code text-[11px]" title={node.path}>
             {node.name}
           </span>
         </span>
         {badgeMeta && (
           <span
-            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded font-mono text-[10px] font-semibold ring-1 ${badgeMeta.className}`}
+            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded font-code text-[10px] font-semibold ring-1 ${badgeMeta.className}`}
           >
             {badgeMeta.badge}
           </span>
@@ -186,11 +186,11 @@ export function TreeMode({
   };
 
   if (loading) {
-    return <div className="p-4 text-xs text-slate-400">{t('explorer.loadingFiles')}</div>;
+    return <div className="p-4 text-xs text-muted">{t('explorer.loadingFiles')}</div>;
   }
 
   if (tree.length === 0) {
-    return <div className="p-4 text-xs text-slate-400">{t('explorer.noFiles')}</div>;
+    return <div className="p-4 text-xs text-muted">{t('explorer.noFiles')}</div>;
   }
 
   return (

@@ -133,8 +133,8 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
     <div className="space-y-6 p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-100">{t('nav.tasks')}</h1>
-          <p className="text-sm text-slate-400">{t('view.tasks.description')}</p>
+          <h1 className="text-xl font-semibold tracking-tight text-fg">{t('nav.tasks')}</h1>
+          <p className="text-sm text-muted">{t('view.tasks.description')}</p>
         </div>
 
         {!selectedTask ? (
@@ -142,7 +142,7 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
             type="button"
             onClick={() => verifyMutation.mutate(undefined)}
             disabled={verifyMutation.isPending}
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg hover:brightness-110 disabled:opacity-60"
           >
             {verifyMutation.isPending ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -159,12 +159,12 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
           {/* New Task form */}
           <form
             onSubmit={handleCreateSubmit}
-            className="space-y-3 rounded-lg border border-slate-800 bg-slate-900/60 p-4"
+            className="space-y-3 rounded-lg border border-line bg-panel/60 p-4"
           >
-            <h2 className="text-sm font-semibold text-slate-100">{t('tasks.createTitle')}</h2>
+            <h2 className="text-sm font-semibold text-fg">{t('tasks.createTitle')}</h2>
 
             <div className="space-y-1">
-              <label htmlFor="task-title-input" className="text-xs font-medium text-slate-300">
+              <label htmlFor="task-title-input" className="text-xs font-medium text-fg">
                 {t('tasks.titleLabel')}
               </label>
               <input
@@ -173,20 +173,20 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder={t('tasks.titlePlaceholder')}
-                className="w-full rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="w-full rounded-md border border-line bg-ground px-2.5 py-1.5 text-xs text-fg placeholder-subtle focus:border-accent focus:outline-none"
               />
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <label htmlFor="task-specref-select" className="text-xs font-medium text-slate-300">
+                <label htmlFor="task-specref-select" className="text-xs font-medium text-fg">
                   {t('tasks.specRefLabel')}
                 </label>
                 <select
                   id="task-specref-select"
                   value={specRef}
                   onChange={(e) => setSpecRef(e.target.value)}
-                  className="w-full rounded-md border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-md border border-line bg-ground px-2 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
                 >
                   <option value="">{t('tasks.specRefNone')}</option>
                   {specItems.map((item) => (
@@ -198,14 +198,14 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
               </div>
 
               <div className="space-y-1">
-                <label htmlFor="task-class-select" className="text-xs font-medium text-slate-300">
+                <label htmlFor="task-class-select" className="text-xs font-medium text-fg">
                   {t('tasks.classLabel')}
                 </label>
                 <select
                   id="task-class-select"
                   value={taskClass}
                   onChange={(e) => setTaskClass(e.target.value as '' | TaskClass)}
-                  className="w-full rounded-md border border-slate-800 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-md border border-line bg-ground px-2 py-1.5 text-xs text-fg focus:border-accent focus:outline-none"
                 >
                   <option value="">{t('tasks.classNone')}</option>
                   {TASK_CLASSES.map((cls) => (
@@ -218,7 +218,7 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
             </div>
 
             {createTaskMutation.isError ? (
-              <p className="text-xs text-rose-400">
+              <p className="text-xs text-crit">
                 {createTaskMutation.error instanceof Error
                   ? createTaskMutation.error.message
                   : String(createTaskMutation.error)}
@@ -228,7 +228,7 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
             <button
               type="submit"
               disabled={title.trim().length === 0 || createTaskMutation.isPending}
-              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg hover:brightness-110 disabled:opacity-60"
             >
               <Plus className="h-3.5 w-3.5" />
               {createTaskMutation.isPending ? t('tasks.creating') : t('tasks.createSubmit')}
@@ -236,10 +236,10 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
           </form>
 
           {/* Tasks list */}
-          <section className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/60 p-4">
+          <section className="space-y-2 rounded-lg border border-line bg-panel/60 p-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-100">{t('tasks.listTitle')}</h2>
-              <span className="text-xs text-slate-400">{tasks.length}</span>
+              <h2 className="text-sm font-semibold text-fg">{t('tasks.listTitle')}</h2>
+              <span className="text-xs text-muted">{tasks.length}</span>
             </div>
 
             <button
@@ -247,17 +247,17 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
               onClick={() => setSelectedTaskId(null)}
               className={`w-full rounded-md border px-3 py-2 text-left text-xs transition ${
                 selectedTaskId === null
-                  ? 'border-indigo-500/70 bg-indigo-950/40 text-indigo-200'
-                  : 'border-slate-800 bg-slate-950/50 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                  ? 'border-accent/70 bg-accent/10 text-accent'
+                  : 'border-line bg-ground/50 text-muted hover:border-line-strong hover:text-fg'
               }`}
             >
               {t('tasks.projectScope')}
             </button>
 
             {tasksQuery.isLoading ? (
-              <p className="text-xs text-slate-400">{t('tasks.loading')}</p>
+              <p className="text-xs text-muted">{t('tasks.loading')}</p>
             ) : tasks.length === 0 ? (
-              <p className="text-xs text-slate-400">{t('tasks.emptyList')}</p>
+              <p className="text-xs text-muted">{t('tasks.emptyList')}</p>
             ) : (
               <ul className="space-y-1.5">
                 {tasks.map((task) => {
@@ -269,19 +269,19 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
                         onClick={() => setSelectedTaskId(task.id)}
                         className={`w-full rounded-md border p-2.5 text-left transition ${
                           selected
-                            ? 'border-indigo-500/80 bg-indigo-950/40'
-                            : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
+                            ? 'border-accent/80 bg-accent/10'
+                            : 'border-line bg-ground/50 hover:border-line-strong'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-slate-100">{task.title}</span>
+                          <span className="text-xs font-medium text-fg">{task.title}</span>
                           {task.class ? (
-                            <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
+                            <span className="rounded border border-line-strong bg-panel px-1.5 py-0.5 font-code text-[10px] text-accent">
                               {task.class}
                             </span>
                           ) : null}
                         </div>
-                        <div className="mt-1 flex flex-wrap gap-2 font-mono text-[11px] text-slate-500">
+                        <div className="mt-1 flex flex-wrap gap-2 font-code text-[11px] text-subtle">
                           <span>{task.status}</span>
                           {task.specRef ? <span>{task.specRef}</span> : null}
                           <span>base:{task.baseSha.slice(0, 7)}</span>
@@ -346,8 +346,8 @@ export function TasksView() {
   if (!activeProjectId) {
     return (
       <div className="space-y-3 p-6">
-        <h1 className="text-xl font-semibold tracking-tight text-slate-100">{t('nav.tasks')}</h1>
-        <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-6 text-sm text-slate-400">
+        <h1 className="text-xl font-semibold tracking-tight text-fg">{t('nav.tasks')}</h1>
+        <div className="rounded-lg border border-line bg-panel/60 p-6 text-sm text-muted">
           {t('tasks.noActiveProject')}
         </div>
       </div>

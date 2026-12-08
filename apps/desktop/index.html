@@ -1,11 +1,40 @@
 <!doctype html>
-<html lang="pt-BR" class="dark">
+<html lang="pt-BR" data-theme-name="midnight" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Harness Studio</title>
+    <script>
+      // Pre-paint theme (ADR-0015): apply the localStorage mirror of settings.theme/theme_name
+      // before React mounts. Keep in sync with src/theme/theme.ts (key, defaults, attributes).
+      (() => {
+        const names = ['midnight', 'violet', 'neon'];
+        const modes = ['dark', 'light', 'system'];
+        const root = document.documentElement;
+        const media = window.matchMedia?.('(prefers-color-scheme: dark)') ?? null;
+        const read = () => {
+          const pref = { name: 'midnight', mode: 'system' };
+          try {
+            const stored = JSON.parse(localStorage.getItem('hs.theme') ?? 'null');
+            if (names.includes(stored?.name)) pref.name = stored.name;
+            if (modes.includes(stored?.mode)) pref.mode = stored.mode;
+          } catch {}
+          return pref;
+        };
+        const apply = () => {
+          const pref = read();
+          const dark = pref.mode === 'system' ? (media?.matches ?? true) : pref.mode === 'dark';
+          root.setAttribute('data-theme-name', pref.name);
+          root.setAttribute('data-theme', dark ? 'dark' : 'light');
+        };
+        apply();
+        media?.addEventListener?.('change', () => {
+          if (read().mode === 'system') apply();
+        });
+      })();
+    </script>
   </head>
-  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

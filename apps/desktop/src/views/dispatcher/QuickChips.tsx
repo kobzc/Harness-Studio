@@ -88,8 +88,8 @@ export function QuickChips({ locale, disabled = false, onSelect }: QuickChipsPro
 
   return (
     <section className="space-y-2" aria-label={t('chat.quickChipsLabel')}>
-      <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400">
-        <Sparkles className="h-3.5 w-3.5 text-indigo-400" aria-hidden="true" />
+      <div className="flex items-center gap-1.5 text-xs font-medium text-muted">
+        <Sparkles className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
         <span>{t('chat.quickChipsLabel')}</span>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -99,7 +99,7 @@ export function QuickChips({ locale, disabled = false, onSelect }: QuickChipsPro
             type="button"
             disabled={disabled}
             onClick={() => onSelect(chip.prompt[locale])}
-            className="rounded-full border border-slate-700/80 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-indigo-500/60 hover:bg-indigo-950/50 hover:text-indigo-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-full border border-line-strong/80 bg-panel/80 px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:border-accent/60 hover:bg-accent/10 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
           >
             {chip.label[locale]}
           </button>

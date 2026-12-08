@@ -5,13 +5,13 @@ import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { rust } from '@codemirror/lang-rust';
 import { EditorState, type Extension } from '@codemirror/state';
-import { oneDark } from '@codemirror/theme-one-dark';
 import { EditorView, lineNumbers } from '@codemirror/view';
 import { Code2, ExternalLink, Eye, FileWarning } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReadFileResult } from '../../lib/fs';
 import { translate } from '../../lib/i18n';
 import { useUiStore } from '../../store/ui';
+import { hsEditorTheme } from '../../theme/codemirror';
 import { MarkdownView } from './MarkdownView';
 import { joinProjectPath, openInVsCode } from './openInVsCode';
 
@@ -45,25 +45,6 @@ export function getLanguageExtension(filePath: string): Extension[] {
     return [html()];
   }
   return [];
-}
-
-export function createReadOnlyViewerTheme(): Extension {
-  return EditorView.theme({
-    '&': {
-      fontSize: '12px',
-      backgroundColor: '#020617',
-      height: '100%',
-    },
-    '.cm-scroller': {
-      overflow: 'auto',
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-    },
-    '.cm-gutters': {
-      backgroundColor: '#0f172a',
-      borderRight: '1px solid #1e293b',
-      color: '#64748b',
-    },
-  });
 }
 
 function isMarkdownPath(filePath: string): boolean {
@@ -126,8 +107,7 @@ export function FileViewer({
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
         lineNumbers(),
-        oneDark,
-        createReadOnlyViewerTheme(),
+        hsEditorTheme,
         ...getLanguageExtension(path),
       ],
     });
@@ -155,18 +135,18 @@ export function FileViewer({
     <section
       data-testid="file-viewer"
       data-readonly="true"
-      className="flex h-full min-h-0 flex-col bg-slate-950"
+      className="flex h-full min-h-0 flex-col bg-ground"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/70 px-3 py-2">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel/70 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-mono text-xs text-slate-200" title={path}>
+          <span className="truncate font-code text-xs text-fg" title={path}>
             {path}
           </span>
-          <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+          <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted">
             {t('explorer.readOnly')}
           </span>
           {file && (
-            <span className="shrink-0 font-mono text-[11px] text-slate-500">
+            <span className="shrink-0 font-code text-[11px] text-subtle">
               {formatByteSize(file.sizeBytes)}
             </span>
           )}
@@ -174,14 +154,14 @@ export function FileViewer({
 
         <div className="flex items-center gap-1.5">
           {isMarkdown && !file?.binary && (
-            <div className="inline-flex rounded-md border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+            <div className="inline-flex rounded-md border border-line bg-ground p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setMarkdownMode('rendered')}
                 className={`inline-flex items-center gap-1 rounded px-2 py-1 transition ${
                   markdownMode === 'rendered'
-                    ? 'bg-indigo-500/20 text-indigo-200'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-accent/20 text-accent'
+                    : 'text-muted hover:text-fg'
                 }`}
               >
                 <Eye className="h-3 w-3" aria-hidden="true" />
@@ -191,9 +171,7 @@ export function FileViewer({
                 type="button"
                 onClick={() => setMarkdownMode('raw')}
                 className={`inline-flex items-center gap-1 rounded px-2 py-1 transition ${
-                  markdownMode === 'raw'
-                    ? 'bg-indigo-500/20 text-indigo-200'
-                    : 'text-slate-400 hover:text-slate-200'
+                  markdownMode === 'raw' ? 'bg-accent/20 text-accent' : 'text-muted hover:text-fg'
                 }`}
               >
                 <Code2 className="h-3 w-3" aria-hidden="true" />
@@ -205,7 +183,7 @@ export function FileViewer({
           <button
             type="button"
             onClick={handleOpenVsCode}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:bg-slate-800"
+            className="inline-flex items-center gap-1.5 rounded-md border border-line-strong/80 bg-panel px-2.5 py-1 text-xs font-medium text-fg transition hover:border-accent/50 hover:bg-hover"
           >
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             {t('explorer.openInVsCode')}
@@ -214,23 +192,23 @@ export function FileViewer({
       </header>
 
       {file?.truncated && (
-        <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+        <div className="border-b border-warn/30 bg-warn/10 px-3 py-1.5 text-xs text-warn">
           {t('explorer.truncatedNotice')}
         </div>
       )}
 
       <div className="min-h-0 flex-1 overflow-auto">
         {loading ? (
-          <div className="p-6 text-xs text-slate-400">{t('explorer.loadingFile')}</div>
+          <div className="p-6 text-xs text-muted">{t('explorer.loadingFile')}</div>
         ) : error ? (
-          <div className="p-6 text-xs text-rose-300">{error}</div>
+          <div className="p-6 text-xs text-crit">{error}</div>
         ) : !file ? (
-          <div className="p-6 text-xs text-slate-400">{t('explorer.emptySelection')}</div>
+          <div className="p-6 text-xs text-muted">{t('explorer.emptySelection')}</div>
         ) : file.binary ? (
           <div className="flex flex-col items-center justify-center gap-2 p-8 text-center">
-            <FileWarning className="h-8 w-8 text-amber-400" aria-hidden="true" />
-            <p className="text-sm font-medium text-slate-200">{t('explorer.binaryTitle')}</p>
-            <p className="text-xs text-slate-400">{t('explorer.binaryBody')}</p>
+            <FileWarning className="h-8 w-8 text-warn" aria-hidden="true" />
+            <p className="text-sm font-medium text-fg">{t('explorer.binaryTitle')}</p>
+            <p className="text-xs text-muted">{t('explorer.binaryBody')}</p>
           </div>
         ) : isMarkdown && markdownMode === 'rendered' ? (
           <div className="p-5">

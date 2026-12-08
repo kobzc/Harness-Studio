@@ -2,13 +2,13 @@ import DOMPurify from 'dompurify';
 import { useEffect, useId, useRef, useState } from 'react';
 import { translate } from '../../lib/i18n';
 import { useUiStore } from '../../store/ui';
+import { getMermaidTheme } from '../../theme/mermaid';
+import { THEME_CHANGE_EVENT } from '../../theme/theme';
 
 export interface MermaidBlockProps {
   code: string;
   className?: string;
 }
-
-let mermaidInitialized = false;
 
 export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
   const locale = useUiStore((s) => s.locale);
@@ -19,7 +19,16 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
   const renderSeqRef = useRef(0);
   const [svgMarkup, setSvgMarkup] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [themeVersion, setThemeVersion] = useState(0);
 
+  // Re-render the diagram with the new token values whenever the theme changes.
+  useEffect(() => {
+    const onThemeChange = () => setThemeVersion((version) => version + 1);
+    window.addEventListener(THEME_CHANGE_EVENT, onThemeChange);
+    return () => window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
+  }, []);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: themeVersion only triggers a re-render with the new theme tokens.
   useEffect(() => {
     let cancelled = false;
     const renderId = `${diagramId}-${++renderSeqRef.current}`;
@@ -30,17 +39,15 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
       try {
         const mermaidModule = await import('mermaid');
         const mermaid = mermaidModule.default;
-        if (!mermaidInitialized) {
-          mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: 'strict',
-            theme: 'dark',
-            htmlLabels: false,
-            flowchart: { htmlLabels: false },
-            class: { htmlLabels: false },
-          });
-          mermaidInitialized = true;
-        }
+        // Mermaid config is global: re-initialize with the current theme before each render.
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          ...getMermaidTheme(),
+          htmlLabels: false,
+          flowchart: { htmlLabels: false },
+          class: { htmlLabels: false },
+        });
         const rendered = await mermaid.render(renderId, code);
         if (cancelled) {
           return;
@@ -59,19 +66,19 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
     return () => {
       cancelled = true;
     };
-  }, [code, diagramId]);
+  }, [code, diagramId, themeVersion]);
 
   if (error !== null) {
     return (
       <div
         data-testid="mermaid-block-fallback"
-        className={`my-3 rounded-lg border border-amber-500/30 bg-slate-900/90 p-3 ${className}`}
+        className={`my-3 rounded-lg border border-warn/30 bg-panel/90 p-3 ${className}`}
       >
-        <div className="mb-2 text-xs font-medium text-amber-300">
+        <div className="mb-2 text-xs font-medium text-warn">
           {t('explorer.mermaid.unavailable')}
           {error ? ` (${error})` : ''}
         </div>
-        <pre className="overflow-x-auto rounded bg-slate-950 p-2.5 font-mono text-xs text-slate-300">
+        <pre className="overflow-x-auto rounded bg-ground p-2.5 font-code text-xs text-fg">
           <code>{code}</code>
         </pre>
       </div>
@@ -82,7 +89,7 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
     return (
       <div
         data-testid="mermaid-block-loading"
-        className={`my-3 rounded-lg border border-slate-800 bg-slate-900/60 p-4 text-xs text-slate-400 ${className}`}
+        className={`my-3 rounded-lg border border-line bg-panel/60 p-4 text-xs text-muted ${className}`}
       >
         {t('explorer.mermaid.loading')}
       </div>
@@ -92,7 +99,7 @@ export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
   return (
     <div
       data-testid="mermaid-block"
-      className={`my-3 overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/70 p-3 ${className}`}
+      className={`my-3 overflow-x-auto rounded-lg border border-line bg-panel/70 p-3 ${className}`}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: SVG is strictly rendered with Mermaid securityLevel='strict', pure SVG labels (htmlLabels=false), and sanitized with DOMPurify SVG profile.
       dangerouslySetInnerHTML={{ __html: svgMarkup }}
     />

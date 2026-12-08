@@ -7,8 +7,8 @@ export function PromptLabView() {
 
   return (
     <div className="space-y-2 p-6">
-      <h1 className="text-xl font-semibold tracking-tight text-slate-100">{t('nav.promptlab')}</h1>
-      <p className="text-sm text-slate-400">{t('view.promptlab.description')}</p>
+      <h1 className="text-xl font-semibold tracking-tight text-fg">{t('nav.promptlab')}</h1>
+      <p className="text-sm text-muted">{t('view.promptlab.description')}</p>
     </div>
   );
 }

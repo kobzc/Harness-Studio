@@ -74,10 +74,10 @@ function TargetCellEditor({
   const currentEffortValue = target.effort ?? '';
 
   const cellClasses = !assessment.valid
-    ? 'rounded-lg border border-rose-500/80 bg-rose-950/30 p-2 ring-1 ring-rose-500/60'
+    ? 'rounded-lg border border-crit/80 bg-crit/10 p-2 ring-1 ring-crit/60'
     : assessment.warningCode !== null
-      ? 'rounded-lg border border-amber-500/40 bg-slate-900/70 p-2'
-      : 'rounded-lg border border-slate-800 bg-slate-900/60 p-2';
+      ? 'rounded-lg border border-warn/40 bg-panel/70 p-2'
+      : 'rounded-lg border border-line bg-panel/60 p-2';
 
   return (
     <div
@@ -87,7 +87,7 @@ function TargetCellEditor({
       className={`space-y-1.5 ${cellClasses}`}
     >
       {labelPrefix && (
-        <div className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+        <div className="text-[10px] font-semibold tracking-wider text-muted uppercase">
           {labelPrefix}
         </div>
       )}
@@ -104,7 +104,7 @@ function TargetCellEditor({
               : (allowedEfforts[0] ?? null);
             onUpdate({ ...target, model: nextModel, effort: nextEffort });
           }}
-          className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 focus:border-sky-500 focus:outline-none disabled:opacity-60"
+          className="w-full rounded border border-line-strong bg-ground px-2 py-1 text-xs text-fg focus:border-info focus:outline-none disabled:opacity-60"
         >
           {modelOptions.map((modelId) => (
             <option key={modelId} value={modelId}>
@@ -120,7 +120,7 @@ function TargetCellEditor({
             const val = e.target.value;
             onUpdate({ ...target, effort: val.length > 0 ? val : null });
           }}
-          className="w-full rounded border border-slate-700/80 bg-slate-950/90 px-2 py-1 text-[11px] text-slate-300 focus:border-sky-500 focus:outline-none disabled:opacity-60"
+          className="w-full rounded border border-line-strong/80 bg-ground/90 px-2 py-1 text-[11px] text-fg focus:border-info focus:outline-none disabled:opacity-60"
         >
           {effortOptions.map((effort) => (
             <option key={effort ?? '__none__'} value={effort ?? ''}>
@@ -131,7 +131,7 @@ function TargetCellEditor({
       </div>
 
       {!assessment.valid && assessment.errorCode && (
-        <div className="flex items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[11px] font-medium text-rose-200">
+        <div className="flex items-center gap-1 rounded bg-crit/20 px-1.5 py-0.5 text-[11px] font-medium text-crit">
           <ShieldAlert className="h-3 w-3 shrink-0" />
           <span>{assessment.errorCode}</span>
         </div>
@@ -139,7 +139,7 @@ function TargetCellEditor({
 
       {assessment.valid && assessment.warningCode === 'codex_default_priority_model' && (
         <div
-          className="flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200"
+          className="flex items-center gap-1 rounded bg-warn/15 px-1.5 py-0.5 text-[10px] text-warn"
           title={t('routing.codexPriorityHint')}
         >
           <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -249,8 +249,8 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
   return (
     <div className="space-y-4">
       {/* Plans & Allowed Providers */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-        <h2 className="text-sm font-semibold text-slate-100">{t('routing.plansTitle')}</h2>
+      <section className="rounded-xl border border-line bg-panel/50 p-4">
+        <h2 className="text-sm font-semibold text-fg">{t('routing.plansTitle')}</h2>
         <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
           {PROVIDER_IDS.map((provider) => {
             const isAllowed = policy.allowed_providers.includes(provider);
@@ -258,9 +258,9 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
             return (
               <div
                 key={provider}
-                className="flex flex-col gap-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3"
+                className="flex flex-col gap-2 rounded-lg border border-line bg-ground/70 p-3"
               >
-                <label className="flex items-center justify-between text-xs font-medium text-slate-200">
+                <label className="flex items-center justify-between text-xs font-medium text-fg">
                   <span>{PROVIDER_LABELS[provider]}</span>
                   <input
                     type="checkbox"
@@ -268,7 +268,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
                     checked={isAllowed}
                     onChange={() => toggleAllowedProvider(provider)}
                     aria-label={`${t('routing.allowProvider')} ${PROVIDER_LABELS[provider]}`}
-                    className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-sky-500"
+                    className="h-4 w-4 rounded border-line-strong bg-panel text-info"
                   />
                 </label>
                 <select
@@ -276,7 +276,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
                   disabled={disabled}
                   value={currentPlan}
                   onChange={(e) => updatePlan(provider, e.target.value as PlanId)}
-                  className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100 focus:border-sky-500 focus:outline-none disabled:opacity-60"
+                  className="rounded border border-line-strong bg-panel px-2 py-1 text-xs text-fg focus:border-info focus:outline-none disabled:opacity-60"
                 >
                   {PROVIDER_PLAN_OPTIONS[provider].map((planId) => (
                     <option key={planId} value={planId}>
@@ -297,16 +297,16 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
         data-warning={orchAssessment.warningCode ?? undefined}
         className={`rounded-xl border p-4 ${
           !orchAssessment.valid
-            ? 'border-rose-500/80 bg-rose-950/25 ring-1 ring-rose-500/60'
+            ? 'border-crit/80 bg-crit/10 ring-1 ring-crit/60'
             : orchAssessment.warningCode !== null
-              ? 'border-amber-500/40 bg-slate-900/50'
-              : 'border-slate-800 bg-slate-900/50'
+              ? 'border-warn/40 bg-panel/50'
+              : 'border-line bg-panel/50'
         }`}
       >
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-100">{t('routing.orchestratorTitle')}</h2>
+          <h2 className="text-sm font-semibold text-fg">{t('routing.orchestratorTitle')}</h2>
           {!orchAssessment.valid && orchAssessment.errorCode && (
-            <span className="inline-flex items-center gap-1 rounded bg-rose-500/20 px-2 py-0.5 text-xs font-medium text-rose-200">
+            <span className="inline-flex items-center gap-1 rounded bg-crit/20 px-2 py-0.5 text-xs font-medium text-crit">
               <ShieldAlert className="h-3.5 w-3.5" />
               {orchAssessment.errorCode}
             </span>
@@ -314,7 +314,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
           {orchAssessment.valid &&
             orchAssessment.warningCode === 'codex_default_priority_model' && (
               <span
-                className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200"
+                className="inline-flex items-center gap-1 rounded bg-warn/15 px-2 py-0.5 text-[11px] font-medium text-warn"
                 title={t('routing.codexPriorityHint')}
               >
                 <AlertTriangle className="h-3.5 w-3.5" />
@@ -323,13 +323,13 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
             )}
         </div>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-4">
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
+          <label className="flex flex-col gap-1 text-xs text-muted">
             <span>{t('routing.providerLabel')}</span>
             <select
               disabled={disabled}
               value={policy.orchestrator.provider}
               onChange={(e) => updateOrchestrator({ provider: e.target.value as ProviderId })}
-              className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+              className="rounded border border-line-strong bg-ground px-2 py-1.5 text-xs text-fg"
             >
               {PROVIDER_IDS.map((provider) => (
                 <option key={provider} value={provider}>
@@ -338,13 +338,13 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
               ))}
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
+          <label className="flex flex-col gap-1 text-xs text-muted">
             <span>{t('routing.modelLabel')}</span>
             <select
               disabled={disabled}
               value={policy.orchestrator.model}
               onChange={(e) => updateOrchestrator({ model: e.target.value })}
-              className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+              className="rounded border border-line-strong bg-ground px-2 py-1.5 text-xs text-fg"
             >
               {getModelOptions(policy.orchestrator.provider, policy.orchestrator.model).map(
                 (modelId) => (
@@ -355,7 +355,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
               )}
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
+          <label className="flex flex-col gap-1 text-xs text-muted">
             <span>{t('routing.effortLabel')}</span>
             <select
               disabled={disabled}
@@ -363,7 +363,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
               onChange={(e) =>
                 updateOrchestrator({ effort: e.target.value.length > 0 ? e.target.value : null })
               }
-              className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+              className="rounded border border-line-strong bg-ground px-2 py-1.5 text-xs text-fg"
             >
               {getEffortOptions(policy.orchestrator.provider, policy.orchestrator.model).map(
                 (effort) => (
@@ -374,13 +374,13 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
               )}
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
+          <label className="flex flex-col gap-1 text-xs text-muted">
             <span>{t('routing.modeLabel')}</span>
             <select
               disabled={disabled}
               value={policy.orchestrator.mode}
               onChange={(e) => updateOrchestrator({ mode: e.target.value as OrchestratorMode })}
-              className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+              className="rounded border border-line-strong bg-ground px-2 py-1.5 text-xs text-fg"
             >
               {ORCHESTRATOR_MODES.map((mode) => (
                 <option key={mode} value={mode}>
@@ -393,26 +393,26 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
       </section>
 
       {/* Routing Matrix Table */}
-      <section className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/50">
+      <section className="overflow-x-auto rounded-xl border border-line bg-panel/50">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
-            <tr className="border-b border-slate-800 bg-slate-950/60 text-slate-300">
+            <tr className="border-b border-line bg-ground/60 text-fg">
               <th className="px-3 py-2.5 font-semibold">{t('routing.classColumn')}</th>
               {PROVIDER_IDS.map((provider) => (
                 <th key={provider} className="px-3 py-2.5 font-semibold">
                   {PROVIDER_LABELS[provider]}
-                  <span className="ml-1.5 text-[10px] font-normal text-slate-500">
+                  <span className="ml-1.5 text-[10px] font-normal text-subtle">
                     ({policy.plans[provider] ?? 'unknown'})
                   </span>
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/80">
+          <tbody className="divide-y divide-line/80">
             {/* N0 row (Script Registry, 0 LLM) */}
-            <tr className="bg-slate-950/30">
-              <td className="px-3 py-2.5 font-mono font-semibold text-emerald-300">N0</td>
-              <td colSpan={3} className="px-3 py-2.5 text-slate-400">
+            <tr className="bg-ground/30">
+              <td className="px-3 py-2.5 font-code font-semibold text-ok">N0</td>
+              <td colSpan={3} className="px-3 py-2.5 text-muted">
                 {t('routing.n0Description')}
               </td>
             </tr>
@@ -424,7 +424,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
               }
               return (
                 <tr key={classKey} className="align-top">
-                  <td className="px-3 py-3 font-mono font-semibold text-slate-100">{classKey}</td>
+                  <td className="px-3 py-3 font-code font-semibold text-fg">{classKey}</td>
                   {PROVIDER_IDS.map((provider) => {
                     const cellEntry = row[provider];
                     const plan = policy.plans[provider];

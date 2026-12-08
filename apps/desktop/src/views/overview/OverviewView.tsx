@@ -157,17 +157,15 @@ export function OverviewView({ projects = [], now }: OverviewViewProps) {
     <div className="space-y-6 p-6">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">
-          <h1 className="text-xl font-semibold tracking-tight text-slate-100">
-            {t('nav.overview')}
-          </h1>
-          <p className="text-sm text-slate-400">{t('view.overview.description')}</p>
+          <h1 className="text-xl font-semibold tracking-tight text-fg">{t('nav.overview')}</h1>
+          <p className="text-sm text-muted">{t('view.overview.description')}</p>
         </div>
 
         <button
           type="button"
           disabled={!isCoreReady || refreshQuotaMutation.isPending}
           onClick={() => refreshQuotaMutation.mutate(undefined)}
-          className="inline-flex items-center gap-2 self-start rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto"
+          className="inline-flex items-center gap-2 self-start rounded-lg bg-accent px-3.5 py-2 text-xs font-medium text-accent-fg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${refreshQuotaMutation.isPending ? 'animate-spin' : ''}`}
@@ -181,40 +179,36 @@ export function OverviewView({ projects = [], now }: OverviewViewProps) {
 
       {/* Core & Active Project Summary */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs font-medium tracking-wide text-slate-400 uppercase">
+        <div className="rounded-xl border border-line bg-panel/70 p-4">
+          <div className="text-xs font-medium tracking-wide text-muted uppercase">
             {t('overview.coreCardTitle')}
           </div>
           <div className="mt-2 flex items-center gap-2">
             <span
               className={`h-2.5 w-2.5 rounded-full ${
                 coreStatus.state === 'ready'
-                  ? 'bg-emerald-400'
+                  ? 'bg-ok'
                   : coreStatus.state === 'starting'
-                    ? 'bg-amber-400'
-                    : 'bg-rose-500'
+                    ? 'bg-warn'
+                    : 'bg-crit'
               }`}
             />
-            <span className="font-mono text-sm text-slate-100">{coreStatus.state}</span>
+            <span className="font-code text-sm text-fg">{coreStatus.state}</span>
           </div>
-          {coreStatus.detail && (
-            <p className="mt-1.5 text-xs text-slate-400">{coreStatus.detail}</p>
-          )}
+          {coreStatus.detail && <p className="mt-1.5 text-xs text-muted">{coreStatus.detail}</p>}
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs font-medium tracking-wide text-slate-400 uppercase">
+        <div className="rounded-xl border border-line bg-panel/70 p-4">
+          <div className="text-xs font-medium tracking-wide text-muted uppercase">
             {t('overview.projectCardTitle')}
           </div>
           {activeProject ? (
             <div className="mt-2 space-y-1">
-              <div className="text-sm font-medium text-slate-100">{activeProject.name}</div>
-              <div className="truncate font-mono text-xs text-slate-400">
-                {activeProject.rootPath}
-              </div>
+              <div className="text-sm font-medium text-fg">{activeProject.name}</div>
+              <div className="truncate font-code text-xs text-muted">{activeProject.rootPath}</div>
             </div>
           ) : (
-            <p className="mt-2 text-xs text-slate-400">{t('overview.noActiveProject')}</p>
+            <p className="mt-2 text-xs text-muted">{t('overview.noActiveProject')}</p>
           )}
         </div>
       </div>
@@ -223,7 +217,7 @@ export function OverviewView({ projects = [], now }: OverviewViewProps) {
       <section className="space-y-3" aria-labelledby="hs-quota-radar-heading">
         <h2
           id="hs-quota-radar-heading"
-          className="text-xs font-semibold tracking-wide text-slate-400 uppercase"
+          className="text-xs font-semibold tracking-wide text-muted uppercase"
         >
           {t('overview.quotaSectionTitle')}
         </h2>
@@ -254,7 +248,7 @@ export function OverviewView({ projects = [], now }: OverviewViewProps) {
 
       {/* Quick Module Navigation */}
       <section className="space-y-3">
-        <h2 className="text-xs font-semibold tracking-wide text-slate-400 uppercase">
+        <h2 className="text-xs font-semibold tracking-wide text-muted uppercase">
           {t('overview.quickNavTitle')}
         </h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -263,10 +257,10 @@ export function OverviewView({ projects = [], now }: OverviewViewProps) {
               key={viewId}
               type="button"
               onClick={() => setActiveView(viewId)}
-              className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-left transition hover:border-indigo-500/40 hover:bg-slate-900"
+              className="rounded-xl border border-line bg-panel/60 p-4 text-left transition hover:border-accent/40 hover:bg-hover"
             >
-              <div className="text-sm font-medium text-slate-100">{t(`nav.${viewId}`)}</div>
-              <p className="mt-1 text-xs text-slate-400">{t(`view.${viewId}.description`)}</p>
+              <div className="text-sm font-medium text-fg">{t(`nav.${viewId}`)}</div>
+              <p className="mt-1 text-xs text-muted">{t(`view.${viewId}.description`)}</p>
             </button>
           ))}
         </div>

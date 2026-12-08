@@ -294,27 +294,25 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
         data-testid="explorer-empty-project"
         className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center"
       >
-        <FolderGit2 className="h-9 w-9 text-slate-600" aria-hidden="true" />
-        <h1 className="text-base font-semibold text-slate-200">{t('nav.explorer')}</h1>
-        <p className="max-w-md text-xs text-slate-400">{t('explorer.noActiveProject')}</p>
+        <FolderGit2 className="h-9 w-9 text-subtle" aria-hidden="true" />
+        <h1 className="text-base font-semibold text-fg">{t('nav.explorer')}</h1>
+        <p className="max-w-md text-xs text-muted">{t('explorer.noActiveProject')}</p>
       </div>
     );
   }
 
   return (
-    <div data-testid="explorer-view" className="flex h-full min-h-0 flex-col bg-slate-950">
+    <div data-testid="explorer-view" className="flex h-full min-h-0 flex-col bg-ground">
       {/* Top Toolbar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/70 px-4 py-2.5">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel/70 px-4 py-2.5">
         <div className="flex items-center gap-3">
-          <h1 className="text-sm font-semibold tracking-tight text-slate-100">
-            {t('nav.explorer')}
-          </h1>
+          <h1 className="text-sm font-semibold tracking-tight text-fg">{t('nav.explorer')}</h1>
 
           {/* Mode Tabs */}
           <div
             role="tablist"
             aria-label={t('explorer.modeLabel')}
-            className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs"
+            className="inline-flex rounded-lg border border-line bg-ground p-0.5 text-xs"
           >
             <button
               type="button"
@@ -322,14 +320,12 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
               aria-selected={mode === 'changes'}
               onClick={() => setMode('changes')}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
-                mode === 'changes'
-                  ? 'bg-indigo-500/20 text-indigo-200'
-                  : 'text-slate-400 hover:text-slate-100'
+                mode === 'changes' ? 'bg-accent/20 text-accent' : 'text-muted hover:text-fg'
               }`}
             >
               <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t('explorer.mode.changes')}</span>
-              <span className="rounded bg-slate-800 px-1.5 py-0.2 font-mono text-[10px] text-slate-300">
+              <span className="rounded bg-surface-2 px-1.5 py-0.2 font-code text-[10px] text-fg">
                 {changes.length}
               </span>
             </button>
@@ -340,9 +336,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
               aria-selected={mode === 'map'}
               onClick={() => setMode('map')}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
-                mode === 'map'
-                  ? 'bg-indigo-500/20 text-indigo-200'
-                  : 'text-slate-400 hover:text-slate-100'
+                mode === 'map' ? 'bg-accent/20 text-accent' : 'text-muted hover:text-fg'
               }`}
             >
               <Layers className="h-3.5 w-3.5" aria-hidden="true" />
@@ -355,9 +349,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
               aria-selected={mode === 'tree'}
               onClick={() => setMode('tree')}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
-                mode === 'tree'
-                  ? 'bg-indigo-500/20 text-indigo-200'
-                  : 'text-slate-400 hover:text-slate-100'
+                mode === 'tree' ? 'bg-accent/20 text-accent' : 'text-muted hover:text-fg'
               }`}
             >
               <FolderTree className="h-3.5 w-3.5" aria-hidden="true" />
@@ -369,7 +361,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
         <div className="flex items-center gap-2">
           {/* Worktree selector */}
           <div className="flex items-center gap-1.5">
-            <GitBranch className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            <GitBranch className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
             <select
               aria-label={t('explorer.worktreeLabel')}
               value={effectiveRootPath}
@@ -377,7 +369,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
                 setSelectedWorktreePath(event.target.value);
                 setSelectedPath(null);
               }}
-              className="max-w-56 rounded-md border border-slate-700/80 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+              className="max-w-56 rounded-md border border-line-strong/80 bg-ground px-2 py-1 text-xs text-fg focus:border-accent focus:outline-none"
             >
               {worktrees.length === 0 ? (
                 <option value={activeProject.rootPath}>{activeProject.name}</option>
@@ -396,11 +388,11 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
           <button
             type="button"
             onClick={() => setQuickOpenVisible(true)}
-            className="inline-flex items-center gap-2 rounded-md border border-slate-700/80 bg-slate-950 px-2.5 py-1 text-xs text-slate-300 transition hover:border-indigo-500/50 hover:text-slate-100"
+            className="inline-flex items-center gap-2 rounded-md border border-line-strong/80 bg-ground px-2.5 py-1 text-xs text-muted transition hover:border-accent/50 hover:text-fg"
           >
-            <Search className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            <Search className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
             <span>{t('explorer.quickOpen')}</span>
-            <kbd className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+            <kbd className="rounded bg-surface-2 px-1.5 py-0.5 font-code text-[10px] text-fg">
               Ctrl+P
             </kbd>
           </button>
@@ -410,7 +402,7 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
       {/* Main Split Body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Navigation Panel */}
-        <aside className="flex w-80 shrink-0 flex-col overflow-y-auto border-r border-slate-800 bg-slate-950/90">
+        <aside className="flex w-80 shrink-0 flex-col overflow-y-auto border-r border-line bg-ground/90">
           {mode === 'changes' && (
             <ChangesMode
               changes={changes}
@@ -440,18 +432,18 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
         </aside>
 
         {/* Right Read-Only Inspector Panel */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-slate-950">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-ground">
           {selectedPath ? (
             <>
               {selectedChange && (
-                <div className="flex items-center gap-1 border-b border-slate-800 bg-slate-900/40 px-3 py-1.5 text-xs">
+                <div className="flex items-center gap-1 border-b border-line bg-panel/40 px-3 py-1.5 text-xs">
                   <button
                     type="button"
                     onClick={() => setViewerMode('diff')}
                     className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-medium transition ${
                       viewerMode === 'diff'
-                        ? 'bg-indigo-500/20 text-indigo-200'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-accent/20 text-accent'
+                        : 'text-muted hover:text-fg'
                     }`}
                   >
                     <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
@@ -462,8 +454,8 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
                     onClick={() => setViewerMode('file')}
                     className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-medium transition ${
                       viewerMode === 'file'
-                        ? 'bg-indigo-500/20 text-indigo-200'
-                        : 'text-slate-400 hover:text-slate-200'
+                        ? 'bg-accent/20 text-accent'
+                        : 'text-muted hover:text-fg'
                     }`}
                   >
                     <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -501,8 +493,8 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
               </div>
             </>
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-slate-400">
-              <FileCode2 className="h-8 w-8 text-slate-600" aria-hidden="true" />
+            <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-muted">
+              <FileCode2 className="h-8 w-8 text-subtle" aria-hidden="true" />
               <p className="text-xs">{t('explorer.emptySelection')}</p>
             </div>
           )}
@@ -516,16 +508,16 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
             type="button"
             aria-label={t('settings.close')}
             onClick={() => setQuickOpenVisible(false)}
-            className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs"
+            className="fixed inset-0 bg-ground/75 backdrop-blur-xs"
           />
           <div
             role="dialog"
             aria-modal="true"
             aria-label={t('explorer.quickOpenTitle')}
-            className="relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-slate-700/80 bg-slate-900 shadow-2xl"
+            className="relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-line-strong/80 bg-panel shadow-2xl"
           >
-            <div className="flex items-center gap-2 border-b border-slate-800 px-3">
-              <Search className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            <div className="flex items-center gap-2 border-b border-line px-3">
+              <Search className="h-4 w-4 text-muted" aria-hidden="true" />
               <input
                 ref={quickInputRef}
                 type="text"
@@ -534,13 +526,13 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
                 onChange={(event) => setQuickQuery(event.target.value)}
                 onKeyDown={handleQuickInputKeyDown}
                 placeholder={t('explorer.quickOpenPlaceholder')}
-                className="h-11 w-full bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                className="h-11 w-full bg-transparent text-sm text-fg placeholder:text-subtle focus:outline-none"
               />
               <button
                 type="button"
                 aria-label={t('settings.close')}
                 onClick={() => setQuickOpenVisible(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                className="rounded p-1 text-muted hover:bg-hover hover:text-fg"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -548,11 +540,9 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
 
             <div className="max-h-80 overflow-y-auto p-2">
               {searchQuery.isLoading ? (
-                <div className="py-6 text-center text-xs text-slate-400">
-                  {t('explorer.searching')}
-                </div>
+                <div className="py-6 text-center text-xs text-muted">{t('explorer.searching')}</div>
               ) : searchHits.length === 0 ? (
-                <div className="py-6 text-center text-xs text-slate-400">
+                <div className="py-6 text-center text-xs text-muted">
                   {t('explorer.noSearchHits')}
                 </div>
               ) : (
@@ -564,15 +554,11 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
                     onClick={() => handlePickSearchHit(hit)}
                     onMouseEnter={() => setQuickActiveIndex(index)}
                     className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition ${
-                      index === quickActiveIndex
-                        ? 'bg-indigo-500/20 text-indigo-100'
-                        : 'text-slate-200 hover:bg-slate-800/70'
+                      index === quickActiveIndex ? 'bg-accent/20 text-fg' : 'text-fg hover:bg-hover'
                     }`}
                   >
-                    <span className="truncate font-mono">{hit.path}</span>
-                    <span className="shrink-0 font-mono text-[10px] text-slate-500">
-                      {hit.name}
-                    </span>
+                    <span className="truncate font-code">{hit.path}</span>
+                    <span className="shrink-0 font-code text-[10px] text-subtle">{hit.name}</span>
                   </button>
                 ))
               )}

@@ -15,14 +15,14 @@ export function StatusBanner() {
     return (
       <div
         role="status"
-        className="flex items-center gap-2.5 border-b border-indigo-500/30 bg-indigo-950/60 px-4 py-2 text-xs text-indigo-100"
+        className="flex items-center gap-2.5 border-b border-accent/30 bg-accent/15 px-4 py-2 text-xs text-fg"
       >
-        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-300" />
+        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
         <div className="flex flex-wrap items-center gap-x-2">
           <span className="font-semibold">{t('status.startingTitle')}</span>
-          <span className="text-indigo-200/80">{t('status.startingBody')}</span>
+          <span className="text-muted">{t('status.startingBody')}</span>
           {coreStatus.detail && (
-            <span className="font-mono text-[11px] text-indigo-300/90">({coreStatus.detail})</span>
+            <span className="font-code text-[11px] text-muted">({coreStatus.detail})</span>
           )}
         </div>
       </div>
@@ -33,14 +33,14 @@ export function StatusBanner() {
     return (
       <div
         role="alert"
-        className="flex items-start gap-2.5 border-b border-amber-500/40 bg-amber-950/70 px-4 py-2.5 text-xs text-amber-100"
+        className="flex items-start gap-2.5 border-b border-warn/40 bg-warn/15 px-4 py-2.5 text-xs text-fg"
       >
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
         <div className="space-y-0.5">
           <div className="font-semibold">{t('status.nodeMissingTitle')}</div>
-          <div className="text-amber-200/90">{t('status.nodeMissingBody')}</div>
+          <div className="text-muted">{t('status.nodeMissingBody')}</div>
           {coreStatus.detail && (
-            <div className="font-mono text-[11px] text-amber-300">{coreStatus.detail}</div>
+            <div className="font-code text-[11px] text-warn">{coreStatus.detail}</div>
           )}
         </div>
       </div>
@@ -50,14 +50,14 @@ export function StatusBanner() {
   return (
     <div
       role="alert"
-      className="flex items-start gap-2.5 border-b border-rose-500/40 bg-rose-950/70 px-4 py-2.5 text-xs text-rose-100"
+      className="flex items-start gap-2.5 border-b border-crit/40 bg-crit/15 px-4 py-2.5 text-xs text-fg"
     >
-      <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+      <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-crit" />
       <div className="space-y-0.5">
         <div className="font-semibold">{t('status.crashedTitle')}</div>
-        <div className="text-rose-200/90">{t('status.crashedBody')}</div>
+        <div className="text-muted">{t('status.crashedBody')}</div>
         {coreStatus.detail && (
-          <div className="font-mono text-[11px] text-rose-300">{coreStatus.detail}</div>
+          <div className="font-code text-[11px] text-crit">{coreStatus.detail}</div>
         )}
       </div>
     </div>
