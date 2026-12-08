@@ -3,7 +3,7 @@
 > **Status:** proposta para aprovação do PO · **Data:** 2026-12-07
 > **Requisitos:** [Visão e Requisitos v4](Harness-Studio-Visao-e-Requisitos-v4.md) · **Decisões:** ADR-0014 a ADR-0020 · **Diagramas:** `docs/architecture/*.html` (Archify)
 > **Protótipo de referência:** `prototypes/workspace-studio` (isolado do app; dados simulados).
-> **Revisão do PO (2026-12-08):** os três círculos de cota ficam **sempre** no topo, ao lado da marca; não migram para o Agent Dock e não há marcador vazado/fantasma. Busca à direita; controles operacionais no centro do rodapé. Onde este documento disser o contrário (QR-05 e tabela de indicadores), vale esta revisão — ver [DESIGN.md](../../DESIGN.md) e [gate-v0.1-r.md](../qa/gate-v0.1-r.md).
+> **Revisão do PO (2026-12-08):** os três círculos de cota ficam **sempre** no topo, ao lado da marca; não migram para o Agent Dock e não há marcador vazado/fantasma. Busca à direita; controles operacionais no centro do rodapé. Ver [DESIGN.md](../../DESIGN.md) e [gate-v0.1-r.md](../qa/gate-v0.1-r.md).
 
 ## 1. Visão geral das camadas
 
@@ -170,7 +170,7 @@ A decisão volta ao plano com o motivo. Delegações recusadas aparecem no plano
 | F3 | Orquestração (0.2/0.3) | Modo Orquestrador → coordenador → objetivo → plano proposto → validação do core (motivos) → aprovar plano → sessões filhas no Dock |
 | F4 | Revisão de código | Evento `file.change` → "Ver diff" → aba diff → abrir arquivo → editar → `Ctrl+S` |
 | F5 | Encaixe | Dispatcher no centro → "Encaixar embaixo" → editor com arquivo + Dispatcher embaixo → "Restaurar ao centro" |
-| F6 | Cotas | Círculos no cabeçalho do Dispatcher ou na barra de status → cartão ao passar o mouse → clique abre Insights → "Atualizar cotas" (leitura sem turno) ou erro explícito |
+| F6 | Cotas | Círculos ao lado da marca → cartão ao passar o mouse → clique abre Insights → "Atualizar cotas" (leitura sem turno) ou erro explícito |
 | F7 | Política | Roteamento → editar papel × classe → simular decisão → aplicar (nova versão) → Dispatcher reflete as opções |
 | F8 | Troca de projeto | Seletor → layout salvo → consultas canceladas → layout do outro projeto restaurado |
 
@@ -180,13 +180,13 @@ Componentes de UI sem estado próprio, alimentados por consultas do core:
 
 | Indicador | Onde | Fonte | Atualização |
 |---|---|---|---|
-| Círculo de cota | Topo, ao lado da marca; migra para o cabeçalho do painel do Agent Dock quando há painel visível daquele harness (o topo mostra um marcador vazado) | `quota.list` + notificação `quota.updated` | Evento; nunca abre turno |
+| Círculo de cota | Topo, ao lado da marca, em todos os layouts | `quota.list` + notificação `quota.updated` | Evento; nunca abre turno |
 | Ritmo e previsão de esgotamento | Cartão do círculo e Insights | Derivado das 2 últimas leituras de `quota_snapshots` na mesma janela | Calculado no core (`quota.forecast`, novo, local) |
 | Anel de contexto do Dispatcher | Compositor, ao lado do envio | `capabilities` (janela do modelo) + estimativa local do rascunho e do histórico | Local, sem RPC por tecla (debounce 250 ms) |
-| Anel de contexto da sessão | Cabeçalho do painel no Agent Dock, ao lado do círculo de cota | `session.event` do tipo `usage` (tokens de entrada do último turno) ÷ janela de `capabilities`/telemetria | Evento |
+| Anel de contexto da sessão | Cabeçalho do painel de sessão no Agent Dock | `session.event` do tipo `usage` (tokens de entrada do último turno) ÷ janela de `capabilities`/telemetria | Evento |
 | Temperatura de cache | Painel do Dock, atividade Sessões, seletor Retomar, plano do Orquestrador | `sessions.warmth` (ADR-0021) | Evento + relógio local de TTL, sem RPC |
 
-A posição do círculo é derivada, não armazenada: `dockedProviders = painéis visíveis (Dock visível, maximizado considerado) agrupados por harness`. Um seletor puro (`selectQuotaPlacement`) é testado por unidade: nenhum harness aparece em dois lugares com valor e nenhum some.
+O cabeçalho exibe um círculo global por provedor. O teste de integração verifica que os mesmos elementos permanecem no topo quando os painéis do Dock mudam.
 
 Regras: a ausência de leitura é um estado próprio (tracejado, "sem leitura"), nunca 0%. As cores de saúde usam os tokens de estado; a identidade do harness usa só `--harness-*`. Os limiares de contexto (60/80/90) ficam em um único módulo compartilhado entre UI e core, para que alertas e bloqueios usem os mesmos números.
 

@@ -6,6 +6,8 @@
 
 > **Status: Gate v0.1-R ABERTO — não aprovado.** A [auditoria independente de 2026-12-08](independent-audit-2026-12-08.md) reproduziu quatro falhas P1 de integridade e inicialização que este relatório tinha classificado como menores ou não tinha detectado. As seções abaixo da linha "Relatório original" registram o que o Opus entregou e verificou; quando a auditoria as contradiz, vale a auditoria. A continuidade está em [NEXT_SESSION_HANDOFF.md](../handoff/NEXT_SESSION_HANDOFF.md).
 
+A branch local de estabilização retornou ao Gate com correções, hashes do NSIS e do executável extraído, fluxos empacotados verificados e critérios restantes. [Relatório de estabilização](gate-v0.1-r-estabilizacao-2026-12-08.md)
+
 ## Auditoria independente — classificação dos achados
 
 Legenda de estado:
