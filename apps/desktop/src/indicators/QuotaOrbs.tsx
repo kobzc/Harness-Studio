@@ -76,7 +76,7 @@ export function QuotaOrbs({ placement }: { placement?: Record<ProviderId, QuotaP
         type="button"
         data-testid="quota-orbs-toggle"
         className="hs-orbs-toggle"
-        onClick={() => setMode(percent ? 'compact' : 'percent')}
+        onClick={() => void setMode(percent ? 'compact' : 'percent')}
         aria-label={toggleLabel}
         title={toggleLabel}
       >

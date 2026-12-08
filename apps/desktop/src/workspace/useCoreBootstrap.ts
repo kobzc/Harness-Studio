@@ -16,9 +16,6 @@ import { isThemeMode, isThemeName } from '../theme/theme';
  * Follows the core status/notification events and hydrates the global preferences once the
  * core is ready. Returns `true` after the preferences were read (layout loading waits for it,
  * so the first layout loaded is the active project's).
- *
- * TODO(Task 10): emit `perf.mark first-useful-data` once per process, after the first observed
- * quota is displayed — never from an empty list (D-05). The removed Overview used to emit it.
  */
 export function useCoreBootstrap(): boolean {
   const qc = useQueryClient();

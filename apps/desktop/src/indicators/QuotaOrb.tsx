@@ -1,7 +1,8 @@
 import type { ProviderId, QuotaWindow } from '@hs/protocol';
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, useEffect, useId } from 'react';
 import { type MessageKey, type UseT, useT } from '../i18n';
 import { singletonTab, useLayoutStore } from '../store/layout';
+import { markFirstUsefulData } from './firstUsefulData';
 import {
   formatProviderName,
   formatRelativeInstant,
@@ -188,6 +189,14 @@ export function QuotaOrb({
   const summaryId = useId();
   const summary = orbSummary(state, fault, t, locale);
   const critical = state.kind === 'observed' && state.level === 'critical';
+  const fromCore = windows === undefined;
+  const observed = state.kind === 'observed';
+
+  useEffect(() => {
+    if (fromCore && observed) {
+      markFirstUsefulData();
+    }
+  }, [fromCore, observed]);
 
   return (
     <HoverCard
