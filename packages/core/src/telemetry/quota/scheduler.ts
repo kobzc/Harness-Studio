@@ -243,6 +243,7 @@ export class QuotaScheduler {
     }
 
     const payload: QuotaUpdatedPayload = {
+      kind: 'delta',
       providerId,
       windows: enriched,
     };

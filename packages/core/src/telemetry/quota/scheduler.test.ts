@@ -317,6 +317,7 @@ describe('telemetry/quota/scheduler', () => {
     input.write(`${pushLine.line}\n`);
     const evt = await received;
 
+    expect(evt.kind).toBe('delta');
     expect(evt.providerId).toBe('codex');
     expect(evt.windows).toHaveLength(2);
     expect(evt.windows.find((w) => w.window === '5h')?.usedPct).toBe(0);

@@ -294,6 +294,7 @@ describe('QuotaOrbs', () => {
       core?.emitNotification({
         method: 'quota.updated',
         params: {
+          kind: 'delta',
           providerId: 'codex',
           windows: [quotaWindow({ remainingFraction: 0.1, usedPct: null })],
         },

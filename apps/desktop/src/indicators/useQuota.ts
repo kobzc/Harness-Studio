@@ -12,15 +12,22 @@ function faultOf(error: unknown): QuotaFault {
     : 'failed';
 }
 
-/** Replaces the windows of `update.providerId` (or the whole list when it names none). */
+/** A delta only updates the named provider, bucket and window combinations. */
 export function mergeQuotaUpdate(
   previous: readonly QuotaWindow[],
   update: RpcNotifications['quota.updated'],
 ): QuotaWindow[] {
-  if (update.providerId === undefined) {
-    return [...update.windows];
+  const keyOf = (window: QuotaWindow) =>
+    JSON.stringify([window.providerId, window.bucket, window.window]);
+  const merged = new Map(previous.map((window) => [keyOf(window), window]));
+  for (const window of update.windows) {
+    const key = keyOf(window);
+    const current = merged.get(key);
+    if (!current?.readAt || !window.readAt || current.readAt <= window.readAt) {
+      merged.set(key, window);
+    }
   }
-  return [...previous.filter((w) => w.providerId !== update.providerId), ...update.windows];
+  return [...merged.values()];
 }
 
 /**
@@ -61,14 +68,14 @@ export function useQuotaFault(): QuotaFault | null {
   return useQuotaFaultStore((s) => s.fault);
 }
 
-/** `quota.refresh` for one harness (or all); the answer replaces that harness's cached windows. */
+/** `quota.refresh` for one harness (or all) returns a delta, like `quota.updated`. */
 export function useQuotaRefresh() {
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: (provider?: ProviderId) =>
       coreCall('quota.refresh', provider === undefined ? {} : { provider }),
     onSuccess: (windows, provider) => {
-      applyQuotaUpdate(client, { providerId: provider, windows });
+      applyQuotaUpdate(client, { kind: 'delta', providerId: provider, windows });
     },
     onError: (error) => {
       useQuotaFaultStore.getState().set(faultOf(error));

@@ -344,7 +344,8 @@ export const RPC_NOTIFICATION_NAMES = [
 export type RpcNotificationName = (typeof RPC_NOTIFICATION_NAMES)[number];
 
 export interface RpcNotifications {
-  'quota.updated': { providerId?: ProviderId; windows: QuotaWindow[] };
+  /** Upserts the listed windows. A complete snapshot is returned only by quota.list. */
+  'quota.updated': { kind: 'delta'; providerId?: ProviderId; windows: QuotaWindow[] };
   'verify.progress': {
     projectId: string;
     taskId?: string;

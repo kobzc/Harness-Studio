@@ -27,16 +27,28 @@ describe('mergeQuotaUpdate', () => {
   const codex = quotaWindow();
   const claude = quotaWindow({ providerId: 'claude', plan: 'claude:pro', bucket: 'claude' });
 
-  it('replaces only the windows of the updated provider', () => {
+  it('keeps the other window and bucket when a same-provider delta only updates 5h', () => {
     const fresh = quotaWindow({ remainingFraction: 0.1, usedPct: 90 });
-    expect(mergeQuotaUpdate([codex, claude], { providerId: 'codex', windows: [fresh] })).toEqual([
-      claude,
-      fresh,
-    ]);
+    const weekly = quotaWindow({ window: '7d' });
+    const otherBucket = quotaWindow({ bucket: 'codex-extra' });
+    expect(
+      mergeQuotaUpdate([codex, weekly, otherBucket, claude], {
+        kind: 'delta',
+        providerId: 'codex',
+        windows: [fresh],
+      }),
+    ).toEqual([fresh, weekly, otherBucket, claude]);
   });
 
-  it('replaces the whole list when the update names no provider', () => {
-    expect(mergeQuotaUpdate([codex], { windows: [claude] })).toEqual([claude]);
+  it('merges an all-provider refresh and treats the empty result as no changes', () => {
+    expect(mergeQuotaUpdate([codex], { kind: 'delta', windows: [claude] })).toEqual([
+      codex,
+      claude,
+    ]);
+    expect(mergeQuotaUpdate([codex, claude], { kind: 'delta', windows: [] })).toEqual([
+      codex,
+      claude,
+    ]);
   });
 });
 
@@ -66,6 +78,7 @@ describe('useQuota', () => {
     useQuotaFaultStore.getState().set('scheduler_unavailable');
     act(() => {
       applyQuotaUpdate(client, {
+        kind: 'delta',
         providerId: 'codex',
         windows: [quotaWindow({ remainingFraction: 0.15, usedPct: 85 })],
       });
@@ -76,7 +89,7 @@ describe('useQuota', () => {
 
   it('an update before the first list does not fabricate a partial cache', () => {
     const client = newClient();
-    applyQuotaUpdate(client, { providerId: 'codex', windows: [quotaWindow()] });
+    applyQuotaUpdate(client, { kind: 'delta', providerId: 'codex', windows: [quotaWindow()] });
     expect(client.getQueryData(['quota'])).toBeUndefined();
   });
 });
