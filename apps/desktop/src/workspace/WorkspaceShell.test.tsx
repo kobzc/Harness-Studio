@@ -140,6 +140,17 @@ describe('WorkspaceShell', () => {
     expect(core.calls('settings.set')).toEqual([]);
   });
 
+  it('announces a core crash through a visually hidden alert while the popover is closed', async () => {
+    installFakeCore({ status: { state: 'crashed', detail: 'exit_code' } });
+    renderWithQuery(<WorkspaceShell />);
+
+    const footer = screen.getByRole('contentinfo');
+    const alert = await within(footer).findByRole('alert');
+    expect(alert).toHaveClass('sr-only');
+    expect(alert).toHaveTextContent(/.+/);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('shows the crash reason code in the footer; restart and details live in a popover', async () => {
     const core = installFakeCore({
       status: { state: 'crashed', detail: 'ready_timeout\nError: boom\n    at main.js:1' },

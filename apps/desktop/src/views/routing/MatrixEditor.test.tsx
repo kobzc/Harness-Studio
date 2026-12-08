@@ -104,6 +104,23 @@ describe('Routing Studio (MatrixEditor + RoutingView)', () => {
     expect(options).toContain('gpt-6-luna');
   });
 
+  it('labels Routing Studio v1 as unavailable until v0.3 and offers no simulator control', async () => {
+    renderWithQueryClient(<RoutingView />);
+    await screen.findByTestId('matrix-cell-N1-codex');
+    const notice = screen.getByTestId('routing-v1-notice');
+    expect(within(notice).getByText('Routing Studio v1')).toBeInTheDocument();
+    expect(within(notice).getByText('Indisponível nesta fase · v0.3')).toBeInTheDocument();
+    expect(within(notice).queryByRole('button')).toBeNull();
+  });
+
+  it('uses the accent token (not info) for focus rings and checkboxes', () => {
+    const { container } = render(
+      <MatrixEditor policy={structuredClone(DEFAULT_ROUTING_POLICY)} onChange={vi.fn()} />,
+    );
+    expect(container.innerHTML).not.toMatch(/(?:focus:border|text|border)-info/);
+    expect(container.innerHTML).toMatch(/focus:border-accent/);
+  });
+
   it('renders Aplicar (0 tokens) in RoutingView, updates a model, and submits routing.apply', async () => {
     const user = userEvent.setup();
     renderWithQueryClient(<RoutingView />);

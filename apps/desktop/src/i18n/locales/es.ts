@@ -324,6 +324,9 @@ export const es: Record<MessageKey, string> = {
   'routing.invalidCellsWarning':
     'Una o más celdas incumplen la cobertura del plan y serán bloqueadas por routing.apply.',
   'routing.appliedSuccess': 'Política de enrutamiento aplicada con 0 tokens:',
+  'routing.v1.title': 'Routing Studio v1',
+  'routing.v1.body':
+    'El esquema de política v2, la matriz rol × clase y el simulador de enrutamiento llegan con Routing Studio v1. Nada aquí es simulado.',
   'routing.previewTitle': 'Vista previa en vivo: .harness-studio/active-routing.md',
 
   'chat.title': 'Chat Central',
@@ -523,6 +526,7 @@ export const es: Record<MessageKey, string> = {
   'insights.metric.insufficient': 'Muestra insuficiente: {have}/{need}',
   'insights.metric.unavailable': 'No disponible',
   'insights.metric.sourceLabel': 'Fuente: {source}',
+  'insights.reason.no_script_runs': 'Aún no se ha ejecutado ningún script.',
   'insights.reason.no_quota_reading': 'Aún no hay lectura de cuota.',
   'insights.reason.sessions_not_available':
     'Depende de sesiones reales de agentes y del uso de tokens por turno.',

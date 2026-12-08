@@ -121,12 +121,12 @@ describe('Agent Dock: session pane header (test-only pane)', () => {
       ['s1', true],
       ['s2', false],
     ]);
-    // Only a view change: nothing is sent to the core for it.
-    expect(
-      core.invoke.mock.calls
-        .slice(callsBefore)
-        .filter(([, args]) => /session/i.test(String(args?.method))),
-    ).toEqual([]);
+    // Only a view change: the only core traffic allowed is persisting the layout, never a session call.
+    const methodsSince = core.invoke.mock.calls
+      .slice(callsBefore)
+      .filter(([command]) => command === 'core_call')
+      .map(([, args]) => String((args as { method?: unknown } | undefined)?.method));
+    expect(methodsSince.filter((method) => method !== 'settings.set')).toEqual([]);
   });
 
   it('shows at most 3 session panes: a 4th hides the oldest visible', () => {

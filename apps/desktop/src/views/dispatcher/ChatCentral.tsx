@@ -93,6 +93,9 @@ export function ChatCentral() {
   };
 
   const handleSend = () => {
+    if (mode !== 'zero') {
+      return;
+    }
     const text = input.trim();
     if (!activeProjectId || text.length === 0 || inFlightRef.current) {
       return;
@@ -102,6 +105,9 @@ export function ChatCentral() {
   };
 
   const handleChipSelect = (prompt: string) => {
+    if (mode !== 'zero') {
+      return;
+    }
     void submitQuestion(prompt);
   };
 

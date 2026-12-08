@@ -5,6 +5,7 @@ import { type MessageKey, useT } from '../../i18n';
 
 const KNOWN_REASONS = [
   'no_quota_reading',
+  'no_script_runs',
   'sessions_not_available',
   'zero_cota_not_recorded',
 ] as const;

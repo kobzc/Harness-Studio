@@ -49,7 +49,11 @@ const CAPABILITIES: CapabilityRow[] = [
 let core: FakeCore;
 
 function setup(
-  options: { locale?: 'pt-BR' | 'en' | 'es'; mode?: 'zero' | 'direct' | 'orchestrator' } = {},
+  options: {
+    locale?: 'pt-BR' | 'en' | 'es';
+    mode?: 'zero' | 'direct' | 'orchestrator';
+    answer?: ChatAnswer;
+  } = {},
 ) {
   useLayoutStore.getState().reset();
   useLayoutStore.getState().setDispatcherMode(options.mode ?? 'zero');
@@ -59,7 +63,7 @@ function setup(
   useUiStore.getState().setActiveProjectId(PROJECT_ID);
   core = installFakeCore({
     handlers: {
-      'chat.ask': () => ANSWER,
+      'chat.ask': () => options.answer ?? ANSWER,
       'capabilities.list': () => CAPABILITIES,
     },
   });
@@ -266,5 +270,49 @@ describe('Orquestrador mode', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       /O Orquestrador delega para sessões reais/,
     );
+  });
+});
+
+describe('Composer form hardening', () => {
+  afterEach(() => {
+    setCoreTransport(null);
+  });
+
+  it('Enter on a focused mode radio never submits the draft', async () => {
+    const user = userEvent.setup();
+    setup();
+    await user.type(composer(), 'não enviar');
+    modeRadio('Zero-Cota').focus();
+    await user.keyboard('{Enter}');
+    expect(core.calls('chat.ask')).toEqual([]);
+    expect(composer()).toHaveValue('não enviar');
+  });
+
+  it('AnswerCard suggestions are inert once the mode leaves Zero-Cota', async () => {
+    const user = userEvent.setup();
+    setup({
+      answer: {
+        ...ANSWER,
+        blocks: [
+          ...ANSWER.blocks,
+          {
+            kind: 'list',
+            data: { title: 'Sugestões', items: [{ label: 'Sugestão X', prompt: 'Sugestão X' }] },
+          },
+        ],
+      } as ChatAnswer,
+    });
+    await user.type(composer(), 'pergunta');
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    const suggestionName = { name: 'Sugestão X' };
+    const suggestion = await screen.findByRole('button', suggestionName);
+    expect(core.calls('chat.ask')).toHaveLength(1);
+
+    await user.click(modeRadio('Direto'));
+    const inert = screen.getByRole('button', suggestionName);
+    expect(inert).toBeDisabled();
+    await user.click(inert);
+    expect(core.calls('chat.ask')).toHaveLength(1);
+    expect(suggestion).toBeDefined();
   });
 });

@@ -319,6 +319,9 @@ export const en = {
   'routing.invalidCellsWarning':
     'One or more cells violate subscription coverage and will be blocked by routing.apply.',
   'routing.appliedSuccess': 'Routing policy applied with 0 tokens:',
+  'routing.v1.title': 'Routing Studio v1',
+  'routing.v1.body':
+    'Policy schema v2, the role × class matrix and the routing simulator arrive with Routing Studio v1. Nothing here is simulated.',
   'routing.previewTitle': 'Live preview: .harness-studio/active-routing.md',
 
   'chat.title': 'Central Chat',
@@ -515,6 +518,7 @@ export const en = {
   'insights.metric.insufficient': 'Insufficient sample: {have}/{need}',
   'insights.metric.unavailable': 'Unavailable',
   'insights.metric.sourceLabel': 'Source: {source}',
+  'insights.reason.no_script_runs': 'No script has run yet.',
   'insights.reason.no_quota_reading': 'No quota reading yet.',
   'insights.reason.sessions_not_available': 'Needs real agent sessions and token usage per turn.',
   'insights.reason.zero_cota_not_recorded': 'Layer-0 answers are not recorded yet.',

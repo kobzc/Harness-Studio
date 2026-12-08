@@ -252,6 +252,24 @@ export function RoutingView() {
           {previewMd}
         </pre>
       </section>
+
+      {/* Routing Studio v1 (schema v2, role × class matrix, simulator): labeled, never simulated. */}
+      <section
+        aria-labelledby="routing-v1-title"
+        aria-disabled="true"
+        data-testid="routing-v1-notice"
+        className="rounded-xl border border-dashed border-line bg-panel/30 p-4 opacity-80"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="routing-v1-title" className="text-sm font-semibold text-fg">
+            {t('routing.v1.title')}
+          </h2>
+          <span className="rounded-full border border-line-strong px-2 py-0.5 text-[11px] text-muted">
+            {t('workspace.unavailable', { version: '0.3' })}
+          </span>
+        </div>
+        <p className="mt-1.5 text-xs text-muted">{t('routing.v1.body')}</p>
+      </section>
     </div>
   );
 }

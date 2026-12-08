@@ -67,11 +67,8 @@ export function Composer({
   };
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="rounded-xl border border-line bg-panel/80"
-      data-dispatcher-mode={mode}
-    >
+    <div className="rounded-xl border border-line bg-panel/80" data-dispatcher-mode={mode}>
+      {/* Outside the <form>: Enter on a focused mode radio must never submit implicitly. */}
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-1.5">
         <ModeSwitch value={mode} onChange={onModeChange} />
         <span className="ml-auto hidden truncate text-[11px] text-subtle @2xl:inline">
@@ -79,46 +76,48 @@ export function Composer({
         </span>
       </div>
 
-      <textarea
-        value={draft}
-        onChange={(event) => onDraftChange(event.target.value)}
-        onKeyDown={handleKeyDown}
-        rows={2}
-        placeholder={t(PLACEHOLDER[mode])}
-        aria-label={t('dispatcher.composer.label')}
-        aria-describedby={sends ? undefined : reasonId}
-        className="block max-h-64 min-h-14 w-full resize-y bg-transparent px-3 py-2 text-sm text-fg placeholder:text-subtle focus:outline-none"
-      />
+      <form onSubmit={handleSubmit}>
+        <textarea
+          value={draft}
+          onChange={(event) => onDraftChange(event.target.value)}
+          onKeyDown={handleKeyDown}
+          rows={2}
+          placeholder={t(PLACEHOLDER[mode])}
+          aria-label={t('dispatcher.composer.label')}
+          aria-describedby={sends ? undefined : reasonId}
+          className="block max-h-64 min-h-14 w-full resize-y bg-transparent px-3 py-2 text-sm text-fg placeholder:text-subtle focus:outline-none"
+        />
 
-      <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
-        {mode === 'direct' && (
-          <>
-            <TargetPicker provider={provider} onProviderChange={setProvider} />
-            <ResumePicker describedBy={resumeId} />
-            <span id={resumeId} className="text-[11px] text-subtle">
-              {unavailable} · {t('dispatcher.resume.explanation')}
-            </span>
-          </>
-        )}
-        <span className="flex-1" />
-        {sends && (
-          <span className="hidden text-[11px] text-subtle @xl:inline">
-            {t('dispatcher.composer.shortcut')}
-          </span>
-        )}
-        <button
-          type="submit"
-          disabled={!canSend}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {sends ? (
-            <Zap className="size-3.5" aria-hidden="true" />
-          ) : (
-            <Lock className="size-3.5" aria-hidden="true" />
+        <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
+          {mode === 'direct' && (
+            <>
+              <TargetPicker provider={provider} onProviderChange={setProvider} />
+              <ResumePicker describedBy={resumeId} />
+              <span id={resumeId} className="text-[11px] text-subtle">
+                {unavailable} · {t('dispatcher.resume.explanation')}
+              </span>
+            </>
           )}
-          <span>{sends ? (busy ? t('chat.submitting') : t('chat.submit')) : unavailable}</span>
-        </button>
-      </div>
+          <span className="flex-1" />
+          {sends && (
+            <span className="hidden text-[11px] text-subtle @xl:inline">
+              {t('dispatcher.composer.shortcut')}
+            </span>
+          )}
+          <button
+            type="submit"
+            disabled={!canSend}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {sends ? (
+              <Zap className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Lock className="size-3.5" aria-hidden="true" />
+            )}
+            <span>{sends ? (busy ? t('chat.submitting') : t('chat.submit')) : unavailable}</span>
+          </button>
+        </div>
+      </form>
 
       {!sends && (
         <p
@@ -130,6 +129,6 @@ export function Composer({
           {t(`dispatcher.reason.${mode}` as MessageKey)}
         </p>
       )}
-    </form>
+    </div>
   );
 }

@@ -79,6 +79,12 @@ function CoreStatusItem() {
   }
   return (
     <>
+      {/* A crash is announced right away, even with the popover closed. */}
+      {failed && (
+        <span role="alert" className="sr-only">
+          {explanation.title}
+        </span>
+      )}
       {/* The guidance lives in a popover (click/Enter/Space), never only in a hover tooltip. */}
       <button
         ref={anchorRef}

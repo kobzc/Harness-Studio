@@ -321,6 +321,9 @@ export const ptBR: Record<MessageKey, string> = {
   'routing.invalidCellsWarning':
     'Uma ou mais células violam a cobertura do plano e serão bloqueadas pelo routing.apply.',
   'routing.appliedSuccess': 'Política de roteamento aplicada com 0 tokens:',
+  'routing.v1.title': 'Routing Studio v1',
+  'routing.v1.body':
+    'O schema de política v2, a matriz papel × classe e o simulador de roteamento chegam com o Routing Studio v1. Nada aqui é simulado.',
   'routing.previewTitle': 'Prévia ao vivo: .harness-studio/active-routing.md',
 
   'chat.title': 'Chat Central',
@@ -518,6 +521,7 @@ export const ptBR: Record<MessageKey, string> = {
   'insights.metric.insufficient': 'Amostra insuficiente: {have}/{need}',
   'insights.metric.unavailable': 'Indisponível',
   'insights.metric.sourceLabel': 'Fonte: {source}',
+  'insights.reason.no_script_runs': 'Nenhum script foi executado ainda.',
   'insights.reason.no_quota_reading': 'Ainda não há leitura de cota.',
   'insights.reason.sessions_not_available':
     'Depende de sessões reais de agentes e do uso de tokens por turno.',

@@ -103,7 +103,7 @@ function TargetCellEditor({
               : (allowedEfforts[0] ?? null);
             onUpdate({ ...target, model: nextModel, effort: nextEffort });
           }}
-          className="w-full rounded border border-line-strong bg-ground px-2 py-1 text-xs text-fg focus:border-info focus:outline-none disabled:opacity-60"
+          className="w-full rounded border border-line-strong bg-ground px-2 py-1 text-xs text-fg focus:border-accent focus:outline-none disabled:opacity-60"
         >
           {modelOptions.map((modelId) => (
             <option key={modelId} value={modelId}>
@@ -119,7 +119,7 @@ function TargetCellEditor({
             const val = e.target.value;
             onUpdate({ ...target, effort: val.length > 0 ? val : null });
           }}
-          className="w-full rounded border border-line-strong/80 bg-ground/90 px-2 py-1 text-[11px] text-fg focus:border-info focus:outline-none disabled:opacity-60"
+          className="w-full rounded border border-line-strong/80 bg-ground/90 px-2 py-1 text-[11px] text-fg focus:border-accent focus:outline-none disabled:opacity-60"
         >
           {effortOptions.map((effort) => (
             <option key={effort ?? '__none__'} value={effort ?? ''}>
@@ -266,7 +266,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
                     checked={isAllowed}
                     onChange={() => toggleAllowedProvider(provider)}
                     aria-label={`${t('routing.allowProvider')} ${PROVIDER_LABELS[provider]}`}
-                    className="h-4 w-4 rounded border-line-strong bg-panel text-info"
+                    className="h-4 w-4 rounded border-line-strong bg-panel text-accent"
                   />
                 </label>
                 <select
@@ -274,7 +274,7 @@ export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) 
                   disabled={disabled}
                   value={currentPlan}
                   onChange={(e) => updatePlan(provider, e.target.value as PlanId)}
-                  className="rounded border border-line-strong bg-panel px-2 py-1 text-xs text-fg focus:border-info focus:outline-none disabled:opacity-60"
+                  className="rounded border border-line-strong bg-panel px-2 py-1 text-xs text-fg focus:border-accent focus:outline-none disabled:opacity-60"
                 >
                   {PROVIDER_PLAN_OPTIONS[provider].map((planId) => (
                     <option key={planId} value={planId}>
