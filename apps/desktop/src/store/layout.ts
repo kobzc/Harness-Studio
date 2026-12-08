@@ -630,7 +630,7 @@ export interface LayoutPersistenceIo {
 
 export interface LayoutPersistence {
   /** Saves the current project's layout, then loads and applies the given project's layout. */
-  activate: (projectId: string | null) => Promise<void>;
+  activate: (projectId: string | null, isCurrent?: () => boolean) => Promise<void>;
   /**
    * Writes any pending change now. Resolves once that write settled (never rejects), so the
    * app close can wait for the last layout change before the core is stopped (I1).
@@ -696,7 +696,7 @@ export function createLayoutPersistence(
   });
 
   return {
-    activate: async (projectId) => {
+    activate: async (projectId, isCurrent = () => true) => {
       const key = layoutKeyFor(projectId);
       if (key === currentKey) {
         // Same project (e.g. core back to ready): retry a save that may have failed.
@@ -713,12 +713,12 @@ export function createLayoutPersistence(
         stored = await io.load(key);
       } catch {
         const layout = useLayoutStore.getState();
-        if (seq === loadSeq && layout.layoutProjectId !== projectId) {
+        if (seq === loadSeq && isCurrent() && layout.layoutProjectId !== projectId) {
           layout.applyLayout(defaultLayout(), projectId);
         }
         return;
       }
-      if (seq !== loadSeq) {
+      if (seq !== loadSeq || !isCurrent()) {
         return;
       }
       useLayoutStore.getState().applyLayout(sanitizeLayout(stored), projectId);

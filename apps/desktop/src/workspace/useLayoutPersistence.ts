@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { coreCall } from '../lib/core';
+import { useEditorBuffers } from '../store/editorBuffers';
 import { createLayoutPersistence, type LayoutPersistence, useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
 import { registerExitFlush } from './appClose';
@@ -33,15 +34,28 @@ export function useLayoutPersistence(enabled: boolean): void {
   }, []);
 
   useEffect(() => {
+    const buffers = useEditorBuffers.getState();
+    if (buffers.pendingClose && buffers.pendingClose.projectId !== activeProjectId) {
+      buffers.setPendingClose(null);
+    }
+
+    let current = true;
+    const isCurrent = () => {
+      const ui = useUiStore.getState();
+      return current && ui.activeProjectId === activeProjectId && ui.coreStatus.state === 'ready';
+    };
     if (enabled && isCoreReady) {
-      void persistence.current?.activate(activeProjectId).then(() => {
+      void persistence.current?.activate(activeProjectId, isCurrent).then(() => {
         // An explicit open shows the Explorer, after the project's own layout replaced ours.
         const ui = useUiStore.getState();
-        if (activeProjectId !== null && ui.revealExplorerFor === activeProjectId) {
+        if (isCurrent() && activeProjectId !== null && ui.revealExplorerFor === activeProjectId) {
           ui.setRevealExplorerFor(null);
           useLayoutStore.getState().showSidebar('explorer');
         }
       });
     }
+    return () => {
+      current = false;
+    };
   }, [enabled, isCoreReady, activeProjectId]);
 }

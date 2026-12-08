@@ -93,6 +93,10 @@ function toActionError(error: unknown, fallbackPath?: string): ProjectActionErro
 let folderDialogOpen = false;
 let openSequence = 0;
 
+export function projectSelectionGeneration(): number {
+  return openSequence;
+}
+
 async function listProjects(qc: QueryClient): Promise<Project[]> {
   return qc.fetchQuery({
     queryKey: PROJECTS_KEY,
@@ -140,9 +144,11 @@ export function useProjectActions(): ProjectActions {
       return false;
     };
 
-    const openProject = async (id: string, fallbackPath?: string): Promise<boolean> => {
-      openSequence += 1;
-      const sequence = openSequence;
+    const openProject = async (
+      id: string,
+      fallbackPath?: string,
+      sequence = ++openSequence,
+    ): Promise<boolean> => {
       useUiStore.getState().setProjectError(null);
       try {
         await coreCall('projects.open', { id });
@@ -153,6 +159,9 @@ export function useProjectActions(): ProjectActions {
         return false;
       }
       await qc.invalidateQueries({ queryKey: PROJECTS_KEY });
+      if (sequence !== openSequence) {
+        return false;
+      }
       const ui = useUiStore.getState();
       ui.setProjectError(null);
       ui.setProjectSwitcherOpen(false);
@@ -171,26 +180,36 @@ export function useProjectActions(): ProjectActions {
         return false;
       }
       folderDialogOpen = true;
+      const beforeDialog = openSequence;
       useUiStore.getState().setProjectError(null);
       try {
         let picked: string | null;
         try {
           picked = await pickFolder();
         } catch (error) {
-          return fail(error);
+          return beforeDialog === openSequence ? fail(error) : false;
         }
-        if (!picked) {
+        if (!picked || beforeDialog !== openSequence) {
           return false;
         }
+        const sequence = ++openSequence;
         try {
           const project = await coreCall('projects.add', { rootPath: picked });
-          return await openProject(project.id, picked);
+          return sequence === openSequence
+            ? await openProject(project.id, picked, sequence)
+            : false;
         } catch (error) {
+          if (sequence !== openSequence) {
+            return false;
+          }
           const info = coreErrorInfo(error);
           if (info.code === 'E_ALREADY_REGISTERED') {
             const id = await existingProjectId(qc, info, picked).catch(() => null);
+            if (sequence !== openSequence) {
+              return false;
+            }
             if (id) {
-              return await openProject(id, picked);
+              return await openProject(id, picked, sequence);
             }
           }
           return fail(error, picked);
@@ -201,15 +220,17 @@ export function useProjectActions(): ProjectActions {
     };
 
     const removeFromRecents = async (id: string): Promise<boolean> => {
+      const activeId = useUiStore.getState().activeProjectId;
+      const sequence = activeId === id || activeId === null ? ++openSequence : openSequence;
       useUiStore.getState().setProjectError(null);
       try {
         await coreCall('projects.clearRecent', { id });
       } catch (error) {
-        return fail(error);
+        return sequence === openSequence ? fail(error) : false;
       }
       await qc.invalidateQueries({ queryKey: PROJECTS_KEY });
       const ui = useUiStore.getState();
-      if (ui.activeProjectId === id) {
+      if (sequence === openSequence && ui.activeProjectId === id) {
         // The core cleared the persisted selection too.
         ui.setActiveProjectId(null);
       }

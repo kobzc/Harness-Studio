@@ -9,6 +9,7 @@ import {
   subscribeCoreNotification,
   subscribeCoreStatus,
 } from '../lib/core';
+import { projectSelectionGeneration } from '../lib/projects';
 import { isQuotaOrbMode, useUiStore } from '../store/ui';
 import { DEFAULT_THEME, isThemeMode, isThemeName } from '../theme/theme';
 
@@ -92,6 +93,13 @@ export function useCoreBootstrap(): boolean {
       return;
     }
     let cancelled = false;
+    const generation = projectSelectionGeneration();
+    const previousProject = useUiStore.getState().activeProjectId;
+    const canRestoreProject = () =>
+      !cancelled &&
+      useUiStore.getState().coreStatus.state === 'ready' &&
+      generation === projectSelectionGeneration() &&
+      previousProject === useUiStore.getState().activeProjectId;
     void Promise.allSettled([
       coreCall('settings.get', { key: 'theme' }),
       coreCall('settings.get', { key: 'theme_name' }),
@@ -107,11 +115,11 @@ export function useCoreBootstrap(): boolean {
       // A persisted project that is no longer registered is cleared (Welcome is shown). When
       // the list cannot be read, the id is kept: an outage must not forget the project.
       let staleProjectId = false;
-      if (savedProjectId !== null) {
+      if (savedProjectId !== null && canRestoreProject()) {
         try {
           const projects = await coreCall('projects.list', {});
           staleProjectId = !projects.some((project) => project.id === savedProjectId);
-          if (staleProjectId && !cancelled) {
+          if (staleProjectId && canRestoreProject()) {
             await coreCall('settings.set', { key: 'active_project_id', value: null }).catch(
               () => undefined,
             );
@@ -144,7 +152,7 @@ export function useCoreBootstrap(): boolean {
       if (localeRes.status === 'fulfilled' && isLocale(localeRes.value)) {
         ui.setLocale(localeRes.value);
       }
-      if (savedProjectId !== null && !staleProjectId) {
+      if (savedProjectId !== null && !staleProjectId && canRestoreProject()) {
         ui.setActiveProjectId(savedProjectId);
       }
       if (dockRes.status === 'fulfilled' && dockRes.value !== null && dockRes.value !== undefined) {
