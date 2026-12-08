@@ -14,10 +14,11 @@ import {
 } from '@hs/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { migrate } from '../db/migrate.js';
-import { createRepositories } from '../db/repos/index.js';
+import { createRepositories, type Repositories } from '../db/repos/index.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import type { ProjectsService } from '../projects/service.js';
 import { createCoreMethodRegistry, type RpcMethodRegistry } from '../rpc/methods.js';
+import { buildSummary } from './metrics.js';
 
 const dirs: string[] = [];
 const handles: DatabaseHandle[] = [];
@@ -180,7 +181,52 @@ describe('insights.summary quota availability', () => {
   });
 });
 
+describe('insights.summary quota clamping', () => {
+  it('clamps usedPct above 100 so remainingFraction stays within [0,1] and the summary parses', () => {
+    // The repo rejects out-of-range rows on write, so feed the read model directly (defense in depth).
+    const window = {
+      providerId: 'claude',
+      plan: 'claude:max',
+      bucket: 'default',
+      window: '5h',
+      state: 'observed',
+      usedPct: 130,
+      remainingFraction: null,
+      resetsAt: null,
+      readAt: '2026-12-08T10:00:00.000Z',
+      source: 'statusline',
+    };
+    const repos = { quota: { listLatestWindows: () => [window] } } as unknown as Repositories;
+    const summary = InsightsSummarySchema.parse(buildSummary(repos));
+    expect(summary.quota.claude).toMatchObject({
+      state: 'available',
+      value: { remainingFraction: 0 },
+    });
+  });
+});
+
 describe('insights.operations', () => {
+  it('reports script runs as unavailable (no_script_runs) when none were recorded, never 0', async () => {
+    const { registry } = setup();
+    const ops = InsightsOperationsSchema.parse(await call(registry, 'insights.operations'));
+    expect(ops.scriptRuns).toMatchObject({ state: 'unavailable', reason: 'no_script_runs' });
+    expect(ops.scriptRuns).not.toHaveProperty('value');
+  });
+
+  it('timestamps script runs with the last run start, not now', async () => {
+    const { registry, repos } = setup();
+    repos.scripts.recordRun({
+      scriptId: 's',
+      scriptVersion: '1',
+      args: {},
+      status: 'ok',
+      wallMs: 5,
+    });
+    const last = repos.scripts.countRuns().lastStartedAt;
+    const ops = InsightsOperationsSchema.parse(await call(registry, 'insights.operations'));
+    expect(ops.scriptRuns).toMatchObject({ state: 'available', value: 1, at: last });
+  });
+
   it('counts real script runs from script_runs and leaves Zero-Cota unavailable', async () => {
     const { registry, repos } = setup();
     for (let i = 0; i < 3; i++) {

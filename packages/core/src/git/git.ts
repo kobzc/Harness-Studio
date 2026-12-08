@@ -164,7 +164,8 @@ export function sameFilesystemPath(a: string, b: string): boolean {
 
 /**
  * Executes Git strictly via `resolveCommand('git')` + `spawnSafe` (never `shell: true`),
- * always passing `-c core.quotepath=false` so UTF-8 paths with accents are preserved verbatim.
+ * always passing `-c core.quotepath=false` so UTF-8 paths with accents are preserved verbatim,
+ * and `-c safe.bareRepository=explicit` so a bare repo laid out inside a project subfolder is never discovered.
  */
 export async function runGit(
   cwd: string,
@@ -183,12 +184,16 @@ export async function runGit(
     throw new GitError('GIT_NOT_FOUND', `Unable to resolve git executable: ${detail}`);
   }
 
-  const child = spawnSafe(gitCmd, ['-c', 'core.quotepath=false', ...args], {
-    cwd,
-    env: childEnv,
-    timeoutMs: options.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
-    maxStdoutBytes: options.maxStdoutBytes,
-  });
+  const child = spawnSafe(
+    gitCmd,
+    ['-c', 'core.quotepath=false', '-c', 'safe.bareRepository=explicit', ...args],
+    {
+      cwd,
+      env: childEnv,
+      timeoutMs: options.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
+      maxStdoutBytes: options.maxStdoutBytes,
+    },
+  );
 
   const result = await child.result;
   if (result.timedOut) {

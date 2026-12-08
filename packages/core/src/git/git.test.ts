@@ -47,6 +47,14 @@ describe('git/git', () => {
     expect(res.stdout).not.toContain('\\303\\247');
   });
 
+  it('passes -c safe.bareRepository=explicit so embedded bare repos are not discovered', async () => {
+    const repo = makeTempDir();
+    initRepo(repo);
+
+    const res = await runGit(repo, ['config', '--get', 'safe.bareRepository']);
+    expect(res.stdout.trim()).toBe('explicit');
+  });
+
   it('returns null from getHeadSha on unborn HEAD and returns 40-char SHA after commit', async () => {
     const repo = makeTempDir();
     initRepo(repo);

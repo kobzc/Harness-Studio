@@ -24,6 +24,7 @@ import type { Repositories } from '../db/repos/index.js';
 /** Reason codes are translated by the UI catalog (`insights.reason.<code>`). */
 export const INSIGHT_REASONS = {
   noQuotaReading: 'no_quota_reading',
+  noScriptRuns: 'no_script_runs',
   sessionsNotAvailable: 'sessions_not_available',
   zeroCotaNotRecorded: 'zero_cota_not_recorded',
 } as const;
@@ -39,12 +40,17 @@ function needsSessions<T>(): MetricState<T> {
   return unavailable<T>(INSIGHT_REASONS.sessionsNotAvailable, '0.2');
 }
 
+function clampFraction(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+/** Always within [0,1]: a provider reporting usedPct > 100 must not break the whole summary. */
 function remainingOf(window: QuotaWindow): number | null {
   if (window.remainingFraction !== null) {
-    return window.remainingFraction;
+    return clampFraction(window.remainingFraction);
   }
   if (window.usedPct !== null) {
-    return (100 - window.usedPct) / 100;
+    return clampFraction((100 - window.usedPct) / 100);
   }
   return null;
 }
@@ -105,10 +111,13 @@ export function buildModels(): InsightsModels {
 }
 
 /** Script runs are counted from `script_runs`; Layer-0 answers are not recorded anywhere yet. */
-export function buildOperations(repos: Repositories, now: Date = new Date()): InsightsOperations {
-  const { total } = repos.scripts.countRuns();
+export function buildOperations(repos: Repositories): InsightsOperations {
+  const { total, lastStartedAt } = repos.scripts.countRuns();
   return {
-    scriptRuns: { state: 'available', value: total, source: 'script_runs', at: now.toISOString() },
+    scriptRuns:
+      total > 0 && lastStartedAt !== null
+        ? { state: 'available', value: total, source: 'script_runs', at: lastStartedAt }
+        : unavailable(INSIGHT_REASONS.noScriptRuns),
     zeroCotaAnswers: unavailable(INSIGHT_REASONS.zeroCotaNotRecorded, '0.2'),
   };
 }
