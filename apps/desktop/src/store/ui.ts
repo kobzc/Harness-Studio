@@ -20,8 +20,12 @@ export interface ProjectActionError {
   detail?: string;
 }
 
+/** `commands` (Ctrl+K) or `files`: "Ir para arquivo…" (Ctrl+P). */
+export type CommandPaletteMode = 'commands' | 'files';
+
 export interface UiState {
   commandPaletteOpen: boolean;
+  commandPaletteMode: CommandPaletteMode;
   projectSwitcherOpen: boolean;
   projectError: ProjectActionError | null;
   /** Project whose Explorer must be shown once its layout has loaded (after an explicit open). */
@@ -32,7 +36,8 @@ export interface UiState {
   coreStatus: CoreStatus;
   activeProjectId: string | null;
   geminiDock: GeminiDockSettings;
-  setCommandPaletteOpen: (open: boolean) => void;
+  /** Opening without a mode shows the commands. */
+  setCommandPaletteOpen: (open: boolean, mode?: CommandPaletteMode) => void;
   setProjectSwitcherOpen: (open: boolean) => void;
   setProjectError: (error: ProjectActionError | null) => void;
   setRevealExplorerFor: (projectId: string | null) => void;
@@ -47,6 +52,7 @@ export interface UiState {
 
 const initialState = {
   commandPaletteOpen: false,
+  commandPaletteMode: 'commands' as CommandPaletteMode,
   projectSwitcherOpen: false,
   projectError: null as ProjectActionError | null,
   revealExplorerFor: null as string | null,
@@ -61,7 +67,8 @@ const initialState = {
 
 export const useUiStore = create<UiState>((set) => ({
   ...initialState,
-  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setCommandPaletteOpen: (commandPaletteOpen, commandPaletteMode = 'commands') =>
+    set({ commandPaletteOpen, commandPaletteMode }),
   setProjectSwitcherOpen: (projectSwitcherOpen) => set({ projectSwitcherOpen }),
   setProjectError: (projectError) => set({ projectError }),
   setRevealExplorerFor: (revealExplorerFor) => set({ revealExplorerFor }),

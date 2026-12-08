@@ -2,12 +2,12 @@ import { MergeView } from '@codemirror/merge';
 import { EditorState } from '@codemirror/state';
 import { EditorView, lineNumbers } from '@codemirror/view';
 import type { FileChangeKind } from '@hs/protocol';
-import { ExternalLink } from 'lucide-react';
+import { FileCode2 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useT } from '../../i18n';
 import { hsEditorTheme } from '../../theme/codemirror';
+import { ExternalActions } from './ExternalActions';
 import { getLanguageExtension } from './FileViewer';
-import { joinProjectPath, openInVsCode } from './openInVsCode';
 
 export interface DiffViewerProps {
   path: string;
@@ -16,8 +16,10 @@ export interface DiffViewerProps {
   working: string | null;
   kind?: FileChangeKind;
   loading?: boolean;
+  /** Translated failure text, or `null`. */
   error?: string | null;
-  onOpenInVsCode?: (absPath: string) => void;
+  /** Opens the file in its editable `file` tab (absent for a deleted file). */
+  onOpenFile?: () => void;
 }
 
 export function DiffViewer({
@@ -28,7 +30,7 @@ export function DiffViewer({
   kind,
   loading = false,
   error = null,
-  onOpenInVsCode,
+  onOpenFile,
 }: DiffViewerProps) {
   const { t } = useT();
   const mergeContainerRef = useRef<HTMLDivElement | null>(null);
@@ -68,22 +70,13 @@ export function DiffViewer({
     };
   }, [canMountMerge, head, path, working]);
 
-  const handleOpenVsCode = () => {
-    const absPath = joinProjectPath(rootPath, path);
-    if (onOpenInVsCode) {
-      onOpenInVsCode(absPath);
-    } else {
-      void openInVsCode(absPath);
-    }
-  };
-
   return (
     <section
       data-testid="diff-viewer"
       data-readonly="true"
       className="flex h-full min-h-0 flex-col bg-ground"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel/70 px-3 py-2">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-code text-xs text-fg" title={path}>
             {path}
@@ -98,14 +91,19 @@ export function DiffViewer({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenVsCode}
-          className="inline-flex items-center gap-1.5 rounded-md border border-line-strong/80 bg-panel px-2.5 py-1 text-xs font-medium text-fg transition hover:border-accent/50 hover:bg-hover"
-        >
-          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-          {t('explorer.openInVsCode')}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {onOpenFile && (
+            <button
+              type="button"
+              onClick={onOpenFile}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs text-fg transition hover:border-line-strong hover:bg-hover"
+            >
+              <FileCode2 className="size-3.5" aria-hidden="true" />
+              {t('explorer.openFile')}
+            </button>
+          )}
+          <ExternalActions rootPath={rootPath} path={path} />
+        </div>
       </header>
 
       <div className="grid grid-cols-2 border-b border-line/80 bg-panel/40 px-3 py-1 font-code text-[11px] text-muted">
@@ -120,7 +118,9 @@ export function DiffViewer({
         {loading ? (
           <div className="p-6 text-xs text-muted">{t('explorer.loadingDiff')}</div>
         ) : error ? (
-          <div className="p-6 text-xs text-crit">{error}</div>
+          <div role="alert" className="p-6 text-xs text-fg">
+            {error}
+          </div>
         ) : head === null && working === null ? (
           <div className="p-6 text-xs text-muted">{t('explorer.diffUnavailable')}</div>
         ) : (

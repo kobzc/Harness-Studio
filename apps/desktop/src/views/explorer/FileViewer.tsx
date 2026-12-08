@@ -1,18 +1,20 @@
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { rust } from '@codemirror/lang-rust';
-import { EditorState, type Extension } from '@codemirror/state';
-import { EditorView, lineNumbers } from '@codemirror/view';
-import { Code2, ExternalLink, Eye, FileWarning } from 'lucide-react';
+import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { EditorView, keymap, lineNumbers } from '@codemirror/view';
+import { Code2, Eye, FileWarning, Lock } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { type Formatters, useT } from '../../i18n';
-import type { ReadFileResult } from '../../lib/fs';
+import { EDITABLE_LIMIT_BYTES, type FileBuffer, isDirty } from '../../store/editorBuffers';
 import { hsEditorTheme } from '../../theme/codemirror';
+import { ExternalActions } from './ExternalActions';
+import { fsErrorText } from './fsErrorText';
 import { MarkdownView } from './MarkdownView';
-import { joinProjectPath, openInVsCode } from './openInVsCode';
 
 export function getLanguageExtension(filePath: string): Extension[] {
   const lower = filePath.toLowerCase();
@@ -51,7 +53,7 @@ function isMarkdownPath(filePath: string): boolean {
   return lower.endsWith('.md') || lower.endsWith('.mdx');
 }
 
-function formatByteSize(bytes: number, fmt: Formatters): string {
+export function formatByteSize(bytes: number, fmt: Formatters): string {
   const oneDecimal = { maximumFractionDigits: 1, minimumFractionDigits: 1 } as const;
   if (bytes < 1024) {
     return `${fmt.number(bytes)} B`;
@@ -62,159 +64,190 @@ function formatByteSize(bytes: number, fmt: Formatters): string {
   return `${fmt.number(bytes / (1024 * 1024), oneDecimal)} MB`;
 }
 
+function editableExtensions(readOnly: boolean): Extension {
+  return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
+}
+
 export interface FileViewerProps {
   path: string;
   rootPath: string;
-  file: ReadFileResult | null;
-  loading?: boolean;
-  error?: string | null;
-  onOpenInVsCode?: (absPath: string) => void;
+  /** The file's editor buffer; `undefined` until it starts loading. */
+  buffer: FileBuffer | undefined;
+  onChange: (content: string) => void;
 }
 
-export function FileViewer({
-  path,
-  rootPath,
-  file,
-  loading = false,
-  error = null,
-  onOpenInVsCode,
-}: FileViewerProps) {
+/**
+ * File tab body: CodeMirror editor on the shared CSS-variable theme (ADR-0017). Markdown opens
+ * in preview; "Fonte" shows the editor, which stays mounted (undo history kept) while hidden.
+ */
+export function FileViewer({ path, rootPath, buffer, onChange }: FileViewerProps) {
   const { t, fmt } = useT();
-
   const isMarkdown = isMarkdownPath(path);
-  const [markdownMode, setMarkdownMode] = useState<'rendered' | 'raw'>('rendered');
-  const editorContainerRef = useRef<HTMLDivElement | null>(null);
+  const [markdownMode, setMarkdownMode] = useState<'rendered' | 'raw'>(
+    isMarkdown ? 'rendered' : 'raw',
+  );
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const readOnlyCompartment = useRef(new Compartment());
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const bufferRef = useRef(buffer);
+  bufferRef.current = buffer;
 
-  // Reset to rendered preview when switching to a different markdown file.
+  const ready = buffer?.status === 'ready';
+  const hasEditor = ready && buffer.readOnly !== 'binary';
+  const readOnly = !ready || buffer.readOnly !== null;
+  const revision = buffer?.revision ?? 0;
+
+  // One EditorView per mounted tab; theme switches only change CSS variables.
   useEffect(() => {
-    setMarkdownMode(isMarkdownPath(path) ? 'rendered' : 'raw');
-  }, [path]);
-
-  const content = file?.content ?? '';
-  const showCodeMirror =
-    !loading && !error && file !== null && !file.binary && (!isMarkdown || markdownMode === 'raw');
-
-  useEffect(() => {
-    const container = editorContainerRef.current;
-    if (!showCodeMirror || !container) {
+    const container = containerRef.current;
+    if (!hasEditor || !container) {
       return;
     }
-
-    const state = EditorState.create({
-      doc: content,
-      extensions: [
-        EditorState.readOnly.of(true),
-        EditorView.editable.of(false),
-        lineNumbers(),
-        hsEditorTheme,
-        ...getLanguageExtension(path),
-      ],
-    });
-
+    const current = bufferRef.current;
     const view = new EditorView({
-      state,
       parent: container,
+      state: EditorState.create({
+        doc: current?.content ?? '',
+        extensions: [
+          lineNumbers(),
+          history(),
+          keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+          hsEditorTheme,
+          readOnlyCompartment.current.of(editableExtensions(current?.readOnly !== null)),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) {
+              onChangeRef.current(update.state.doc.toString());
+            }
+          }),
+          ...getLanguageExtension(path),
+        ],
+      }),
     });
-
+    viewRef.current = view;
     return () => {
       view.destroy();
+      viewRef.current = null;
     };
-  }, [content, path, showCodeMirror]);
+  }, [hasEditor, path]);
 
-  const handleOpenVsCode = () => {
-    const absPath = joinProjectPath(rootPath, path);
-    if (onOpenInVsCode) {
-      onOpenInVsCode(absPath);
-    } else {
-      void openInVsCode(absPath);
+  // Content replaced from disk (reload, silent refresh): sync the mounted editor.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `revision` is the trigger; the text comes from the ref.
+  useEffect(() => {
+    const view = viewRef.current;
+    const content = bufferRef.current?.content;
+    if (view && content !== undefined && view.state.doc.toString() !== content) {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content } });
     }
-  };
+  }, [revision]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: readOnlyCompartment.current.reconfigure(editableExtensions(readOnly)),
+    });
+  }, [readOnly]);
+
+  const readOnlyNotice =
+    buffer?.readOnly === 'tooLarge'
+      ? t('editor.readOnly.tooLarge', { limit: formatByteSize(EDITABLE_LIMIT_BYTES, fmt) })
+      : buffer?.readOnly === 'notUtf8'
+        ? t('editor.readOnly.notUtf8')
+        : null;
 
   return (
     <section
       data-testid="file-viewer"
-      data-readonly="true"
+      data-readonly={readOnly ? 'true' : 'false'}
+      data-dirty={isDirty(buffer) ? 'true' : 'false'}
       className="flex h-full min-h-0 flex-col bg-ground"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel/70 px-3 py-2">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-code text-xs text-fg" title={path}>
             {path}
           </span>
-          <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted">
-            {t('explorer.readOnly')}
-          </span>
-          {file && (
+          {ready && buffer.readOnly !== null && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-medium text-muted">
+              <Lock className="size-3" aria-hidden="true" />
+              {t('explorer.readOnly')}
+            </span>
+          )}
+          {ready && (
             <span className="shrink-0 font-code text-[11px] text-subtle">
-              {formatByteSize(file.sizeBytes, fmt)}
+              {formatByteSize(buffer.sizeBytes, fmt)}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-1.5">
-          {isMarkdown && !file?.binary && (
+          {isMarkdown && hasEditor && (
             <div className="inline-flex rounded-md border border-line bg-ground p-0.5 text-[11px]">
               <button
                 type="button"
+                aria-pressed={markdownMode === 'rendered'}
                 onClick={() => setMarkdownMode('rendered')}
-                className={`inline-flex items-center gap-1 rounded px-2 py-1 transition ${
+                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
                   markdownMode === 'rendered'
                     ? 'bg-accent-soft text-fg'
                     : 'text-muted hover:text-fg'
                 }`}
               >
-                <Eye className="h-3 w-3" aria-hidden="true" />
+                <Eye className="size-3" aria-hidden="true" />
                 {t('explorer.preview')}
               </button>
               <button
                 type="button"
+                aria-pressed={markdownMode === 'raw'}
                 onClick={() => setMarkdownMode('raw')}
-                className={`inline-flex items-center gap-1 rounded px-2 py-1 transition ${
+                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
                   markdownMode === 'raw' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
                 }`}
               >
-                <Code2 className="h-3 w-3" aria-hidden="true" />
+                <Code2 className="size-3" aria-hidden="true" />
                 {t('explorer.raw')}
               </button>
             </div>
           )}
-
-          <button
-            type="button"
-            onClick={handleOpenVsCode}
-            className="inline-flex items-center gap-1.5 rounded-md border border-line-strong/80 bg-panel px-2.5 py-1 text-xs font-medium text-fg transition hover:border-accent/50 hover:bg-hover"
-          >
-            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            {t('explorer.openInVsCode')}
-          </button>
+          <ExternalActions rootPath={rootPath} path={path} />
         </div>
       </header>
 
-      {file?.truncated && (
-        <div className="border-b border-warn/30 bg-warn-soft px-3 py-1.5 text-xs text-fg">
-          {t('explorer.truncatedNotice')}
+      {readOnlyNotice && (
+        <div
+          role="note"
+          className="border-b border-warn/30 bg-warn-soft px-3 py-1.5 text-xs text-fg"
+        >
+          {readOnlyNotice}
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        {loading ? (
+      <div className="relative min-h-0 flex-1 overflow-auto">
+        {!buffer || buffer.status === 'loading' ? (
           <div className="p-6 text-xs text-muted">{t('explorer.loadingFile')}</div>
-        ) : error ? (
-          <div className="p-6 text-xs text-crit">{error}</div>
-        ) : !file ? (
-          <div className="p-6 text-xs text-muted">{t('explorer.emptySelection')}</div>
-        ) : file.binary ? (
+        ) : buffer.status === 'error' ? (
+          <div role="alert" className="p-6 text-xs text-fg">
+            {fsErrorText(t, buffer.loadError)}
+          </div>
+        ) : buffer.readOnly === 'binary' ? (
           <div className="flex flex-col items-center justify-center gap-2 p-8 text-center">
-            <FileWarning className="h-8 w-8 text-warn" aria-hidden="true" />
+            <FileWarning className="size-8 text-warn" aria-hidden="true" />
             <p className="text-sm font-medium text-fg">{t('explorer.binaryTitle')}</p>
             <p className="text-xs text-muted">{t('explorer.binaryBody')}</p>
           </div>
-        ) : isMarkdown && markdownMode === 'rendered' ? (
+        ) : null}
+        {hasEditor && isMarkdown && markdownMode === 'rendered' && (
           <div className="p-5">
-            <MarkdownView content={content} />
+            <MarkdownView content={buffer.content} />
           </div>
-        ) : (
-          <div ref={editorContainerRef} className="h-full w-full" />
+        )}
+        {hasEditor && (
+          <div
+            ref={containerRef}
+            data-testid="file-editor"
+            hidden={isMarkdown && markdownMode === 'rendered'}
+            className="h-full w-full"
+          />
         )}
       </div>
     </section>

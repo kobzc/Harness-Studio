@@ -1,7 +1,9 @@
-import { useEffect } from 'react';
-import { useProjectActions } from '../lib/projects';
+import { useEffect, useRef } from 'react';
+import { useActiveProject, useProjectActions } from '../lib/projects';
+import { bufferKey, saveBuffer } from '../store/editorBuffers';
 import { useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
+import { requestCloseActiveTab } from './closeTab';
 
 /** True for text inputs, selects and contenteditable elements. */
 export function isTypingTarget(target: EventTarget | null): boolean {
@@ -14,12 +16,25 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
 }
 
+/** `Ctrl+S`: saves the active `file` tab (no-op for other tabs or read-only files). */
+export function saveActiveFileTab(rootPath: string | null): void {
+  const { editor } = useLayoutStore.getState();
+  const tab = editor.tabs.find((candidate) => candidate.id === editor.activeTabId);
+  if (tab?.kind === 'file' && tab.path && rootPath) {
+    void saveBuffer(bufferKey(rootPath, tab.path));
+  }
+}
+
 /**
- * Ctrl+P / Ctrl+K palette (also while typing), Ctrl+B side bar, Ctrl+J Agent Dock,
- * Ctrl+O open a folder, Ctrl+W close the active tab (the Dispatcher tab is not closable).
+ * Ctrl+K palette and Ctrl+P "Ir para arquivo…" (also while typing), Ctrl+S save the active file
+ * (also inside the editor), Ctrl+B side bar, Ctrl+J Agent Dock, Ctrl+O open a folder, Ctrl+W close
+ * the active tab (the Dispatcher tab is not closable; unsaved edits ask first).
  */
 export function useWorkspaceShortcuts(): void {
   const { openFolder } = useProjectActions();
+  const rootPath = useActiveProject()?.rootPath ?? null;
+  const rootRef = useRef(rootPath);
+  rootRef.current = rootPath;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
@@ -29,7 +44,14 @@ export function useWorkspaceShortcuts(): void {
       if (key === 'k' || key === 'p') {
         event.preventDefault();
         const ui = useUiStore.getState();
-        ui.setCommandPaletteOpen(!ui.commandPaletteOpen);
+        const mode = key === 'p' ? 'files' : 'commands';
+        const isOpenInMode = ui.commandPaletteOpen && ui.commandPaletteMode === mode;
+        ui.setCommandPaletteOpen(!isOpenInMode, mode);
+        return;
+      }
+      if (key === 's') {
+        event.preventDefault();
+        saveActiveFileTab(rootRef.current);
         return;
       }
       if (key === 'o') {
@@ -49,7 +71,7 @@ export function useWorkspaceShortcuts(): void {
         layout.toggleDock();
       } else if (key === 'w') {
         event.preventDefault();
-        layout.closeActiveTab();
+        requestCloseActiveTab(rootRef.current);
       }
     };
     window.addEventListener('keydown', onKeyDown);

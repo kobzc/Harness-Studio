@@ -18,6 +18,7 @@ import { StatusBar } from './StatusBar';
 import { TopBar } from './TopBar';
 import { useCoreBootstrap } from './useCoreBootstrap';
 import { useLayoutPersistence } from './useLayoutPersistence';
+import { useProjectWatcher } from './useProjectWatcher';
 import { useWorkspaceShortcuts } from './useWorkspaceShortcuts';
 
 /**
@@ -30,6 +31,7 @@ export function WorkspaceShell() {
   const hydrated = useCoreBootstrap();
   useLayoutPersistence(hydrated);
   useWorkspaceShortcuts();
+  useProjectWatcher();
   useTheme();
 
   const sidebar = useLayoutStore((s) => s.sidebar);

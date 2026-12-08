@@ -4,6 +4,7 @@ import { act, render, waitFor } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { expect, vi } from 'vitest';
 import { type CoreStatus, setCoreTransport } from '../lib/core';
+import { type FileEntry, type FsChangeEvent, type ReadFileResult, setFsTransport } from '../lib/fs';
 import { type NativeTransport, setNativeTransport } from '../lib/native';
 
 /** Test-only helpers: a fake core transport (no Tauri, no CLI) and a fresh QueryClient. */
@@ -137,6 +138,120 @@ export function installFakeCore(options: FakeCoreOptions = {}): FakeCore {
       invoke.mock.calls
         .filter(([command, args]) => command === 'core_call' && args?.method === method)
         .map(([, args]) => (args?.params ?? {}) as Record<string, unknown>),
+  };
+}
+
+export interface FakeFs {
+  files: Map<string, { content: string; hash: string }>;
+  invoke: ReturnType<typeof vi.fn>;
+  /** Simulates another program writing a file (new hash) and the watcher reporting it. */
+  externalWrite: (path: string, content: string) => void;
+  /** Fires `fs://changed` for the given paths. */
+  emitChange: (paths: string[]) => void;
+  calls: (command: string) => Array<Record<string, unknown>>;
+}
+
+/**
+ * Fake Rust fs commands over an in-memory project (no Tauri): list, read (with hashes), write
+ * (hash check: `E_CONFLICT` / `E_EXISTS`, like `fs_write_file`), watch and `fs://changed`.
+ */
+export function installFakeFs(rootPath: string, initial: Record<string, string>): FakeFs {
+  let counter = 0;
+  const nextHash = () => {
+    counter += 1;
+    return `hash-${counter}`;
+  };
+  const files = new Map<string, { content: string; hash: string }>();
+  for (const [path, content] of Object.entries(initial)) {
+    files.set(path, { content, hash: nextHash() });
+  }
+  const listeners = new Set<(payload: FsChangeEvent) => void>();
+
+  const invoke = vi.fn(async (command: string, args: Record<string, unknown> = {}) => {
+    const relPath = String(args.relPath ?? '');
+    switch (command) {
+      case 'fs_list_files': {
+        const dirs = new Set<string>();
+        for (const path of files.keys()) {
+          const parts = path.split('/');
+          for (let i = 1; i < parts.length; i += 1) {
+            dirs.add(parts.slice(0, i).join('/'));
+          }
+        }
+        return [
+          ...[...dirs].map((path) => ({ path, name: path, isDir: true, sizeBytes: 0 })),
+          ...[...files.entries()].map(([path, file]) => ({
+            path,
+            name: path.slice(path.lastIndexOf('/') + 1),
+            isDir: false,
+            sizeBytes: file.content.length,
+          })),
+        ] satisfies FileEntry[];
+      }
+      case 'fs_read_file': {
+        const file = files.get(relPath);
+        if (!file) {
+          throw { code: 'E_NOT_FOUND', path: relPath };
+        }
+        return {
+          path: relPath,
+          content: file.content,
+          binary: false,
+          truncated: false,
+          lossy: false,
+          sizeBytes: file.content.length,
+          hash: file.hash,
+        } satisfies ReadFileResult;
+      }
+      case 'fs_write_file': {
+        const file = files.get(relPath);
+        const expected = args.expectedHash ?? null;
+        if (expected === null && file) {
+          throw { code: 'E_EXISTS', path: relPath };
+        }
+        if (expected !== null && file?.hash !== expected) {
+          throw { code: 'E_CONFLICT', path: relPath, detail: 'changed on disk' };
+        }
+        const hash = nextHash();
+        files.set(relPath, { content: String(args.content), hash });
+        return { path: relPath, hash, sizeBytes: String(args.content).length };
+      }
+      default:
+        return undefined;
+    }
+  });
+
+  const emitChange = (paths: string[]) => {
+    for (const listener of listeners) {
+      listener({ rootPath, changedPaths: paths });
+    }
+  };
+
+  setFsTransport({
+    invoke: invoke as unknown as <T>(command: string, args?: Record<string, unknown>) => Promise<T>,
+    listen: async <T>(event: string, handler: (payload: T) => void) => {
+      if (event !== 'fs://changed') {
+        return () => {};
+      }
+      const listener = handler as unknown as (payload: FsChangeEvent) => void;
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  });
+
+  return {
+    files,
+    invoke,
+    externalWrite: (path, content) => {
+      files.set(path, { content, hash: nextHash() });
+    },
+    emitChange,
+    calls: (command) =>
+      invoke.mock.calls
+        .filter(([name]) => name === command)
+        .map(([, args]) => (args ?? {}) as Record<string, unknown>),
   };
 }
 

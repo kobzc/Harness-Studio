@@ -1,1 +1,1 @@
-export { default, ExplorerView, type ExplorerViewProps } from './ExplorerView';
+export { default, ExplorerView } from './ExplorerView';

@@ -27,6 +27,16 @@ export function useProjectsList(): Project[] {
   }).data;
 }
 
+/** The active project (from `projects.list`), or `null` when none is open or it is not listed. */
+export function useActiveProject(): Project | null {
+  const projects = useProjectsList();
+  const activeProjectId = useUiStore((s) => s.activeProjectId);
+  return useMemo(
+    () => projects.find((project) => project.id === activeProjectId) ?? null,
+    [projects, activeProjectId],
+  );
+}
+
 /** Up to 10 projects by last-opened time, as `projects.recent` returns them. */
 export function useRecentProjects(enabled = true): Project[] {
   const isCoreReady = useUiStore((s) => s.coreStatus.state === 'ready');

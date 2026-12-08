@@ -1,9 +1,14 @@
 import { Gauge } from 'lucide-react';
+import { lazy, Suspense } from 'react';
 import { useT } from '../i18n';
 import type { TabRef } from '../store/layout';
 import { RoutingView } from '../views/routing';
 import { TasksView } from '../views/tasks';
 import { SettingsTab } from './SettingsTab';
+
+// CodeMirror and the Markdown/Mermaid pipeline load only when a file/diff tab is opened.
+const FileTab = lazy(() => import('../views/explorer/FileTab'));
+const DiffTab = lazy(() => import('../views/explorer/DiffTab'));
 
 /** Honest placeholder until Task 10 builds the Insights view: no numbers without a source. */
 function InsightsPending() {
@@ -19,17 +24,9 @@ function InsightsPending() {
   );
 }
 
-/** File/diff tabs exist in the model; their editors arrive with the new Explorer (Task 7). */
-function EditorPending({ tab }: { tab: TabRef }) {
+function EditorLoading() {
   const { t } = useT();
-  return (
-    <div className="grid h-full place-items-center p-6 text-center">
-      <div className="max-w-md space-y-2">
-        <p className="font-code text-xs text-fg">{tab.path ?? tab.title}</p>
-        <p className="text-xs text-muted">{t('workspace.tab.editorPending')}</p>
-      </div>
-    </div>
-  );
+  return <div className="p-6 text-xs text-muted">{t('explorer.loadingFile')}</div>;
 }
 
 /** Content of a non-Dispatcher tab (the Dispatcher tab only hosts the portal slot). */
@@ -44,8 +41,17 @@ export function TabContent({ tab }: { tab: TabRef }) {
     case 'settings':
       return <SettingsTab />;
     case 'file':
+      return (
+        <Suspense fallback={<EditorLoading />}>
+          <FileTab tab={tab} />
+        </Suspense>
+      );
     case 'diff':
-      return <EditorPending tab={tab} />;
+      return (
+        <Suspense fallback={<EditorLoading />}>
+          <DiffTab tab={tab} />
+        </Suspense>
+      );
     case 'dispatcher':
       return null;
   }

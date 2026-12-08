@@ -1,125 +1,84 @@
-import type { FileChange, Project, WorktreeInfo } from '@hs/protocol';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  FileCode2,
-  FolderGit2,
-  FolderTree,
-  GitBranch,
-  GitCompareArrows,
-  Layers,
-  Search,
-  X,
-} from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useT } from '../../i18n';
-import { coreCall } from '../../lib/core';
-import {
-  type FileEntry,
-  fsListFiles,
-  fsReadFile,
-  fsSearchFiles,
-  fsWatchProject,
-  type ReadFileResult,
-  type SearchHit,
-  subscribeFsChanged,
-} from '../../lib/fs';
-import { useUiStore } from '../../store/ui';
+import type { FileChange } from '@hs/protocol';
+import { FileText, FolderOpen, FolderTree, GitCompareArrows, Layers, Search } from 'lucide-react';
+import { type ComponentType, useMemo, useState } from 'react';
+import { type MessageKey, useT } from '../../i18n';
+import { matchFiles } from '../../lib/fileMatch';
+import { useActiveProject, useProjectActions } from '../../lib/projects';
+import { useLayoutStore } from '../../store/layout';
 import { ChangesMode } from './ChangesMode';
-import { DiffViewer } from './DiffViewer';
-import { FileViewer } from './FileViewer';
+import { fsErrorText } from './fsErrorText';
 import { MapMode } from './MapMode';
+import { useGitChanges, useProjectFiles } from './queries';
 import { TreeMode } from './TreeMode';
+import { diffTab, fileTab } from './tabs';
 
 export type ExplorerMode = 'changes' | 'map' | 'tree';
-export type ViewerPaneMode = 'diff' | 'file';
 
-export interface ExplorerViewProps {
-  projects?: Project[];
+const MODES: ReadonlyArray<{
+  id: ExplorerMode;
+  label: MessageKey;
+  icon: ComponentType<{ className?: string }>;
+}> = [
+  { id: 'changes', label: 'explorer.mode.changes', icon: GitCompareArrows },
+  { id: 'map', label: 'explorer.mode.map', icon: Layers },
+  { id: 'tree', label: 'explorer.mode.tree', icon: FolderTree },
+];
+
+function StatePanel({
+  testId,
+  text,
+  tone = 'muted',
+  onRetry,
+}: {
+  testId: string;
+  text: string;
+  tone?: 'muted' | 'error';
+  onRetry?: () => void;
+}) {
+  const { t } = useT();
+  return (
+    <div
+      data-testid={testId}
+      role={tone === 'error' ? 'alert' : undefined}
+      className={`space-y-2 p-4 text-xs ${tone === 'error' ? 'text-fg' : 'text-muted'}`}
+    >
+      <p>{text}</p>
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="rounded-md border border-line-strong px-2 py-0.5 text-xs text-fg hover:bg-hover"
+        >
+          {t('explorer.retry')}
+        </button>
+      )}
+    </div>
+  );
 }
 
-export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) {
-  const queryClient = useQueryClient();
-  const coreStatus = useUiStore((s) => s.coreStatus);
-  const activeProjectId = useUiStore((s) => s.activeProjectId);
+/**
+ * Explorer side bar (R.3): Alterações / Mapa / Árvore over `fs_list_files` + `git.status` of the
+ * active project, and an accent-insensitive quick filter. Files open in `file` tabs, changes in
+ * `diff` tabs; the watcher that refreshes these lists lives in the workspace shell.
+ */
+export function ExplorerView() {
   const { t } = useT();
-
-  const isCoreReady = coreStatus.state === 'ready';
-
-  const fallbackProjectsQuery = useQuery<Project[]>({
-    queryKey: ['projects'],
-    queryFn: () => coreCall('projects.list', {}),
-    enabled: isCoreReady && providedProjects === undefined,
-    initialData: [],
-  });
-
-  const projects = providedProjects ?? fallbackProjectsQuery.data;
-  const activeProject = useMemo(
-    () => projects.find((project) => project.id === activeProjectId) ?? null,
-    [projects, activeProjectId],
-  );
-
+  const project = useActiveProject();
+  const { openFolder } = useProjectActions();
   const [mode, setMode] = useState<ExplorerMode>('changes');
-  const [selectedWorktreePath, setSelectedWorktreePath] = useState<string>('');
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [viewerMode, setViewerMode] = useState<ViewerPaneMode>('diff');
+  const [query, setQuery] = useState('');
 
-  // Ctrl+P Quick Open state
-  const [quickOpenVisible, setQuickOpenVisible] = useState(false);
-  const [quickQuery, setQuickQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [quickActiveIndex, setQuickActiveIndex] = useState(0);
-  const quickInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Reset per-project explorer state when active project root changes.
-  const activeProjectRoot = activeProject?.rootPath ?? '';
-  useEffect(() => {
-    setSelectedWorktreePath(activeProjectRoot);
-    setSelectedPath(null);
-    setViewerMode('diff');
-    setQuickOpenVisible(false);
-    setQuickQuery('');
-    setDebouncedQuery('');
-  }, [activeProjectRoot]);
-
-  const worktreesQuery = useQuery<WorktreeInfo[]>({
-    queryKey: ['git', 'worktrees', activeProject?.id],
-    queryFn: () => {
-      if (!activeProject) {
-        return Promise.resolve([]);
-      }
-      return coreCall('git.worktrees', { projectId: activeProject.id });
-    },
-    enabled: isCoreReady && activeProject !== null,
-  });
-
-  const worktrees = worktreesQuery.data ?? [];
-  const effectiveRootPath = selectedWorktreePath || activeProject?.rootPath || '';
-
-  const gitStatusQuery = useQuery<FileChange[]>({
-    queryKey: ['git', 'status', activeProject?.id, effectiveRootPath],
-    queryFn: () => {
-      if (!activeProject) {
-        return Promise.resolve([]);
-      }
-      const params: { projectId: string; worktreePath?: string } = {
-        projectId: activeProject.id,
-      };
-      if (effectiveRootPath && effectiveRootPath !== activeProject.rootPath) {
-        params.worktreePath = effectiveRootPath;
-      }
-      return coreCall('git.status', params);
-    },
-    enabled: isCoreReady && activeProject !== null,
-  });
-
-  const filesQuery = useQuery<FileEntry[]>({
-    queryKey: ['fs', 'list', effectiveRootPath],
-    queryFn: () => fsListFiles(effectiveRootPath),
-    enabled: effectiveRootPath.length > 0,
-  });
-
-  const changes = gitStatusQuery.data ?? [];
+  const filesQuery = useProjectFiles(project);
+  const changesQuery = useGitChanges(project);
   const files = filesQuery.data ?? [];
+  const changes = changesQuery.data ?? [];
+
+  const activePath = useLayoutStore((s) => {
+    const active = s.editor.tabs.find((tab) => tab.id === s.editor.activeTabId);
+    return active && (active.kind === 'file' || active.kind === 'diff')
+      ? (active.path ?? null)
+      : null;
+  });
 
   const changesByPath = useMemo(() => {
     const map = new Map<string, FileChange>();
@@ -129,440 +88,152 @@ export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) 
     return map;
   }, [changes]);
 
-  const selectedChange = selectedPath ? (changesByPath.get(selectedPath) ?? null) : null;
-  const effectiveViewerMode: ViewerPaneMode =
-    viewerMode === 'diff' && !selectedChange ? 'file' : viewerMode;
-  const activeProjectIdValue = activeProject?.id ?? null;
+  const hits = useMemo(() => (query.trim() ? matchFiles(files, query) : []), [files, query]);
 
-  const fileVersionsQuery = useQuery<{ head: string | null; working: string | null }>({
-    queryKey: ['git', 'fileVersions', activeProjectIdValue, selectedPath],
-    queryFn: () => {
-      if (!activeProjectIdValue || !selectedPath) {
-        return Promise.resolve({ head: null, working: null });
-      }
-      return coreCall('git.fileVersions', {
-        projectId: activeProjectIdValue,
-        path: selectedPath,
-      });
-    },
-    enabled:
-      isCoreReady &&
-      activeProjectIdValue !== null &&
-      selectedPath !== null &&
-      effectiveViewerMode === 'diff',
-  });
-
-  const readFileQuery = useQuery<ReadFileResult>({
-    queryKey: ['fs', 'read', effectiveRootPath, selectedPath],
-    queryFn: () => {
-      if (!effectiveRootPath || !selectedPath) {
-        throw new Error('No file selected');
-      }
-      return fsReadFile(effectiveRootPath, selectedPath);
-    },
-    enabled:
-      effectiveRootPath.length > 0 && selectedPath !== null && effectiveViewerMode === 'file',
-  });
-
-  // Watch active project/worktree via Rust FS watcher and invalidate queries on fs://changed.
-  useEffect(() => {
-    if (!effectiveRootPath || !activeProjectIdValue) {
-      return;
-    }
-    let active = true;
-    let unlisten: (() => void) | undefined;
-
-    void fsWatchProject(effectiveRootPath).catch(() => {});
-
-    void subscribeFsChanged(() => {
-      if (!active) {
-        return;
-      }
-      void queryClient.invalidateQueries({ queryKey: ['fs', 'list', effectiveRootPath] });
-      void queryClient.invalidateQueries({ queryKey: ['git', 'status', activeProjectIdValue] });
-      void queryClient.invalidateQueries({ queryKey: ['fs', 'read', effectiveRootPath] });
-      void queryClient.invalidateQueries({
-        queryKey: ['git', 'fileVersions', activeProjectIdValue],
-      });
-    }).then((dispose) => {
-      if (active) {
-        unlisten = dispose;
-      } else {
-        dispose();
-      }
-    });
-
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [activeProjectIdValue, effectiveRootPath, queryClient]);
-
-  // Global Ctrl+P shortcut for fuzzy file finder.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
-        if (!activeProject) {
-          return;
-        }
-        event.preventDefault();
-        setQuickOpenVisible((prev) => !prev);
-      } else if (event.key === 'Escape' && quickOpenVisible) {
-        event.preventDefault();
-        setQuickOpenVisible(false);
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [activeProject, quickOpenVisible]);
-
-  // Focus quick-open input when modal opens.
-  useEffect(() => {
-    if (quickOpenVisible) {
-      setQuickActiveIndex(0);
-      queueMicrotask(() => {
-        quickInputRef.current?.focus();
-      });
-    }
-  }, [quickOpenVisible]);
-
-  // Debounce fuzzy search query (short 90ms debounce for responsive typing).
-  useEffect(() => {
-    if (!quickOpenVisible) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setDebouncedQuery(quickQuery);
-      setQuickActiveIndex(0);
-    }, 90);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [quickOpenVisible, quickQuery]);
-
-  const searchQuery = useQuery<SearchHit[]>({
-    queryKey: ['fs', 'search', effectiveRootPath, debouncedQuery],
-    queryFn: () => fsSearchFiles(effectiveRootPath, debouncedQuery, 30),
-    enabled: quickOpenVisible && effectiveRootPath.length > 0,
-  });
-
-  const searchHits = searchQuery.data ?? [];
-
-  const handleSelectChange = (change: FileChange) => {
-    setSelectedPath(change.path);
-    setViewerMode('diff');
-  };
-
-  const handleSelectFile = (path: string) => {
-    setSelectedPath(path);
-    setViewerMode('file');
-  };
-
-  const handlePickSearchHit = (hit: SearchHit) => {
-    setSelectedPath(hit.path);
-    setViewerMode('file');
-    setQuickOpenVisible(false);
-    setQuickQuery('');
-    setDebouncedQuery('');
-  };
-
-  const handleQuickInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      setQuickActiveIndex((idx) => (searchHits.length > 0 ? (idx + 1) % searchHits.length : 0));
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      setQuickActiveIndex((idx) =>
-        searchHits.length > 0 ? (idx - 1 + searchHits.length) % searchHits.length : 0,
-      );
-    } else if (event.key === 'Enter' && searchHits.length > 0) {
-      event.preventDefault();
-      const target = searchHits[quickActiveIndex] ?? searchHits[0];
-      if (target) {
-        handlePickSearchHit(target);
-      }
-    }
-  };
-
-  if (!activeProject) {
+  if (!project) {
     return (
       <div
         data-testid="explorer-empty-project"
-        className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center"
+        className="flex flex-col items-center gap-3 p-6 text-center"
       >
-        <FolderGit2 className="h-9 w-9 text-subtle" aria-hidden="true" />
-        <h1 className="text-base font-semibold text-fg">{t('nav.explorer')}</h1>
-        <p className="max-w-md text-xs text-muted">{t('explorer.noActiveProject')}</p>
+        <FolderOpen className="size-7 text-subtle" aria-hidden="true" />
+        <p className="text-xs text-muted">{t('explorer.noActiveProject')}</p>
+        <button
+          type="button"
+          onClick={() => void openFolder()}
+          className="rounded-md border border-line-strong px-2.5 py-1 text-xs font-medium text-fg hover:bg-hover"
+        >
+          {t('project.openFolder')}
+        </button>
       </div>
     );
   }
 
-  return (
-    <div data-testid="explorer-view" className="flex h-full min-h-0 flex-col bg-ground">
-      {/* Top Toolbar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel/70 px-4 py-2.5">
-        <div className="flex items-center gap-3">
-          <h1 className="text-sm font-semibold tracking-tight text-fg">{t('nav.explorer')}</h1>
+  const openFile = (path: string) => useLayoutStore.getState().openTab(fileTab(path));
+  const openChange = (change: FileChange) =>
+    useLayoutStore.getState().openTab(diffTab(change.path));
 
-          {/* Mode Tabs */}
-          <div
-            role="tablist"
-            aria-label={t('explorer.modeLabel')}
-            className="inline-flex rounded-lg border border-line bg-ground p-0.5 text-xs"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'changes'}
-              onClick={() => setMode('changes')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
-                mode === 'changes' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
-              }`}
-            >
-              <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t('explorer.mode.changes')}</span>
-              <span className="rounded bg-surface-2 px-1.5 py-0.2 font-code text-[10px] text-fg">
-                {changes.length}
-              </span>
-            </button>
+  const filesState = filesQuery.isPending ? (
+    <StatePanel testId="explorer-files-loading" text={t('explorer.loadingFiles')} />
+  ) : filesQuery.isError ? (
+    <StatePanel
+      testId="explorer-files-error"
+      tone="error"
+      text={t('explorer.filesFailed', { reason: fsErrorText(t, filesQuery.error) })}
+      onRetry={() => void filesQuery.refetch()}
+    />
+  ) : files.every((entry) => entry.isDir) ? (
+    <StatePanel testId="explorer-files-empty" text={t('explorer.noFiles')} />
+  ) : null;
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'map'}
-              onClick={() => setMode('map')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
-                mode === 'map' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t('explorer.mode.map')}</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'tree'}
-              onClick={() => setMode('tree')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
-                mode === 'tree' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
-              }`}
-            >
-              <FolderTree className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t('explorer.mode.tree')}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {/* Worktree selector */}
-          <div className="flex items-center gap-1.5">
-            <GitBranch className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-            <select
-              aria-label={t('explorer.worktreeLabel')}
-              value={effectiveRootPath}
-              onChange={(event) => {
-                setSelectedWorktreePath(event.target.value);
-                setSelectedPath(null);
-              }}
-              className="max-w-56 rounded-md border border-line-strong/80 bg-ground px-2 py-1 text-xs text-fg focus:border-accent focus:outline-none"
-            >
-              {worktrees.length === 0 ? (
-                <option value={activeProject.rootPath}>{activeProject.name}</option>
-              ) : (
-                worktrees.map((wt) => (
-                  <option key={wt.path} value={wt.path}>
-                    {wt.branch ?? wt.headSha?.slice(0, 7) ?? wt.path}
-                    {wt.isMain ? ` (${t('explorer.mainWorktree')})` : ''}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
-
-          {/* Quick Open trigger */}
-          <button
-            type="button"
-            onClick={() => setQuickOpenVisible(true)}
-            className="inline-flex items-center gap-2 rounded-md border border-line-strong/80 bg-ground px-2.5 py-1 text-xs text-muted transition hover:border-accent/50 hover:text-fg"
-          >
-            <Search className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
-            <span>{t('explorer.quickOpen')}</span>
-            <kbd className="rounded bg-surface-2 px-1.5 py-0.5 font-code text-[10px] text-fg">
-              Ctrl+P
-            </kbd>
-          </button>
-        </div>
-      </header>
-
-      {/* Main Split Body */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Navigation Panel */}
-        <aside className="flex w-80 shrink-0 flex-col overflow-y-auto border-r border-line bg-ground/90">
-          {mode === 'changes' && (
-            <ChangesMode
-              changes={changes}
-              selectedPath={selectedPath}
-              onSelect={handleSelectChange}
-              loading={gitStatusQuery.isLoading}
-            />
-          )}
-          {mode === 'map' && (
-            <MapMode
-              files={files}
-              changesByPath={changesByPath}
-              selectedPath={selectedPath}
-              onSelectFile={handleSelectFile}
-              loading={filesQuery.isLoading}
-            />
-          )}
-          {mode === 'tree' && (
-            <TreeMode
-              files={files}
-              changesByPath={changesByPath}
-              selectedPath={selectedPath}
-              onSelectFile={handleSelectFile}
-              loading={filesQuery.isLoading}
-            />
-          )}
-        </aside>
-
-        {/* Right Read-Only Inspector Panel */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-ground">
-          {selectedPath ? (
-            <>
-              {selectedChange && (
-                <div className="flex items-center gap-1 border-b border-line bg-panel/40 px-3 py-1.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setViewerMode('diff')}
-                    className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-medium transition ${
-                      viewerMode === 'diff' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
-                    }`}
-                  >
-                    <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
-                    {t('explorer.viewDiff')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewerMode('file')}
-                    className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 font-medium transition ${
-                      viewerMode === 'file' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
-                    }`}
-                  >
-                    <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    {t('explorer.viewFile')}
-                  </button>
-                </div>
-              )}
-
-              <div className="min-h-0 flex-1 overflow-hidden">
-                {effectiveViewerMode === 'diff' ? (
-                  <DiffViewer
-                    path={selectedPath}
-                    rootPath={effectiveRootPath}
-                    head={fileVersionsQuery.data?.head ?? null}
-                    working={fileVersionsQuery.data?.working ?? null}
-                    kind={selectedChange?.kind}
-                    loading={fileVersionsQuery.isLoading}
-                    error={
-                      fileVersionsQuery.error instanceof Error
-                        ? fileVersionsQuery.error.message
-                        : null
-                    }
-                  />
-                ) : (
-                  <FileViewer
-                    path={selectedPath}
-                    rootPath={effectiveRootPath}
-                    file={readFileQuery.data ?? null}
-                    loading={readFileQuery.isLoading}
-                    error={
-                      readFileQuery.error instanceof Error ? readFileQuery.error.message : null
-                    }
-                  />
-                )}
-              </div>
-            </>
-          ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-muted">
-              <FileCode2 className="h-8 w-8 text-subtle" aria-hidden="true" />
-              <p className="text-xs">{t('explorer.emptySelection')}</p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Ctrl+P Fuzzy File Quick-Open Modal */}
-      {quickOpenVisible && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-20">
-          <button
-            type="button"
-            aria-label={t('settings.close')}
-            onClick={() => setQuickOpenVisible(false)}
-            className="fixed inset-0 bg-ground/75 backdrop-blur-xs"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('explorer.quickOpenTitle')}
-            className="relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-line-strong/80 bg-panel shadow-2xl"
-          >
-            <div className="flex items-center gap-2 border-b border-line px-3">
-              <Search className="h-4 w-4 text-muted" aria-hidden="true" />
-              <input
-                ref={quickInputRef}
-                type="text"
-                data-testid="quick-open-input"
-                value={quickQuery}
-                onChange={(event) => setQuickQuery(event.target.value)}
-                onKeyDown={handleQuickInputKeyDown}
-                placeholder={t('explorer.quickOpenPlaceholder')}
-                className="h-11 w-full bg-transparent text-sm text-fg placeholder:text-subtle focus:outline-none"
-              />
+  let body: React.ReactNode;
+  if (query.trim()) {
+    body =
+      filesState ??
+      (hits.length === 0 ? (
+        <StatePanel testId="explorer-search-empty" text={t('explorer.noSearchHits')} />
+      ) : (
+        <ul data-testid="explorer-search-results" className="py-1">
+          {hits.map((hit) => (
+            <li key={hit.path}>
               <button
                 type="button"
-                aria-label={t('settings.close')}
-                onClick={() => setQuickOpenVisible(false)}
-                className="rounded p-1 text-muted hover:bg-hover hover:text-fg"
+                onClick={() => openFile(hit.path)}
+                title={hit.path}
+                className={`flex w-full min-w-0 flex-col px-3 py-1 text-left transition ${
+                  activePath === hit.path ? 'bg-accent-soft text-fg' : 'text-fg hover:bg-hover'
+                }`}
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                <span className="flex items-center gap-1.5 truncate text-xs">
+                  <FileText className="size-3.5 shrink-0 text-subtle" aria-hidden="true" />
+                  {hit.name}
+                </span>
+                <span className="truncate pl-5 font-code text-[10px] text-muted">{hit.path}</span>
               </button>
-            </div>
+            </li>
+          ))}
+        </ul>
+      ));
+  } else if (mode === 'changes') {
+    body = changesQuery.isError ? (
+      <StatePanel
+        testId="explorer-changes-error"
+        tone="error"
+        text={t('explorer.changesFailed')}
+        onRetry={() => void changesQuery.refetch()}
+      />
+    ) : (
+      <ChangesMode
+        changes={changes}
+        selectedPath={activePath}
+        onSelect={openChange}
+        loading={changesQuery.isPending}
+      />
+    );
+  } else {
+    const Mode = mode === 'map' ? MapMode : TreeMode;
+    body = filesState ?? (
+      <Mode
+        files={files}
+        changesByPath={changesByPath}
+        selectedPath={activePath}
+        onSelectFile={openFile}
+      />
+    );
+  }
 
-            <div className="max-h-80 overflow-y-auto p-2">
-              {searchQuery.isLoading ? (
-                <div className="py-6 text-center text-xs text-muted">{t('explorer.searching')}</div>
-              ) : searchHits.length === 0 ? (
-                <div className="py-6 text-center text-xs text-muted">
-                  {t('explorer.noSearchHits')}
-                </div>
-              ) : (
-                searchHits.map((hit, index) => (
-                  <button
-                    key={hit.path}
-                    type="button"
-                    data-testid={`quick-open-hit-${hit.path}`}
-                    onClick={() => handlePickSearchHit(hit)}
-                    onMouseEnter={() => setQuickActiveIndex(index)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition ${
-                      index === quickActiveIndex
-                        ? 'bg-accent-soft text-fg'
-                        : 'text-fg hover:bg-hover'
-                    }`}
-                  >
-                    <span className="truncate font-code">{hit.path}</span>
-                    <span className="shrink-0 font-code text-[10px] text-muted">{hit.name}</span>
-                  </button>
-                ))
+  return (
+    <div data-testid="explorer-view" className="flex h-full min-h-0 flex-col">
+      <div className="space-y-2 border-b border-line px-2 pb-2">
+        <div
+          role="tablist"
+          aria-label={t('explorer.modeLabel')}
+          className="grid grid-cols-3 gap-0.5 rounded-md border border-line bg-ground p-0.5 text-[11px]"
+        >
+          {MODES.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={mode === id && !query.trim()}
+              onClick={() => {
+                setMode(id);
+                setQuery('');
+              }}
+              className={`inline-flex min-w-0 items-center justify-center gap-1 rounded px-1 py-1 font-medium transition ${
+                mode === id && !query.trim() ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg'
+              }`}
+            >
+              <Icon className="size-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">{t(label)}</span>
+              {id === 'changes' && changes.length > 0 && (
+                <span className="rounded bg-surface-2 px-1 font-code text-[10px] text-fg">
+                  {changes.length}
+                </span>
               )}
-            </div>
-          </div>
+            </button>
+          ))}
         </div>
-      )}
+        <label className="flex items-center gap-1.5 rounded-md border border-line bg-ground px-2 focus-within:border-accent">
+          <Search className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                setQuery('');
+              } else if (event.key === 'Enter' && hits[0]) {
+                openFile(hits[0].path);
+              }
+            }}
+            aria-label={t('explorer.quickSearchLabel')}
+            placeholder={t('explorer.quickSearchPlaceholder')}
+            className="h-7 w-full min-w-0 bg-transparent text-xs text-fg placeholder:text-subtle focus:outline-none"
+          />
+        </label>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">{body}</div>
     </div>
   );
 }

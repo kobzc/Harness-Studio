@@ -9,8 +9,12 @@ import {
   X,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { type UseT, useT } from '../i18n';
+import { useActiveProject } from '../lib/projects';
+import { bufferKey, isDirty, useEditorBuffers } from '../store/editorBuffers';
 import { DISPATCHER_TAB_ID, type TabKind, type TabRef, useLayoutStore } from '../store/layout';
+import { requestCloseTab } from './closeTab';
 
 const ICONS: Record<TabKind, ComponentType<{ className?: string }>> = {
   dispatcher: MessageSquareText,
@@ -46,7 +50,15 @@ export function TabStrip() {
   const tabs = useLayoutStore((s) => s.editor.tabs);
   const activeTabId = useLayoutStore((s) => s.editor.activeTabId);
   const activateTab = useLayoutStore((s) => s.activateTab);
-  const closeTab = useLayoutStore((s) => s.closeTab);
+  const rootPath = useActiveProject()?.rootPath ?? null;
+  const dirtyKeys = useEditorBuffers(
+    useShallow((s) =>
+      Object.entries(s.buffers)
+        .filter(([, buffer]) => isDirty(buffer))
+        .map(([key]) => key),
+    ),
+  );
+  const closeTab = (id: string) => requestCloseTab(id, rootPath);
 
   return (
     <div
@@ -58,6 +70,11 @@ export function TabStrip() {
         const Icon = ICONS[tab.kind];
         const selected = tab.id === activeTabId;
         const label = tabLabel(tab, t);
+        const dirty =
+          tab.kind === 'file' &&
+          !!tab.path &&
+          !!rootPath &&
+          dirtyKeys.includes(bufferKey(rootPath, tab.path));
         return (
           <div
             key={tab.id}
@@ -87,6 +104,15 @@ export function TabStrip() {
             >
               <Icon className="size-3.5 text-muted" aria-hidden="true" />
               {label}
+              {dirty && (
+                <span
+                  data-testid="tab-dirty"
+                  role="img"
+                  aria-label={t('editor.dirty')}
+                  title={t('editor.dirty')}
+                  className="size-2 rounded-full bg-accent"
+                />
+              )}
             </button>
             {tab.id !== DISPATCHER_TAB_ID ? (
               <button

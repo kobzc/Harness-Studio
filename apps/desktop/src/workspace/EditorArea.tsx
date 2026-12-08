@@ -2,6 +2,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useT } from '../i18n';
 import { DISPATCHER_TAB_ID, selectMountedTabIds, useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
+import { CloseDirtyTabDialog } from './CloseDirtyTabDialog';
 import { DispatcherSlot } from './DispatcherHost';
 import { TabContent } from './TabContent';
 import { TabStrip, tabPanelId } from './TabStrip';
@@ -54,6 +55,7 @@ export function EditorArea({ preferencesLoaded }: { preferencesLoaded: boolean }
             </div>
           ))}
         {showWelcome && <Welcome />}
+        <CloseDirtyTabDialog />
         {!showWelcome && activeTabId === null && (
           <div className="grid h-full place-items-center p-6 text-center">
             <div className="space-y-1">
