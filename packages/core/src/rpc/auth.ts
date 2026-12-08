@@ -42,6 +42,23 @@ export function removeTokenFile(tokenPath: string): void {
   rmSync(tokenPath, { force: true });
 }
 
+/**
+ * Removes the token file only while it still holds `token`. A core shutting down late (e.g. an
+ * orphan stopped by its parent watchdog, QA-A) must not delete the token of the core that
+ * replaced it.
+ */
+export function removeTokenFileIfOwned(tokenPath: string, token: string): void {
+  let current: string;
+  try {
+    current = readTokenFile(tokenPath);
+  } catch {
+    return;
+  }
+  if (current === token) {
+    removeTokenFile(tokenPath);
+  }
+}
+
 /** Constant-time UTF-8 token verification using `crypto.timingSafeEqual`. */
 export function verifyAuthToken(candidate: string, expected: string): boolean {
   const candidateBuf = Buffer.from(candidate, 'utf8');

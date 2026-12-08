@@ -1,6 +1,12 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createCoreComposition, type QuotaReaders } from './composition.js';
+import {
+  PARENT_PID_ENV,
+  type ParentWatchdog,
+  parseParentPid,
+  startParentWatchdog,
+} from './parent-watchdog.js';
 import { type RpcServerHandle, type StartServerOptions, startServer } from './rpc/server.js';
 
 export interface CoreMainOptions
@@ -12,6 +18,17 @@ export interface CoreMainOptions
   readers?: QuotaReaders;
   /** Quota polling interval; defaults to `DEFAULT_QUOTA_POLL_INTERVAL_MS` (5 min). */
   pollIntervalMs?: number;
+  /**
+   * PID of the desktop app; when it is gone the core shuts down (QA-A). Defaults to
+   * `HARNESS_STUDIO_PARENT_PID`; unset or invalid means no watchdog.
+   */
+  parentPid?: number | null;
+  /** Liveness probe override (tests); defaults to `process.kill(pid, 0)`. */
+  isParentAlive?: (pid: number) => boolean;
+  /** Parent poll interval; defaults to `PARENT_POLL_INTERVAL_MS` (2 s). */
+  parentPollIntervalMs?: number;
+  /** Process exit override (tests); defaults to `process.exit`. */
+  exit?: (code: number) => void;
 }
 
 /**
@@ -23,7 +40,18 @@ export interface CoreMainOptions
 export async function runCoreMain(options: CoreMainOptions = {}): Promise<RpcServerHandle> {
   const writeOut = options.stdout ?? ((chunk: string) => process.stdout.write(chunk));
   const writeErr = options.stderr ?? ((chunk: string) => process.stderr.write(chunk));
-  const { readers, pollIntervalMs, stdout: _o, stderr: _e, ...serverOptions } = options;
+  const {
+    readers,
+    pollIntervalMs,
+    stdout: _o,
+    stderr: _e,
+    parentPid: _p,
+    isParentAlive,
+    parentPollIntervalMs,
+    exit: _x,
+    ...serverOptions
+  } = options;
+  const exit = options.exit ?? ((code: number) => process.exit(code));
 
   const composition = createCoreComposition({
     dataDir: options.dataDir,
@@ -54,9 +82,11 @@ export async function runCoreMain(options: CoreMainOptions = {}): Promise<RpcSer
     throw err;
   }
 
+  let watchdog: ParentWatchdog | null = null;
   const server: RpcServerHandle = {
     ...inner,
     async close(): Promise<void> {
+      watchdog?.stop();
       await inner.close();
       composition.close();
     },
@@ -77,20 +107,36 @@ export async function runCoreMain(options: CoreMainOptions = {}): Promise<RpcSer
     writeErr(`[harness-core] initial quota refresh failed: ${message}\n`);
   });
 
-  if (options.installSignalHandlers ?? true) {
-    let shuttingDown = false;
-    const shutdown = (signal: NodeJS.Signals): void => {
-      if (shuttingDown) {
-        return;
-      }
-      shuttingDown = true;
-      void server.close().finally(() => {
-        process.exit(signal === 'SIGINT' || signal === 'SIGTERM' ? 0 : 1);
-      });
-    };
+  let shuttingDown = false;
+  const shutdown = (code: number): void => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    void server.close().finally(() => {
+      exit(code);
+    });
+  };
 
-    process.once('SIGINT', () => shutdown('SIGINT'));
-    process.once('SIGTERM', () => shutdown('SIGTERM'));
+  if (options.installSignalHandlers ?? true) {
+    process.once('SIGINT', () => shutdown(0));
+    process.once('SIGTERM', () => shutdown(0));
+  }
+
+  const parentPid =
+    options.parentPid !== undefined
+      ? options.parentPid
+      : parseParentPid(process.env[PARENT_PID_ENV]);
+  if (parentPid !== null) {
+    watchdog = startParentWatchdog({
+      parentPid,
+      isAlive: isParentAlive,
+      intervalMs: parentPollIntervalMs,
+      onParentGone: () => {
+        writeErr(`[harness-core] parent process ${parentPid} is gone; shutting down\n`);
+        shutdown(0);
+      },
+    });
   }
 
   return server;

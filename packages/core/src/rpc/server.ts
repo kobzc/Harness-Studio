@@ -20,7 +20,7 @@ import {
   CORE_PROTOCOL_VERSION,
   CoreHelloParamsSchema,
   generateAuthToken,
-  removeTokenFile,
+  removeTokenFileIfOwned,
   verifyAuthToken,
   writeTokenFile,
 } from './auth.js';
@@ -470,7 +470,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     await listenOnPipe(server, paths.pipePath);
   } catch (err) {
     if (ownsTokenFile) {
-      removeTokenFile(paths.tokenPath);
+      removeTokenFileIfOwned(paths.tokenPath, token);
     }
     if (ownsDb) {
       db.close();
@@ -534,7 +534,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       });
 
       if (ownsTokenFile) {
-        removeTokenFile(paths.tokenPath);
+        removeTokenFileIfOwned(paths.tokenPath, token);
       }
       if (process.platform !== 'win32') {
         rmSync(paths.pipePath, { force: true });

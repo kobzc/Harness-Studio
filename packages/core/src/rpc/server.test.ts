@@ -213,6 +213,16 @@ describe('rpc/server', () => {
     expect(existsSync(server.tokenPath)).toBe(false);
   });
 
+  it('on close, never removes a token file that another core has since written (QA-A orphan shutdown)', async () => {
+    const { server } = await createTestServer();
+    const newerToken = 'f'.repeat(64);
+    writeFileSync(server.tokenPath, `${newerToken}\n`, 'utf8');
+
+    await server.close();
+    expect(existsSync(server.tokenPath)).toBe(true);
+    expect(readFileSync(server.tokenPath, 'utf8').trim()).toBe(newerToken);
+  });
+
   it('rejects calls before core.hello, wrong token, and wrong protocolVersion with -32001', async () => {
     const { server } = await createTestServer();
     const client = await connectRawClient(server.pipePath);

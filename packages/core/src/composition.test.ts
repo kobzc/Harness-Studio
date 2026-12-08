@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -431,6 +431,67 @@ describe('runCoreMain composition root', () => {
     expect(stop).not.toHaveBeenCalled();
     await server.close();
     expect(stop).toHaveBeenCalled();
+  });
+
+  test('parent watchdog: when the parent PID is gone the core closes the server, removes the token and exits 0 (QA-A)', async () => {
+    const dataDir = createTempDir();
+    let stderr = '';
+    let parentAlive = true;
+    const exit = vi.fn();
+
+    const server = await runCoreMain({
+      dataDir,
+      pipePath: createUniquePipePath(),
+      installSignalHandlers: false,
+      readers: {},
+      stdout() {},
+      stderr(chunk) {
+        stderr += chunk;
+      },
+      parentPid: 424242,
+      isParentAlive: (pid) => pid === 424242 && parentAlive,
+      parentPollIntervalMs: 20,
+      exit,
+    });
+    servers.push(server);
+    expect(existsSync(server.tokenPath)).toBe(true);
+
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(exit).not.toHaveBeenCalled();
+
+    parentAlive = false;
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+    expect(existsSync(server.tokenPath)).toBe(false);
+    expect(stderr).toContain('parent process 424242 is gone');
+  });
+
+  test('without HARNESS_STUDIO_PARENT_PID no watchdog runs', async () => {
+    const dataDir = createTempDir();
+    const exit = vi.fn();
+    const isParentAlive = vi.fn(() => false);
+    const previous = process.env.HARNESS_STUDIO_PARENT_PID;
+    delete process.env.HARNESS_STUDIO_PARENT_PID;
+    try {
+      const server = await runCoreMain({
+        dataDir,
+        pipePath: createUniquePipePath(),
+        installSignalHandlers: false,
+        readers: {},
+        stdout() {},
+        stderr() {},
+        isParentAlive,
+        parentPollIntervalMs: 10,
+        exit,
+      });
+      servers.push(server);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(isParentAlive).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      if (previous !== undefined) {
+        process.env.HARNESS_STUDIO_PARENT_PID = previous;
+      }
+    }
   });
 
   test('a failing reader is logged to stderr and the core keeps serving', async () => {
