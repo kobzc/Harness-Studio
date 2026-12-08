@@ -108,7 +108,11 @@ describe('projects lifecycle RPC methods', () => {
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop();
       if (dir) {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        try {
+          rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        } catch {
+          // Best-effort temp cleanup: a lingering git child can briefly hold the cwd on Windows.
+        }
       }
     }
   });
