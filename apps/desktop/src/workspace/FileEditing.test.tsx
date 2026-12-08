@@ -20,6 +20,8 @@ import {
   waitForLayoutLoad,
 } from './test-utils';
 import { WorkspaceShell } from './WorkspaceShell';
+import '../views/explorer/DiffTab';
+import '../views/explorer/FileTab';
 
 const CHANGE: FileChange = {
   path: 'src/a.ts',

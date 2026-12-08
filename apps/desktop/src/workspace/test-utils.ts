@@ -6,6 +6,7 @@ import { expect, vi } from 'vitest';
 import { type CoreNotificationPayload, type CoreStatus, setCoreTransport } from '../lib/core';
 import { type FileEntry, type FsChangeEvent, type ReadFileResult, setFsTransport } from '../lib/fs';
 import { type NativeTransport, setNativeTransport } from '../lib/native';
+import { layoutKeyFor, useLayoutStore } from '../store/layout';
 
 /** Test-only helpers: a fake core transport (no Tauri, no CLI) and a fresh QueryClient. */
 
@@ -312,12 +313,9 @@ export function renderWithQuery(ui: ReactElement) {
  * interactions are not replaced by the loaded layout.
  */
 export async function waitForLayoutLoad(core: FakeCore, key = 'layout:_none'): Promise<void> {
-  await waitFor(() =>
-    expect(core.calls('settings.get').map((params) => params.key)).toContain(key),
-  );
-  for (let i = 0; i < 3; i += 1) {
-    await act(async () => {
-      await Promise.resolve();
-    });
-  }
+  await waitFor(() => {
+    expect(core.calls('settings.get').map((params) => params.key)).toContain(key);
+    expect(layoutKeyFor(useLayoutStore.getState().layoutProjectId)).toBe(key);
+  });
+  await act(async () => {});
 }

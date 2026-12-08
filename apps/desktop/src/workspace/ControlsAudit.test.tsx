@@ -17,6 +17,7 @@ import {
   waitForLayoutLoad,
 } from './test-utils';
 import { WorkspaceShell } from './WorkspaceShell';
+import '../views/explorer/DiffTab';
 
 /**
  * Controls that no other suite exercises end to end (see docs/qa/v0.1-r-auditoria-controles.md):

@@ -19,6 +19,7 @@ import {
   waitForLayoutLoad,
 } from './test-utils';
 import { WorkspaceShell } from './WorkspaceShell';
+import '../views/explorer/FileTab';
 
 /** Mimics Tauri's `onCloseRequested`: awaits the handler, destroys unless it prevented. */
 function installFakeWindow(log: string[]) {

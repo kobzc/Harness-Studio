@@ -368,5 +368,5 @@ describe('tasks/service', () => {
         data: { code: 'PROJECT_NOT_FOUND' },
       });
     }
-  });
+  }, 15_000); // A sequence of RPC calls starts real Git processes for the fixture.
 });

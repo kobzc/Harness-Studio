@@ -116,6 +116,7 @@ describe('scripts-registry/runner', () => {
       scriptsRepo: repos.scripts,
       repos,
       rawDir,
+      defaultCwd: makeTempDir('hs-script-cwd-'),
     });
     return { db, repos, registry, runner };
   }
@@ -406,6 +407,7 @@ console.log(JSON.stringify({ ok: true }));
       registry: pluggedRegistry,
       scriptsRepo: repos.scripts,
       repos,
+      defaultCwd: makeTempDir('hs-script-plugged-'),
     });
     const reportRes = await pluggedRunner.run<{ markdown: string; json: Record<string, unknown> }>(
       'report.build',

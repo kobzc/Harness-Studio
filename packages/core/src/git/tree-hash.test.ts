@@ -85,7 +85,7 @@ describe('git/tree-hash', () => {
     const hashStaged = await treeStateHash(repo);
     expect(hashStaged).not.toBe(hashEdited);
     expect(hashStaged).not.toBe(hashBase1);
-  });
+  }, 15_000); // Each snapshot runs several real Git processes on Windows.
 
   it('detects 1-byte edits inside tracked binary files', async () => {
     const repo = makeRepo();
