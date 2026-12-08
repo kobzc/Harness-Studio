@@ -541,6 +541,36 @@ describe('rpc/server', () => {
     expect((await client.nextMessage()).result).toEqual({ echoed: 'olá ação' });
   });
 
+  it('rejects extra billing through settings.set and reports the enforced guard for legacy data', async () => {
+    const { server } = await createTestServer();
+    server.repos.settings.set('allow_additional_billing', true);
+    const client = await connectRawClient(server.pipePath);
+    clients.push(client);
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'core.hello',
+      params: { token: server.token, client: 'vitest', protocolVersion: 1 },
+    });
+    expect((await client.nextMessage()).error).toBeUndefined();
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'settings.set',
+      params: { key: 'allow_additional_billing', value: true },
+    });
+    expect.soft((await client.nextMessage()).error).toMatchObject({
+      code: RPC_ERROR_CODES.INVALID_PARAMS,
+    });
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'settings.get',
+      params: { key: 'allow_additional_billing' },
+    });
+    expect((await client.nextMessage()).result).toBe(false);
+  });
+
   it('validates settings.set theme_name: accepts midnight|violet|neon and rejects others', async () => {
     const { server } = await createTestServer();
     const client = await connectRawClient(server.pipePath);

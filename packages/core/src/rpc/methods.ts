@@ -252,7 +252,7 @@ const KNOWN_SETTING_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   theme_name: z.enum(['midnight', 'violet', 'neon']),
   quota_orb_mode: z.enum(['compact', 'percent']),
   locale: AppLocaleSchema,
-  allow_additional_billing: z.boolean(),
+  allow_additional_billing: z.literal(false),
   active_project_id: z.string().min(1).nullable(),
 };
 
@@ -341,6 +341,10 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     paramsSchema: SettingsGetParamsSchema,
     handler: (rawParams) => {
       const { key } = rawParams as z.infer<typeof SettingsGetParamsSchema>;
+      if (key === 'allow_additional_billing') {
+        // A legacy setting cannot authorize spending, even if the database contains true.
+        return false;
+      }
       if (key === 'gemini_dock') {
         const stored = deps.repos.settings.get<Partial<GeminiDockSettings>>('gemini_dock');
         return GeminiDockSettingsSchema.parse(stored);
