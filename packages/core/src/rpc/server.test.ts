@@ -537,6 +537,57 @@ describe('rpc/server', () => {
     expect((await client.nextMessage()).result).toBe('neon');
   });
 
+  it('validates settings.set locale: accepts pt-BR|en|es and rejects others', async () => {
+    const { server } = await createTestServer();
+    const client = await connectRawClient(server.pipePath);
+    clients.push(client);
+
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'core.hello',
+      params: { token: server.token, client: 'vitest', protocolVersion: 1 },
+    });
+    await client.nextMessage();
+
+    let id = 2;
+    for (const name of ['pt-BR', 'en', 'es']) {
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: id++,
+        method: 'settings.set',
+        params: { key: 'locale', value: name },
+      });
+      expect((await client.nextMessage()).result).toEqual({});
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: id++,
+        method: 'settings.get',
+        params: { key: 'locale' },
+      });
+      expect((await client.nextMessage()).result).toBe(name);
+    }
+
+    for (const bad of ['fr', 'pt', 'EN', 'es-MX', '', 42, null]) {
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: id++,
+        method: 'settings.set',
+        params: { key: 'locale', value: bad },
+      });
+      const rejected = await client.nextMessage();
+      expect((rejected.error as { code: number }).code).toBe(RPC_ERROR_CODES.INVALID_PARAMS);
+    }
+
+    client.sendJson({
+      jsonrpc: '2.0',
+      id: id++,
+      method: 'settings.get',
+      params: { key: 'locale' },
+    });
+    expect((await client.nextMessage()).result).toBe('es');
+  });
+
   it('rejects oversized NDJSON lines with -32600 and stays healthy for subsequent calls', async () => {
     const { server } = await createTestServer({ maxLineBytes: 256 });
     const client = await connectRawClient(server.pipePath);

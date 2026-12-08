@@ -220,6 +220,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'quanto tenho disponível?',
       repos,
+      locale: 'pt-BR',
       now: '2026-12-06T20:10:00.000Z',
     });
 
@@ -278,6 +279,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'quanto tenho disponível?',
       repos,
+      locale: 'pt-BR',
       now: '2026-12-06T20:10:00.000Z',
     });
 
@@ -303,6 +305,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'o que mudou?',
       repos,
+      locale: 'pt-BR',
     });
 
     expect(answer.intent).toBe('changes');
@@ -352,6 +355,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'o que foi validado?',
       repos,
+      locale: 'pt-BR',
     });
 
     expect(freshAnswer.intent).toBe('validated');
@@ -374,6 +378,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'o que foi validado?',
       repos,
+      locale: 'pt-BR',
     });
 
     expect(staleAnswer.intent).toBe('validated');
@@ -410,6 +415,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'o que foi validado?',
       repos,
+      locale: 'pt-BR',
     });
     const dirtyWarning = dirtyStaleAnswer.blocks.find(
       (b) =>
@@ -444,6 +450,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'o que foi validado?',
       repos,
+      locale: 'pt-BR',
     });
     const inFlightWarning = inFlightStaleAnswer.blocks.find(
       (b) =>
@@ -494,6 +501,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'o que falta na Spec?',
       repos,
+      locale: 'pt-BR',
     });
 
     expect(answer.intent).toBe('pending');
@@ -563,6 +571,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'última tarefa',
       repos,
+      locale: 'pt-BR',
     });
     expect(taskAnswer.intent).toBe('last_task');
     assertValidMetadata(taskAnswer);
@@ -573,6 +582,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'erros',
       repos,
+      locale: 'pt-BR',
     });
     expect(errorAnswer.intent).toBe('errors');
     assertValidMetadata(errorAnswer);
@@ -590,6 +600,7 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       projectId: project.id,
       text: 'crie um poema sobre arquiteturas distribuídas',
       repos,
+      locale: 'pt-BR',
     });
 
     expect(answer.intent).toBe('unknown');
@@ -607,6 +618,109 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
     expect(prompts).toContain('O que mudou?');
     expect(prompts).toContain('O que foi validado?');
     expect(prompts).toContain('O que falta na Spec?');
+  });
+
+  it('answers in the requested language and defaults to en when locale is absent', async () => {
+    const { repos, project } = setupWorkspace();
+    const ask = (text: string, locale?: 'pt-BR' | 'en' | 'es') =>
+      answerChatLayer0({ projectId: project.id, text, repos, ...(locale ? { locale } : {}) });
+
+    const defaultAnswer = await ask('what changed');
+    expect(defaultAnswer.intent).toBe('changes');
+    expect(defaultAnswer.title).toBe('Repository changes');
+
+    const ptAnswer = await ask('what changed', 'pt-BR');
+    expect(ptAnswer.title).toBe('Mudanças no repositório');
+
+    const esAnswer = await ask('¿qué cambió?', 'es');
+    expect(esAnswer.intent).toBe('changes');
+    expect(esAnswer.title).toBe('Cambios en el repositorio');
+    const link = esAnswer.blocks.find((b) => b.kind === 'link')?.data as { label: string };
+    expect(link.label).toBe('Abrir Explorador (Cambios)');
+  });
+
+  it('classifies by any language but localizes the answer by locale (es question, en answer)', async () => {
+    const { repos, project } = setupWorkspace();
+    const answer = await answerChatLayer0({
+      projectId: project.id,
+      text: 'último error',
+      repos,
+      locale: 'en',
+    });
+    expect(answer.intent).toBe('errors');
+    expect(answer.title).toBe('Recent errors and failures');
+  });
+
+  it('localizes unknown-answer suggestion chips per locale (no hard-coded pt-BR)', async () => {
+    const { repos, project } = setupWorkspace();
+    const expected = {
+      en: 'How much quota is available?',
+      es: '¿Cuánto tengo disponible?',
+      'pt-BR': 'Quanto tenho disponível?',
+    } as const;
+    for (const locale of ['en', 'es', 'pt-BR'] as const) {
+      const answer = await answerChatLayer0({
+        projectId: project.id,
+        text: 'zzz qqq',
+        repos,
+        locale,
+      });
+      const list = answer.blocks.find((b) => b.kind === 'list')?.data as {
+        items: Array<{ label: string; prompt?: string }>;
+      };
+      expect(list.items.map((i) => i.prompt)).toContain(expected[locale]);
+      expect(list.items.map((i) => i.label)).toContain(expected[locale]);
+    }
+  });
+
+  it('chat.ask over RPC accepts locale and answers in that language', async () => {
+    const dataDir = createTempDir('hs-chat-rpc-loc-');
+    const repoDir = createTempDir('hs-chat-rpc-loc-repo-');
+    tempDirs.push(dataDir, repoDir);
+    initGitRepo(repoDir);
+    const paths = resolveHarnessPaths({
+      env: {
+        APPDATA: dataDir,
+        LOCALAPPDATA: dataDir,
+        XDG_CONFIG_HOME: dataDir,
+        XDG_DATA_HOME: dataDir,
+      },
+    });
+    const pipePath = createUniquePipePath();
+    const handle = openDatabase(paths.dbPath);
+    handlesToClose.push(handle);
+    const { repos } = initializeCoreDatabase(handle);
+    const server = await startServer({ pipePath, tokenPath: paths.tokenPath, db: handle, repos });
+    servers.push(server);
+    const added = await server.projects.add(repoDir);
+    const client = await connectRawClient(pipePath);
+    try {
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'core.hello',
+        params: { token: server.token, client: 'test', protocolVersion: 1 },
+      });
+      await client.nextMessage();
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'chat.ask',
+        params: { projectId: added.id, text: 'qué falló', locale: 'es' },
+      });
+      const es = (await client.nextMessage()).result as ChatAnswer;
+      expect(es.intent).toBe('errors');
+      expect(es.title).toBe('Errores y fallos recientes');
+      client.sendJson({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'chat.ask',
+        params: { projectId: added.id, text: 'qué falló', locale: 'xx' },
+      });
+      expect((await client.nextMessage()).error).toBeDefined();
+    } finally {
+      await client.close();
+    }
   });
 
   it('exposes chat.ask over live JSON-RPC named pipe and rejects unknown projectId with PROJECT_NOT_FOUND', async () => {

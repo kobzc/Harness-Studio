@@ -3,6 +3,7 @@ import type { HarnessEvent } from './events.js';
 import type { ProviderId, RuntimeId, TaskClass } from './ids.js';
 import type { QuotaWindow } from './quota.js';
 import type { RoutingPolicy } from './routing.js';
+import type { AppLocale } from './settings.js';
 
 export interface Project {
   id: string;
@@ -289,7 +290,8 @@ export interface RpcMethods {
     result: { policyVersion: number; activeRoutingMd: string };
   };
   'chat.ask': {
-    params: { projectId: string; text: string };
+    /** `locale` selects the answer language; absent means `en`. */
+    params: { projectId: string; text: string; locale?: AppLocale };
     result: ChatAnswer;
   };
   'perf.mark': {

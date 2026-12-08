@@ -66,6 +66,49 @@ describe('classifyChatIntent (Camada 0 deterministic router)', () => {
     for (const chip of DEFAULT_QUICK_CHIPS) {
       expect(classifyChatIntent(chip.prompt['pt-BR'])).toBe(chip.intent);
       expect(classifyChatIntent(chip.prompt.en)).toBe(chip.intent);
+      expect(classifyChatIntent(chip.prompt.es)).toBe(chip.intent);
+      expect(chip.label.es.length).toBeGreaterThan(0);
     }
+  });
+
+  it('classifies the Gate Zero-Cota questions and synonyms in Spanish', () => {
+    expect(classifyChatIntent('¿Cuánto tengo disponible?')).toBe('quota');
+    expect(classifyChatIntent('cuota restante')).toBe('quota');
+    expect(classifyChatIntent('mi límite')).toBe('quota');
+    expect(classifyChatIntent('saldo')).toBe('quota');
+
+    expect(classifyChatIntent('¿Qué cambió?')).toBe('changes');
+    expect(classifyChatIntent('ver cambios')).toBe('changes');
+
+    expect(classifyChatIntent('¿Qué falta?')).toBe('pending');
+    expect(classifyChatIntent('tareas pendientes')).toBe('pending');
+
+    expect(classifyChatIntent('último error')).toBe('errors');
+    expect(classifyChatIntent('errores')).toBe('errors');
+    expect(classifyChatIntent('¿Qué falló?')).toBe('errors');
+
+    expect(classifyChatIntent('¿Qué está validado?')).toBe('validated');
+    expect(classifyChatIntent('verificación reciente')).toBe('validated');
+
+    expect(classifyChatIntent('última tarea')).toBe('last_task');
+    expect(classifyChatIntent('¿Cuál fue la última tarea?')).toBe('last_task');
+  });
+
+  it('classifies the 4 Gate questions equally in all three languages regardless of locale', () => {
+    const gate: Record<string, string[]> = {
+      quota: ['quanto tenho disponível', 'how much do I have available', 'cuánto tengo disponible'],
+      changes: ['o que mudou', 'what changed', 'qué cambió'],
+      pending: ['o que falta', 'what is left', 'qué falta'],
+      errors: ['último erro', 'last error', 'último error'],
+    };
+    for (const [intent, phrases] of Object.entries(gate)) {
+      for (const phrase of phrases) {
+        expect(classifyChatIntent(phrase), phrase).toBe(intent);
+      }
+    }
+  });
+
+  it('keeps unrelated Spanish text unknown', () => {
+    expect(classifyChatIntent('hola, ¿cómo estás?')).toBe('unknown');
   });
 });

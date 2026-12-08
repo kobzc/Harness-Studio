@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  AppLocaleSchema,
   GeminiDockOnUndockSchema,
   type GeminiDockSettings,
   GeminiDockSettingsSchema,
@@ -224,6 +225,7 @@ const RoutingApplyParamsSchema = z.object({
 const ChatAskParamsSchema = z.object({
   projectId: z.string().min(1),
   text: z.string().trim().min(1),
+  locale: AppLocaleSchema.optional(),
 });
 
 const GeminiDockSettingsPatchSchema = z
@@ -238,7 +240,7 @@ const GeminiDockSettingsPatchSchema = z
 const KNOWN_SETTING_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   theme: z.enum(['dark', 'light', 'system']),
   theme_name: z.enum(['midnight', 'violet', 'neon']),
-  locale: z.string().min(2).max(32),
+  locale: AppLocaleSchema,
   allow_additional_billing: z.boolean(),
   active_project_id: z.string().min(1).nullable(),
 };
@@ -992,13 +994,14 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
   registry.register('chat.ask', {
     paramsSchema: ChatAskParamsSchema,
     handler: async (rawParams) => {
-      const { projectId, text } = rawParams as z.infer<typeof ChatAskParamsSchema>;
+      const { projectId, text, locale } = rawParams as z.infer<typeof ChatAskParamsSchema>;
       const project = requireProject(projectId);
       try {
         return await answerChatLayer0({
           projectId: project.id,
           text,
           repos: deps.repos,
+          locale,
         });
       } catch (err) {
         if (err instanceof ChatLayer0Error || err instanceof ProjectConfigError) {

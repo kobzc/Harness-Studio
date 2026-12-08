@@ -1,4 +1,5 @@
 import type {
+  AppLocale,
   ChatAnswer,
   ChatAnswerBlock,
   FileChange,
@@ -13,6 +14,7 @@ import { getGitStatus } from '../git/status.js';
 import { treeStateHash } from '../git/tree-hash.js';
 import { getProjectSpecStatus } from '../spec/status.js';
 import { classifyChatIntent, DEFAULT_QUICK_CHIPS } from './intents.js';
+import { type ChatTranslator, createChatTranslator, resolveChatLocale } from './messages.js';
 
 export type ChatBlockTone = 'info' | 'warning' | 'success' | 'error';
 
@@ -60,6 +62,8 @@ export interface AnswerChatLayer0Input {
   repos: Repositories;
   now?: Date | number | string;
   env?: NodeJS.ProcessEnv;
+  /** Answer language (ADR-0022). Intent recognition is language-agnostic; absent means `en`. */
+  locale?: AppLocale;
 }
 
 const MAX_TABLE_ROWS = 50;
@@ -118,48 +122,48 @@ function linkBlock(label: string, view: ChatLinkBlockData['view']): ChatAnswerBl
   return { kind: 'link', data };
 }
 
-function formatQuotaRow(win: QuotaWindow): string[] {
+function formatQuotaRow(win: QuotaWindow, m: ChatTranslator): string[] {
   const bucketWindow = `${win.bucket} / ${win.window}`;
   const reset = win.resetsAt ?? '—';
 
   if (win.state === 'observed') {
     const used = resolveUsedPct(win.usedPct, win.remainingFraction);
-    const usageText = used !== null ? `${formatPct(used)} usado` : 'Observado';
-    return [win.providerId, bucketWindow, 'Observado', usageText, reset];
+    const usageText =
+      used !== null ? m('quota.usedPct', { pct: formatPct(used) }) : m('quota.state.observed');
+    return [win.providerId, bucketWindow, m('quota.state.observed'), usageText, reset];
   }
 
   if (win.state === 'unavailable') {
     // STRICT 3-STATE INVARIANT: never render 0% for unavailable windows.
-    const parts = ['Indisponível'];
+    const parts = [m('quota.state.unavailable')];
     if (win.reason) {
-      parts.push(`motivo: ${win.reason}`);
+      parts.push(m('quota.reason', { reason: win.reason }));
     }
     if (win.lastValid) {
       const lastUsed = resolveUsedPct(win.lastValid.usedPct, win.lastValid.remainingFraction);
       if (lastUsed !== null) {
-        const atSuffix = win.lastValid.readAt ? ` em ${win.lastValid.readAt}` : '';
-        parts.push(`última válida: ${formatPct(lastUsed)}${atSuffix}`);
+        const pct = formatPct(lastUsed);
+        parts.push(
+          win.lastValid.readAt
+            ? m('quota.lastValidAt', { pct, at: win.lastValid.readAt })
+            : m('quota.lastValid', { pct }),
+        );
       }
     }
-    return [win.providerId, bucketWindow, 'Indisponível', parts.join(' · '), reset];
+    return [win.providerId, bucketWindow, m('quota.state.unavailable'), parts.join(' · '), reset];
   }
 
   // STRICT 3-STATE INVARIANT: never render 0% for not_applicable windows.
-  const naDetail = win.reason ? `Não aplicável (${win.reason})` : 'Não aplicável ao plano';
-  return [win.providerId, bucketWindow, 'Não aplicável', naDetail, '—'];
+  const naDetail = win.reason ? m('quota.naReason', { reason: win.reason }) : m('quota.naPlan');
+  return [win.providerId, bucketWindow, m('quota.state.notApplicable'), naDetail, '—'];
 }
 
-function buildQuotaAnswer(repos: Repositories, asOf: string): ChatAnswer {
+function buildQuotaAnswer(repos: Repositories, asOf: string, m: ChatTranslator): ChatAnswer {
   const windows = repos.quota.listLatestWindows();
   const blocks: ChatAnswerBlock[] = [];
 
   if (windows.length === 0) {
-    blocks.push(
-      textBlock(
-        'Nenhuma leitura de cota registrada ainda. Atualize o Radar de Cotas na Visão Geral.',
-        'info',
-      ),
-    );
+    blocks.push(textBlock(m('quota.empty'), 'info'));
   } else {
     const observedCount = windows.filter((w) => w.state === 'observed').length;
     const unavailableCount = windows.filter((w) => w.state === 'unavailable').length;
@@ -167,32 +171,43 @@ function buildQuotaAnswer(repos: Repositories, asOf: string): ChatAnswer {
 
     blocks.push(
       textBlock(
-        `Resumo das janelas de cota (${windows.length} no total): ${observedCount} observada(s), ${unavailableCount} indisponível(is), ${naCount} não aplicável(is).`,
+        m('quota.summary', {
+          total: windows.length,
+          observed: observedCount,
+          unavailable: unavailableCount,
+          notApplicable: naCount,
+        }),
         unavailableCount > 0 ? 'warning' : 'info',
       ),
     );
     blocks.push(
       tableBlock(
-        ['Provedor', 'Bucket / Janela', 'Estado', 'Uso / Status', 'Reset'],
-        windows.map(formatQuotaRow),
+        [
+          m('quota.col.provider'),
+          m('quota.col.bucketWindow'),
+          m('quota.col.state'),
+          m('quota.col.usage'),
+          m('quota.col.reset'),
+        ],
+        windows.map((win) => formatQuotaRow(win, m)),
       ),
     );
   }
 
-  blocks.push(linkBlock('Abrir Radar de Cotas', 'overview'));
+  blocks.push(linkBlock(m('quota.link'), 'overview'));
 
   return {
     intent: 'quota',
-    title: 'Cotas disponíveis (Camada 0)',
+    title: m('quota.title'),
     blocks,
     asOf,
     sources: ['quota.list', 'sqlite:quota_windows'],
   };
 }
 
-function formatChangeDelta(change: FileChange): string {
+function formatChangeDelta(change: FileChange, m: ChatTranslator): string {
   if (change.added === null && change.removed === null) {
-    return 'binário';
+    return m('changes.binary');
   }
   const add = change.added ?? 0;
   const rem = change.removed ?? 0;
@@ -202,6 +217,7 @@ function formatChangeDelta(change: FileChange): string {
 async function buildChangesAnswer(
   rootPath: string,
   asOf: string,
+  m: ChatTranslator,
   env?: NodeJS.ProcessEnv,
 ): Promise<ChatAnswer> {
   const [headSha, changes] = await Promise.all([
@@ -211,12 +227,7 @@ async function buildChangesAnswer(
 
   const blocks: ChatAnswerBlock[] = [];
   if (changes.length === 0) {
-    blocks.push(
-      textBlock(
-        `HEAD ${shortSha(headSha)}: árvore de trabalho limpa — nenhuma mudança pendente.`,
-        'success',
-      ),
-    );
+    blocks.push(textBlock(m('changes.clean', { sha: shortSha(headSha) }), 'success'));
   } else {
     const counts = new Map<FileChange['kind'], number>();
     for (const change of changes) {
@@ -228,7 +239,7 @@ async function buildChangesAnswer(
 
     blocks.push(
       textBlock(
-        `HEAD ${shortSha(headSha)}: ${changes.length} arquivo(s) alterado(s) (${breakdown}).`,
+        m('changes.summary', { sha: shortSha(headSha), count: changes.length, breakdown }),
         'info',
       ),
     );
@@ -236,30 +247,27 @@ async function buildChangesAnswer(
     const visible = changes.slice(0, MAX_TABLE_ROWS);
     blocks.push(
       tableBlock(
-        ['Arquivo', 'Tipo', 'Delta'],
+        [m('changes.col.file'), m('changes.col.kind'), m('changes.col.delta')],
         visible.map((c) => [
           c.origPath ? `${c.origPath} → ${c.path}` : c.path,
           c.kind,
-          formatChangeDelta(c),
+          formatChangeDelta(c, m),
         ]),
       ),
     );
 
     if (changes.length > MAX_TABLE_ROWS) {
       blocks.push(
-        textBlock(
-          `Exibindo os primeiros ${MAX_TABLE_ROWS} de ${changes.length} arquivos. Use o Explorador para inspecionar todos.`,
-          'info',
-        ),
+        textBlock(m('changes.truncated', { max: MAX_TABLE_ROWS, total: changes.length }), 'info'),
       );
     }
   }
 
-  blocks.push(linkBlock('Abrir Explorador (Mudanças)', 'explorer'));
+  blocks.push(linkBlock(m('changes.link'), 'explorer'));
 
   return {
     intent: 'changes',
-    title: 'Mudanças no repositório',
+    title: m('changes.title'),
     blocks,
     asOf,
     sources: ['git.status', 'git.head'],
@@ -270,6 +278,7 @@ function buildStaleVerificationWarning(
   latestRun: VerificationRunRecord,
   currentHeadSha: string | null,
   currentTreeStateHash: string,
+  m: ChatTranslator,
 ): string | null {
   const normalizedCurrentHead = currentHeadSha ?? 'UNBORN';
   const headDiffers = latestRun.headSha.toLowerCase() !== normalizedCurrentHead.toLowerCase();
@@ -279,13 +288,24 @@ function buildStaleVerificationWarning(
       : latestRun.treeStateHash;
 
   if (headDiffers) {
-    return `Aviso (stale): o HEAD atual (${shortSha(normalizedCurrentHead)}) difere do HEAD da última verificação (${shortSha(latestRun.headSha)}). Reexecute verify-bundle antes de confiar no resultado.`;
+    return m('validated.stale.head', {
+      current: shortSha(normalizedCurrentHead),
+      last: shortSha(latestRun.headSha),
+    });
   }
   if (afterHash !== currentTreeStateHash) {
-    return `Aviso (stale): a árvore de trabalho atual (${shortSha(currentTreeStateHash)}) difere do estado verificado (${shortSha(afterHash)}) no HEAD ${shortSha(normalizedCurrentHead)}. Reexecute verify-bundle.`;
+    return m('validated.stale.tree', {
+      current: shortSha(currentTreeStateHash),
+      verified: shortSha(afterHash),
+      head: shortSha(normalizedCurrentHead),
+    });
   }
   if (latestRun.status === 'stale' || latestRun.treeStateHash !== afterHash) {
-    return `Aviso (stale): a última verificação no HEAD ${shortSha(latestRun.headSha)} foi invalidada porque a árvore mudou durante a execução (${shortSha(latestRun.treeStateHash)} → ${shortSha(afterHash)}). Reexecute verify-bundle.`;
+    return m('validated.stale.invalidated', {
+      head: shortSha(latestRun.headSha),
+      from: shortSha(latestRun.treeStateHash),
+      to: shortSha(afterHash),
+    });
   }
   return null;
 }
@@ -295,6 +315,7 @@ async function buildValidatedAnswer(
   rootPath: string,
   repos: Repositories,
   asOf: string,
+  m: ChatTranslator,
   env?: NodeJS.ProcessEnv,
 ): Promise<ChatAnswer> {
   const latestRun = repos.verification.getLatestForProject(projectId);
@@ -306,24 +327,24 @@ async function buildValidatedAnswer(
   const blocks: ChatAnswerBlock[] = [];
 
   if (!latestRun) {
-    blocks.push(
-      textBlock(
-        `Nenhuma verificação (verify-bundle) foi registrada para este projeto ainda (HEAD atual: ${shortSha(currentHeadSha)}).`,
-        'warning',
-      ),
-    );
+    blocks.push(textBlock(m('validated.none', { sha: shortSha(currentHeadSha) }), 'warning'));
   } else {
     const staleWarning = buildStaleVerificationWarning(
       latestRun,
       currentHeadSha,
       currentTreeStateHash,
+      m,
     );
     if (staleWarning !== null) {
       blocks.push(textBlock(staleWarning, 'warning'));
     } else {
       blocks.push(
         textBlock(
-          `Última verificação (${latestRun.status}) válida para HEAD ${shortSha(currentHeadSha)} — finalizada em ${latestRun.endedAt}.`,
+          m('validated.fresh', {
+            status: latestRun.status,
+            sha: shortSha(currentHeadSha),
+            endedAt: latestRun.endedAt,
+          }),
           latestRun.status === 'passed' ? 'success' : 'error',
         ),
       );
@@ -332,7 +353,12 @@ async function buildValidatedAnswer(
     if (latestRun.result.steps.length > 0) {
       blocks.push(
         tableBlock(
-          ['Etapa', 'Status', 'Código', 'Duração'],
+          [
+            m('validated.col.step'),
+            m('validated.col.status'),
+            m('validated.col.code'),
+            m('validated.col.duration'),
+          ],
           latestRun.result.steps.map((step) => [
             step.id,
             step.status,
@@ -349,7 +375,12 @@ async function buildValidatedAnswer(
       const parts: string[] = [];
       if (junit !== undefined) {
         parts.push(
-          `JUnit: ${junit.tests} teste(s), ${junit.failures} falha(s), ${junit.errors} erro(s), ${junit.skipped} pulado(s).`,
+          m('validated.junit', {
+            tests: junit.tests,
+            failures: junit.failures,
+            errors: junit.errors,
+            skipped: junit.skipped,
+          }),
         );
       }
       if (skippedCount > 0) {
@@ -357,36 +388,39 @@ async function buildValidatedAnswer(
           .slice(0, 5)
           .map((s) => `${s.step}:${s.name}`)
           .join(', ');
-        parts.push(`Testes pulados registrados (${skippedCount}): ${names}.`);
+        parts.push(m('validated.skipped', { count: skippedCount, names }));
       }
       blocks.push(textBlock(parts.join(' '), skippedCount > 0 ? 'warning' : 'info'));
     }
   }
 
-  blocks.push(linkBlock('Abrir Tarefas & Verificação', 'tasks'));
+  blocks.push(linkBlock(m('validated.link'), 'tasks'));
 
   return {
     intent: 'validated',
-    title: 'Estado de verificação (SHA-bound)',
+    title: m('validated.title'),
     blocks,
     asOf,
     sources: ['verification_runs', 'git.head', 'git.treeStateHash'],
   };
 }
 
-function formatSpecItemBadge(status: SpecItemStatus['status']): {
+function formatSpecItemBadge(
+  status: SpecItemStatus['status'],
+  m: ChatTranslator,
+): {
   badge: string;
   tone: ChatBlockTone;
 } {
   switch (status) {
     case 'pending':
-      return { badge: 'pendente', tone: 'info' };
+      return { badge: m('pending.badge.pending'), tone: 'info' };
     case 'done_unverified':
-      return { badge: 'marcado sem evidência', tone: 'warning' };
+      return { badge: m('pending.badge.done_unverified'), tone: 'warning' };
     case 'verified_stale':
-      return { badge: 'verificação obsoleta', tone: 'warning' };
+      return { badge: m('pending.badge.verified_stale'), tone: 'warning' };
     case 'done_verified':
-      return { badge: 'verificado', tone: 'success' };
+      return { badge: m('pending.badge.done_verified'), tone: 'success' };
   }
 }
 
@@ -395,6 +429,7 @@ async function buildPendingAnswer(
   rootPath: string,
   repos: Repositories,
   asOf: string,
+  m: ChatTranslator,
   env?: NodeJS.ProcessEnv,
 ): Promise<ChatAnswer> {
   const items = await getProjectSpecStatus({
@@ -408,7 +443,7 @@ async function buildPendingAnswer(
   const blocks: ChatAnswerBlock[] = [];
 
   if (items.length === 0) {
-    blocks.push(textBlock('Nenhum item de Spec encontrado para este projeto.', 'info'));
+    blocks.push(textBlock(m('pending.empty'), 'info'));
   } else {
     const pending = items.filter((i) => i.status === 'pending');
     const unverified = items.filter((i) => i.status === 'done_unverified');
@@ -419,7 +454,13 @@ async function buildPendingAnswer(
 
     blocks.push(
       textBlock(
-        `Spec (${items.length} itens): ${pending.length} pendente(s), ${unverified.length} marcado(s) sem evidência, ${stale.length} com verificação obsoleta, ${verified.length} verificado(s).`,
+        m('pending.summary', {
+          total: items.length,
+          pending: pending.length,
+          unverified: unverified.length,
+          stale: stale.length,
+          verified: verified.length,
+        }),
         actionable.length === 0
           ? 'success'
           : unverified.length + stale.length > 0
@@ -432,9 +473,12 @@ async function buildPendingAnswer(
       blocks.push(
         listBlock(
           actionable.map((item) => {
-            const { badge, tone } = formatSpecItemBadge(item.status);
+            const { badge, tone } = formatSpecItemBadge(item.status, m);
             const evidenceNote = item.evidence
-              ? ` · última evidência ${shortSha(item.evidence.headSha)} em ${item.evidence.at}`
+              ? m('pending.evidenceNote', {
+                  sha: shortSha(item.evidence.headSha),
+                  at: item.evidence.at,
+                })
               : '';
             return {
               label: `[${item.id}] ${item.text}`,
@@ -443,7 +487,7 @@ async function buildPendingAnswer(
               tone,
             };
           }),
-          'Itens pendentes ou sem evidência atual',
+          m('pending.listTitle'),
         ),
       );
     }
@@ -451,65 +495,74 @@ async function buildPendingAnswer(
     if (verified.length > 0) {
       const sampleEvidence = verified[0]?.evidence;
       const evText = sampleEvidence
-        ? ` (evidência mais recente: HEAD ${shortSha(sampleEvidence.headSha)} em ${sampleEvidence.at})`
+        ? m('pending.latestEvidence', {
+            sha: shortSha(sampleEvidence.headSha),
+            at: sampleEvidence.at,
+          })
         : '';
       blocks.push(
-        textBlock(
-          `${verified.length} item(ns) já verificado(s) com evidência atual${evText}.`,
-          'success',
-        ),
+        textBlock(m('pending.verified', { count: verified.length, evidence: evText }), 'success'),
       );
     }
   }
 
-  blocks.push(linkBlock('Abrir Checklist da Spec', 'tasks'));
+  blocks.push(linkBlock(m('pending.link'), 'tasks'));
 
   return {
     intent: 'pending',
-    title: 'Pendências na Spec',
+    title: m('pending.title'),
     blocks,
     asOf,
     sources: ['spec.status'],
   };
 }
 
-function buildLastTaskAnswer(projectId: string, repos: Repositories, asOf: string): ChatAnswer {
+function buildLastTaskAnswer(
+  projectId: string,
+  repos: Repositories,
+  asOf: string,
+  m: ChatTranslator,
+): ChatAnswer {
   const tasks = repos.tasks.listByProject(projectId);
   const blocks: ChatAnswerBlock[] = [];
 
   if (tasks.length === 0) {
-    blocks.push(textBlock('Nenhuma tarefa SDD registrada neste projeto ainda.', 'info'));
+    blocks.push(textBlock(m('lastTask.empty'), 'info'));
   } else {
     const latest = tasks[0];
     if (latest) {
       blocks.push(
         textBlock(
-          `Última tarefa (${tasks.length} registrada(s) no projeto): "${latest.title}" — status ${latest.status}.`,
+          m('lastTask.summary', {
+            count: tasks.length,
+            title: latest.title,
+            status: latest.status,
+          }),
           'info',
         ),
       );
       blocks.push(
         tableBlock(
-          ['Campo', 'Valor'],
+          [m('lastTask.col.field'), m('lastTask.col.value')],
           [
-            ['Título', latest.title],
-            ['Classe', latest.class ?? 'Não definida'],
-            ['Status', latest.status],
-            ['Referência na Spec', latest.specRef ?? 'Nenhuma'],
-            ['Base SHA', shortSha(latest.baseSha)],
-            ['Alterações no baseline', String(latest.baselineChanges.length)],
-            ['Atualizada em', latest.updatedAt],
+            [m('lastTask.row.title'), latest.title],
+            [m('lastTask.row.class'), latest.class ?? m('lastTask.classUndefined')],
+            [m('lastTask.row.status'), latest.status],
+            [m('lastTask.row.specRef'), latest.specRef ?? m('lastTask.specRefNone')],
+            [m('lastTask.row.baseSha'), shortSha(latest.baseSha)],
+            [m('lastTask.row.baselineChanges'), String(latest.baselineChanges.length)],
+            [m('lastTask.row.updatedAt'), latest.updatedAt],
           ],
         ),
       );
     }
   }
 
-  blocks.push(linkBlock('Abrir Tarefas SDD', 'tasks'));
+  blocks.push(linkBlock(m('lastTask.link'), 'tasks'));
 
   return {
     intent: 'last_task',
-    title: 'Última tarefa registrada',
+    title: m('lastTask.title'),
     blocks,
     asOf,
     sources: ['tasks.list'],
@@ -544,7 +597,12 @@ function collectProjectScriptErrors(projectId: string, repos: Repositories): Scr
   return Array.from(byId.values());
 }
 
-function buildErrorsAnswer(projectId: string, repos: Repositories, asOf: string): ChatAnswer {
+function buildErrorsAnswer(
+  projectId: string,
+  repos: Repositories,
+  asOf: string,
+  m: ChatTranslator,
+): ChatAnswer {
   const runs = repos.verification.listByProject(projectId);
   const failedRuns = runs.filter(
     (run) =>
@@ -570,7 +628,7 @@ function buildErrorsAnswer(projectId: string, repos: Repositories, asOf: string)
         ].filter((part): part is string => part !== null && part.length > 0);
 
         errorItems.push({
-          label: `Verificação ${shortSha(run.headSha)} · etapa "${step.id}"`,
+          label: m('errors.verificationStep', { sha: shortSha(run.headSha), step: step.id }),
           detail: detailParts.join(' · '),
           badge: step.status,
           tone: 'error',
@@ -578,8 +636,8 @@ function buildErrorsAnswer(projectId: string, repos: Repositories, asOf: string)
       }
     } else {
       errorItems.push({
-        label: `Verificação ${shortSha(run.headSha)}`,
-        detail: `Status ${run.status} · finalizada em ${run.endedAt}`,
+        label: m('errors.verification', { sha: shortSha(run.headSha) }),
+        detail: m('errors.verificationDetail', { status: run.status, endedAt: run.endedAt }),
         badge: run.status,
         tone: 'error',
       });
@@ -595,7 +653,7 @@ function buildErrorsAnswer(projectId: string, repos: Repositories, asOf: string)
     ].filter((part): part is string => part !== null && part.length > 0);
 
     errorItems.push({
-      label: `Script "${scriptRun.scriptId}@${scriptRun.scriptVersion}"`,
+      label: m('errors.script', { script: `${scriptRun.scriptId}@${scriptRun.scriptVersion}` }),
       detail: detailParts.join(' · '),
       badge: statusLabel,
       tone: 'error',
@@ -604,50 +662,46 @@ function buildErrorsAnswer(projectId: string, repos: Repositories, asOf: string)
 
   const blocks: ChatAnswerBlock[] = [];
   if (errorItems.length === 0) {
-    blocks.push(
-      textBlock(
-        'Nenhum erro ou falha recente encontrado nas verificações ou scripts deste projeto.',
-        'success',
-      ),
-    );
+    blocks.push(textBlock(m('errors.empty'), 'success'));
   } else {
     blocks.push(
       textBlock(
-        `Encontrada(s) ${errorItems.length} ocorrência(s) de erro/falha (${failedRuns.length} verificação(ões), ${failedScripts.length} script(s)).`,
+        m('errors.summary', {
+          count: errorItems.length,
+          verifications: failedRuns.length,
+          scripts: failedScripts.length,
+        }),
         'error',
       ),
     );
-    blocks.push(listBlock(errorItems, 'Falhas e quarentenas recentes'));
+    blocks.push(listBlock(errorItems, m('errors.listTitle')));
   }
 
-  blocks.push(linkBlock('Abrir Tarefas & Verificação', 'tasks'));
+  blocks.push(linkBlock(m('errors.link'), 'tasks'));
 
   return {
     intent: 'errors',
-    title: 'Erros e falhas recentes',
+    title: m('errors.title'),
     blocks,
     asOf,
     sources: ['verification_runs', 'script_runs'],
   };
 }
 
-function buildUnknownAnswer(asOf: string): ChatAnswer {
+function buildUnknownAnswer(asOf: string, locale: AppLocale, m: ChatTranslator): ChatAnswer {
   const suggestionItems: ChatListItemData[] = DEFAULT_QUICK_CHIPS.map((chip) => ({
-    label: chip.prompt['pt-BR'],
-    prompt: chip.prompt['pt-BR'],
+    label: chip.prompt[locale],
+    prompt: chip.prompt[locale],
     badge: chip.intent,
     tone: 'info',
   }));
 
   return {
     intent: 'unknown',
-    title: 'Consulta fora da Camada 0 (0 tokens)',
+    title: m('unknown.title'),
     blocks: [
-      textBlock(
-        'A Camada 0 do Chat Central é 100% determinística (0 tokens, sem chamada de LLM). Selecione uma das perguntas suportadas abaixo:',
-        'info',
-      ),
-      listBlock(suggestionItems, 'Sugestões rápidas (0 tokens)'),
+      textBlock(m('unknown.intro'), 'info'),
+      listBlock(suggestionItems, m('unknown.suggestions')),
     ],
     asOf,
     sources: ['chat.l0.intents'],
@@ -666,21 +720,23 @@ export async function answerChatLayer0(input: AnswerChatLayer0Input): Promise<Ch
 
   const asOf = resolveAsOf(input.now);
   const intent = classifyChatIntent(input.text);
+  const locale = resolveChatLocale(input.locale);
+  const m = createChatTranslator(locale);
 
   switch (intent) {
     case 'quota':
-      return buildQuotaAnswer(input.repos, asOf);
+      return buildQuotaAnswer(input.repos, asOf, m);
     case 'changes':
-      return buildChangesAnswer(project.rootPath, asOf, input.env);
+      return buildChangesAnswer(project.rootPath, asOf, m, input.env);
     case 'validated':
-      return buildValidatedAnswer(project.id, project.rootPath, input.repos, asOf, input.env);
+      return buildValidatedAnswer(project.id, project.rootPath, input.repos, asOf, m, input.env);
     case 'pending':
-      return buildPendingAnswer(project.id, project.rootPath, input.repos, asOf, input.env);
+      return buildPendingAnswer(project.id, project.rootPath, input.repos, asOf, m, input.env);
     case 'last_task':
-      return buildLastTaskAnswer(project.id, input.repos, asOf);
+      return buildLastTaskAnswer(project.id, input.repos, asOf, m);
     case 'errors':
-      return buildErrorsAnswer(project.id, input.repos, asOf);
+      return buildErrorsAnswer(project.id, input.repos, asOf, m);
     case 'unknown':
-      return buildUnknownAnswer(asOf);
+      return buildUnknownAnswer(asOf, locale, m);
   }
 }

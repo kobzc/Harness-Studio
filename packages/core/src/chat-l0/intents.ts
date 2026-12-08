@@ -1,9 +1,11 @@
-import type { ChatIntent } from '@hs/protocol';
+import type { AppLocale, ChatIntent } from '@hs/protocol';
+
+export type ChatLocale = AppLocale;
 
 export interface QuickChipDefinition {
   readonly intent: Exclude<ChatIntent, 'unknown'>;
-  readonly label: Readonly<Record<'pt-BR' | 'en', string>>;
-  readonly prompt: Readonly<Record<'pt-BR' | 'en', string>>;
+  readonly label: Readonly<Record<ChatLocale, string>>;
+  readonly prompt: Readonly<Record<ChatLocale, string>>;
 }
 
 /**
@@ -15,10 +17,12 @@ export const DEFAULT_QUICK_CHIPS: readonly QuickChipDefinition[] = Object.freeze
     label: {
       'pt-BR': 'Quanto tenho disponível?',
       en: 'How much quota is available?',
+      es: '¿Cuánto tengo disponible?',
     },
     prompt: {
       'pt-BR': 'Quanto tenho disponível?',
       en: 'How much quota is available?',
+      es: '¿Cuánto tengo disponible?',
     },
   },
   {
@@ -26,10 +30,12 @@ export const DEFAULT_QUICK_CHIPS: readonly QuickChipDefinition[] = Object.freeze
     label: {
       'pt-BR': 'O que mudou?',
       en: 'What changed?',
+      es: '¿Qué cambió?',
     },
     prompt: {
       'pt-BR': 'O que mudou?',
       en: 'What changed?',
+      es: '¿Qué cambió?',
     },
   },
   {
@@ -37,10 +43,12 @@ export const DEFAULT_QUICK_CHIPS: readonly QuickChipDefinition[] = Object.freeze
     label: {
       'pt-BR': 'O que foi validado?',
       en: 'What was verified?',
+      es: '¿Qué está validado?',
     },
     prompt: {
       'pt-BR': 'O que foi validado?',
       en: 'What was verified?',
+      es: '¿Qué está validado?',
     },
   },
   {
@@ -48,10 +56,12 @@ export const DEFAULT_QUICK_CHIPS: readonly QuickChipDefinition[] = Object.freeze
     label: {
       'pt-BR': 'O que falta na Spec?',
       en: 'What is left in the Spec?',
+      es: '¿Qué falta en la Spec?',
     },
     prompt: {
       'pt-BR': 'O que falta na Spec?',
       en: 'What is left in the Spec?',
+      es: '¿Qué falta en la Spec?',
     },
   },
   {
@@ -59,10 +69,12 @@ export const DEFAULT_QUICK_CHIPS: readonly QuickChipDefinition[] = Object.freeze
     label: {
       'pt-BR': 'Última tarefa',
       en: 'Last task',
+      es: 'Última tarea',
     },
     prompt: {
       'pt-BR': 'Qual foi a última tarefa?',
       en: 'What was the last task?',
+      es: '¿Cuál fue la última tarea?',
     },
   },
   {
@@ -70,10 +82,12 @@ export const DEFAULT_QUICK_CHIPS: readonly QuickChipDefinition[] = Object.freeze
     label: {
       'pt-BR': 'Erros recentes',
       en: 'Recent errors',
+      es: 'Errores recientes',
     },
     prompt: {
       'pt-BR': 'Quais erros ocorreram?',
       en: 'What failed recently?',
+      es: '¿Qué errores ocurrieron?',
     },
   },
 ]);
@@ -92,55 +106,110 @@ export function normalizeChatQuery(text: string): string {
     .trim();
 }
 
-const QUOTA_PATTERNS: readonly RegExp[] = [
-  /\bquanto\s+tenho(\s+disponivel)?\b/,
-  /\bdisponivel\b/,
-  /\b(cota|cotas|quota|quotas|saldo|limite|limites|usage)\b/,
-  /\bhow\s+much\s+quota\b/,
-  /\bavailable\s+quota\b/,
-  /\brate\s+limit(s)?\b/,
+type ChatLanguage = ChatLocale;
+type ClassifiableIntent = Exclude<ChatIntent, 'unknown'>;
+
+/**
+ * Synonym tables per intent and language (ADR-0022 §6). Patterns run against normalized text
+ * (lowercase, accents stripped), so they are written unaccented. The classifier tries every
+ * language regardless of the UI locale; the locale only affects the language of the answer.
+ */
+const INTENT_PATTERNS: Readonly<
+  Record<ClassifiableIntent, Readonly<Record<ChatLanguage, readonly RegExp[]>>>
+> = {
+  quota: {
+    'pt-BR': [
+      /\bquanto\s+tenho(\s+disponivel)?\b/,
+      /\bdisponivel\b/,
+      /\b(cota|cotas|quota|quotas|saldo|limite|limites|usage)\b/,
+    ],
+    en: [
+      /\bhow\s+much\s+quota\b/,
+      /\bavailable\b/,
+      /\bavailable\s+quota\b/,
+      /\brate\s+limit(s)?\b/,
+    ],
+    es: [
+      /\bcuanto\s+tengo(\s+disponible)?\b/,
+      /\bcuanto\s+(me\s+)?queda\b/,
+      /\bdisponibles?\b/,
+      /\b(cuota|cuotas|saldo|limite|limites|uso)\b/,
+    ],
+  },
+  errors: {
+    'pt-BR': [
+      /\b(erro|erros|falha|falhas|falhou|falharam)\b/,
+      /\bo\s+que\s+falhou\b/,
+      /\bquarentena\b/,
+    ],
+    en: [/\b(error|errors|failure|failures|failed)\b/, /\bwhat\s+failed\b/, /\bquarantined\b/],
+    es: [
+      /\b(error|errores|fallo|fallos|fallido|fallidos|fallaron)\b/,
+      /\bque\s+fallo\b/,
+      /\bultimo\s+error\b/,
+      /\bcuarentena\b/,
+    ],
+  },
+  validated: {
+    'pt-BR': [
+      /\b(validado|validada|validacao|verificado|verificada|verificacao)\b/,
+      /\bo\s+que\s+foi\s+validado\b/,
+      /\btestes\s+passaram\b/,
+    ],
+    en: [
+      /\b(verified|validation|verification|verify)\b/,
+      /\bwhat\s+was\s+(verified|validated)\b/,
+      /\btests?\s+pass(ed)?\b/,
+    ],
+    es: [
+      /\b(validado|validada|validados|validadas|validacion|verificado|verificada|verificacion)\b/,
+      /\bque\s+esta\s+validado\b/,
+      /\blas\s+pruebas\s+pasaron\b/,
+    ],
+  },
+  changes: {
+    'pt-BR': [/\bo\s+que\s+mudou\b/, /\b(mudanca|mudancas|alteracao|alteracoes|diff)\b/],
+    en: [/\bgit\s+status\b/, /\bwhat\s+changed\b/, /\b(changed|changes)\b/],
+    es: [
+      /\bque\s+cambio\b/,
+      /\b(cambio|cambios|modificacion|modificaciones|diff)\b/,
+      /\bestado\s+de\s+git\b/,
+    ],
+  },
+  pending: {
+    'pt-BR': [
+      /\bo\s+que\s+falta(\s+na\s+spec)?\b/,
+      /\b(pendente|pendentes|pendencia|pendencias|spec|especificacao)\b/,
+    ],
+    en: [/\bwhat\s+is\s+left\b/, /\bwhats\s+left\b/, /\b(pending|checklist)\b/],
+    es: [/\bque\s+falta\b/, /\b(pendiente|pendientes|especificacion)\b/, /\bpor\s+hacer\b/],
+  },
+  last_task: {
+    'pt-BR': [/\bultima\s+tarefa\b/, /\btarefa\s+atual\b/, /\b(tarefa|tarefas)\b/],
+    en: [/\blast\s+task\b/, /\bcurrent\s+task\b/, /\b(task|tasks)\b/],
+    es: [/\bultima\s+tarea\b/, /\btarea\s+actual\b/, /\b(tarea|tareas)\b/],
+  },
+};
+
+/** Evaluation order; the first intent with a matching synonym wins. */
+const INTENT_PRIORITY: readonly ClassifiableIntent[] = [
+  'quota',
+  'errors',
+  'validated',
+  'changes',
+  'pending',
+  'last_task',
 ];
 
-const ERRORS_PATTERNS: readonly RegExp[] = [
-  /\b(erro|erros|falha|falhas|falhou|falharam)\b/,
-  /\b(error|errors|failure|failures|failed)\b/,
-  /\bo\s+que\s+falhou\b/,
-  /\bwhat\s+failed\b/,
-  /\b(quarentena|quarantined)\b/,
-];
-
-const VALIDATED_PATTERNS: readonly RegExp[] = [
-  /\b(validado|validada|validacao|verificado|verificada|verificacao)\b/,
-  /\b(verified|validation|verification|verify)\b/,
-  /\bo\s+que\s+foi\s+validado\b/,
-  /\btestes\s+passaram\b/,
-  /\bwhat\s+was\s+(verified|validated)\b/,
-  /\btests?\s+pass(ed)?\b/,
-];
-
-const CHANGES_PATTERNS: readonly RegExp[] = [
-  /\bo\s+que\s+mudou\b/,
-  /\b(mudanca|mudancas|alteracao|alteracoes|diff)\b/,
-  /\bgit\s+status\b/,
-  /\bwhat\s+changed\b/,
-  /\b(changed|changes)\b/,
-];
-
-const PENDING_PATTERNS: readonly RegExp[] = [
-  /\bo\s+que\s+falta(\s+na\s+spec)?\b/,
-  /\b(pendente|pendentes|pendencia|pendencias|spec|especificacao)\b/,
-  /\bwhat\s+is\s+left\b/,
-  /\bwhats\s+left\b/,
-  /\b(pending|checklist)\b/,
-];
-
-const LAST_TASK_PATTERNS: readonly RegExp[] = [
-  /\bultima\s+tarefa\b/,
-  /\blast\s+task\b/,
-  /\btarefa\s+atual\b/,
-  /\bcurrent\s+task\b/,
-  /\b(tarefa|tarefas|task|tasks)\b/,
-];
+const INTENT_TABLE: ReadonlyArray<readonly [ClassifiableIntent, readonly RegExp[]]> =
+  INTENT_PRIORITY.map((intent) => [
+    intent,
+    [
+      ...INTENT_PATTERNS[intent]['pt-BR'],
+      ...INTENT_PATTERNS[intent].en,
+      ...INTENT_PATTERNS[intent].es,
+    ],
+  ]);
 
 function matchesAny(normalized: string, patterns: readonly RegExp[]): boolean {
   return patterns.some((pattern) => pattern.test(normalized));
@@ -156,23 +225,10 @@ export function classifyChatIntent(text: string): ChatIntent {
     return 'unknown';
   }
 
-  if (matchesAny(normalized, QUOTA_PATTERNS)) {
-    return 'quota';
-  }
-  if (matchesAny(normalized, ERRORS_PATTERNS)) {
-    return 'errors';
-  }
-  if (matchesAny(normalized, VALIDATED_PATTERNS)) {
-    return 'validated';
-  }
-  if (matchesAny(normalized, CHANGES_PATTERNS)) {
-    return 'changes';
-  }
-  if (matchesAny(normalized, PENDING_PATTERNS)) {
-    return 'pending';
-  }
-  if (matchesAny(normalized, LAST_TASK_PATTERNS)) {
-    return 'last_task';
+  for (const [intent, patterns] of INTENT_TABLE) {
+    if (matchesAny(normalized, patterns)) {
+      return intent;
+    }
   }
 
   return 'unknown';
