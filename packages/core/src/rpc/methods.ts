@@ -106,6 +106,13 @@ export interface CoreMethodDeps {
   onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
 }
 
+function throwProjectRpcError(err: unknown): never {
+  if (err instanceof ProjectServiceError) {
+    throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { ...err.data, code: err.code });
+  }
+  throw err;
+}
+
 const EmptyParamsSchema = z.object({}).strict().default({});
 
 const SettingsGetParamsSchema = z.object({
@@ -124,6 +131,16 @@ const ProjectsAddParamsSchema = z.object({
 const ProjectsSetActiveParamsSchema = z.object({
   id: z.string().min(1),
 });
+
+const ProjectsIdParamsSchema = z.object({
+  id: z.string().min(1),
+});
+
+const ProjectsRecentParamsSchema = z
+  .object({
+    limit: z.number().int().min(1).max(10).optional(),
+  })
+  .default({});
 
 const QuotaListParamsSchema = z
   .object({
@@ -336,10 +353,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       try {
         return await deps.projects.add(rootPath);
       } catch (err) {
-        if (err instanceof ProjectServiceError) {
-          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
-        }
-        throw err;
+        throwProjectRpcError(err);
       }
     },
   });
@@ -357,10 +371,40 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         deps.projects.setActive(id);
         return {};
       } catch (err) {
-        if (err instanceof ProjectServiceError) {
-          throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
-        }
-        throw err;
+        throwProjectRpcError(err);
+      }
+    },
+  });
+
+  registry.register('projects.open', {
+    paramsSchema: ProjectsIdParamsSchema,
+    handler: (rawParams) => {
+      const { id } = rawParams as z.infer<typeof ProjectsIdParamsSchema>;
+      try {
+        return deps.projects.open(id);
+      } catch (err) {
+        throwProjectRpcError(err);
+      }
+    },
+  });
+
+  registry.register('projects.recent', {
+    paramsSchema: ProjectsRecentParamsSchema,
+    handler: (rawParams) => {
+      const { limit } = rawParams as z.infer<typeof ProjectsRecentParamsSchema>;
+      return deps.projects.recent(limit);
+    },
+  });
+
+  registry.register('projects.remove', {
+    paramsSchema: ProjectsIdParamsSchema,
+    handler: (rawParams) => {
+      const { id } = rawParams as z.infer<typeof ProjectsIdParamsSchema>;
+      try {
+        deps.projects.remove(id);
+        return {};
+      } catch (err) {
+        throwProjectRpcError(err);
       }
     },
   });
@@ -442,7 +486,10 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
 
   const rethrowGitRpcError = (err: unknown): never => {
     if (err instanceof GitError) {
-      throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+      const notARepo = /not a git repository/i.test(err.stderr ?? err.message);
+      throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, {
+        code: notARepo ? 'E_NOT_A_GIT_REPO' : err.code,
+      });
     }
     throw err;
   };

@@ -1,3 +1,5 @@
+import { openExternal } from '../../lib/native';
+
 export type UriOpener = (uri: string) => void | Promise<void>;
 
 let customUriOpener: UriOpener | null = null;
@@ -66,8 +68,6 @@ export async function openInVsCode(
     return uri;
   }
 
-  if (typeof window !== 'undefined' && typeof window.open === 'function') {
-    window.open(uri, '_blank', 'noopener,noreferrer');
-  }
+  await openExternal(uri);
   return uri;
 }

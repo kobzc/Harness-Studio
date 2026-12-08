@@ -122,6 +122,7 @@ export interface AddProjectInput {
   name?: string;
   allowedProviders?: readonly ProviderId[];
   createdAt?: string;
+  lastOpenedAt?: string | null;
 }
 
 function parseAllowedProviders(raw: unknown): ProviderId[] {
@@ -146,8 +147,20 @@ function mapProjectRow(row: DbRow): Project {
     name: asString(row.name, 'name'),
     allowedProviders: parseAllowedProviders(rawProviders),
     createdAt: asString(row.created_at, 'created_at'),
+    lastOpenedAt: typeof row.last_opened_at === 'string' ? row.last_opened_at : null,
   };
 }
+
+const PROJECT_COLUMNS = 'id, root_path, name, allowed_providers_json, created_at, last_opened_at';
+
+/** Tables holding user data that reference `projects(id)`; removal is refused while any exist. */
+const PROJECT_REFERENCING_TABLES = [
+  'routing_policies',
+  'tasks',
+  'runs',
+  'verification_runs',
+  'drafts',
+] as const;
 
 /** Manages registered projects (`projects`) and delegates per-project routing policy versioning. */
 export class ProjectsRepo {
@@ -169,11 +182,12 @@ export class ProjectsRepo {
       input.name && input.name.trim().length > 0 ? input.name : basename(rootPath) || rootPath;
     const allowedProviders = normalizeAllowedProviders(input.allowedProviders);
     const createdAt = resolveTimestamp(input.createdAt);
+    const lastOpenedAt = input.lastOpenedAt ?? null;
 
     this.handle.db
       .prepare(
-        `INSERT INTO projects (id, root_path, name, allowed_providers_json, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO projects (id, root_path, name, allowed_providers_json, created_at, last_opened_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -181,6 +195,7 @@ export class ProjectsRepo {
         name,
         serializeJsonColumn(allowedProviders, 'allowed_providers_json'),
         createdAt,
+        lastOpenedAt,
       );
 
     return {
@@ -189,14 +204,13 @@ export class ProjectsRepo {
       name,
       allowedProviders,
       createdAt,
+      lastOpenedAt,
     };
   }
 
   getById(id: string): Project | null {
     const row = this.handle.db
-      .prepare(
-        'SELECT id, root_path, name, allowed_providers_json, created_at FROM projects WHERE id = ?',
-      )
+      .prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE id = ?`)
       .get(id) as DbRow | undefined;
 
     return row ? mapProjectRow(row) : null;
@@ -204,9 +218,7 @@ export class ProjectsRepo {
 
   getByRootPath(rootPath: string): Project | null {
     const row = this.handle.db
-      .prepare(
-        'SELECT id, root_path, name, allowed_providers_json, created_at FROM projects WHERE root_path = ?',
-      )
+      .prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE root_path = ?`)
       .get(rootPath) as DbRow | undefined;
 
     return row ? mapProjectRow(row) : null;
@@ -214,12 +226,46 @@ export class ProjectsRepo {
 
   list(): Project[] {
     const rows = this.handle.db
-      .prepare(
-        'SELECT id, root_path, name, allowed_providers_json, created_at FROM projects ORDER BY created_at ASC, id ASC',
-      )
+      .prepare(`SELECT ${PROJECT_COLUMNS} FROM projects ORDER BY created_at ASC, id ASC`)
       .all() as DbRow[];
 
     return rows.map(mapProjectRow);
+  }
+
+  /** Projects that were opened at least once, most recently opened first. */
+  listRecent(limit: number): Project[] {
+    const rows = this.handle.db
+      .prepare(
+        `SELECT ${PROJECT_COLUMNS} FROM projects
+         WHERE last_opened_at IS NOT NULL
+         ORDER BY last_opened_at DESC, id DESC
+         LIMIT ?`,
+      )
+      .all(limit) as DbRow[];
+
+    return rows.map(mapProjectRow);
+  }
+
+  markOpened(id: string, openedAt?: string): Project | null {
+    const result = this.handle.db
+      .prepare('UPDATE projects SET last_opened_at = ? WHERE id = ?')
+      .run(resolveTimestamp(openedAt), id);
+    return result.changes === 0 ? null : this.getById(id);
+  }
+
+  /** True when any user-data row (tasks, runs, policies, ...) still references the project. */
+  hasReferences(id: string): boolean {
+    return PROJECT_REFERENCING_TABLES.some((table) => {
+      const row = this.handle.db
+        .prepare(`SELECT 1 AS found FROM ${table} WHERE project_id = ? LIMIT 1`)
+        .get(id);
+      return row !== undefined;
+    });
+  }
+
+  /** Deletes only the registration row; callers must check `hasReferences` first. */
+  remove(id: string): boolean {
+    return this.handle.db.prepare('DELETE FROM projects WHERE id = ?').run(id).changes > 0;
   }
 
   setAllowedProviders(projectId: string, providers: readonly ProviderId[]): Project {

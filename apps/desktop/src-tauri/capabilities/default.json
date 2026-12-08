@@ -3,5 +3,13 @@
   "identifier": "default",
   "description": "Default capability for the Harness Studio main window",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "vscode:*" }, { "url": "https://*" }]
+    },
+    "opener:allow-reveal-item-in-dir"
+  ]
 }

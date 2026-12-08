@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setNativeTransport } from '../../lib/native';
 import { buildVsCodeFileUri, joinProjectPath, openInVsCode, setUriOpener } from './openInVsCode';
 
 describe('buildVsCodeFileUri', () => {
@@ -72,5 +73,24 @@ describe('openInVsCode', () => {
     expect(uri).toBe(expected);
     expect(opener).toHaveBeenCalledTimes(1);
     expect(opener).toHaveBeenCalledWith(expected);
+  });
+});
+
+describe('openInVsCode without a custom opener', () => {
+  afterEach(() => {
+    setNativeTransport(null);
+  });
+
+  it('opens the vscode:// URI through native openExternal', async () => {
+    const openExternal = vi.fn(async () => undefined);
+    setNativeTransport({
+      pickFolder: vi.fn(async () => null),
+      openExternal,
+      revealInFolder: vi.fn(async () => undefined),
+    });
+
+    const uri = await openInVsCode('C:\\Users\\x\\Harness Studio\\a.md', 3);
+    expect(uri).toBe('vscode://file/C:/Users/x/Harness%20Studio/a.md:3');
+    expect(openExternal).toHaveBeenCalledWith(uri);
   });
 });

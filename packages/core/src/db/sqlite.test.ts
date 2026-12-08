@@ -2,7 +2,13 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { CORE_MIGRATIONS, getSchemaVersion, MIGRATION_001_SQL, migrate } from './migrate.js';
+import {
+  CORE_MIGRATIONS,
+  getSchemaVersion,
+  MIGRATION_001_SQL,
+  MIGRATION_002_SQL,
+  migrate,
+} from './migrate.js';
 import { type DatabaseHandle, openDatabase } from './sqlite.js';
 
 const tempDirs: string[] = [];
@@ -49,33 +55,38 @@ describe('sqlite + migrations (D.2)', () => {
     expect(getSchemaVersion(handle)).toBe(0);
 
     const first = migrate(handle);
-    expect(first).toEqual({ currentVersion: 1, appliedVersions: [1] });
-    expect(getSchemaVersion(handle)).toBe(1);
+    expect(first).toEqual({ currentVersion: 2, appliedVersions: [1, 2] });
+    expect(getSchemaVersion(handle)).toBe(2);
 
     // Reopen existing DB at accented/spaced path and verify state persisted
     handle.close();
     const reopened = trackDb(openDatabase(dbPath));
     expect(reopened.journalMode()).toBe('wal');
-    expect(getSchemaVersion(reopened)).toBe(1);
+    expect(getSchemaVersion(reopened)).toBe(2);
   });
 
   test('migration is idempotent and keeps 001_init.sql parity with embedded SQL', () => {
     const fileSql = readFileSync(new URL('./migrations/001_init.sql', import.meta.url), 'utf8');
     expect(MIGRATION_001_SQL.trim()).toBe(fileSql.trim());
+    const fileSql002 = readFileSync(
+      new URL('./migrations/002_projects_recent.sql', import.meta.url),
+      'utf8',
+    );
+    expect(MIGRATION_002_SQL.trim()).toBe(fileSql002.trim());
 
     const root = createTempDir();
     const handle = trackDb(openDatabase(join(root, 'idempotent.db')));
 
     const first = migrate(handle);
-    expect(first).toEqual({ currentVersion: 1, appliedVersions: [1] });
+    expect(first).toEqual({ currentVersion: 2, appliedVersions: [1, 2] });
 
     const beforeRows = handle.db
       .prepare('SELECT version, applied_at FROM schema_migrations ORDER BY version ASC')
       .all() as Array<{ version: number; applied_at: string }>;
-    expect(beforeRows).toHaveLength(1);
+    expect(beforeRows).toHaveLength(2);
 
     const second = migrate(handle);
-    expect(second).toEqual({ currentVersion: 1, appliedVersions: [] });
+    expect(second).toEqual({ currentVersion: 2, appliedVersions: [] });
 
     const afterRows = handle.db
       .prepare('SELECT version, applied_at FROM schema_migrations ORDER BY version ASC')
@@ -421,14 +432,14 @@ describe('sqlite + migrations (D.2)', () => {
       migrate(handle, [
         ...CORE_MIGRATIONS,
         {
-          version: 2,
-          name: '002_broken',
+          version: 3,
+          name: '003_broken',
           sql: 'CREATE TABLE tmp_should_rollback (id TEXT PRIMARY KEY); INVALID SQL SYNTAX;',
         },
       ]),
     ).toThrow();
 
-    expect(getSchemaVersion(handle)).toBe(1);
+    expect(getSchemaVersion(handle)).toBe(2);
     const tmpTable = handle.db
       .prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tmp_should_rollback'",
@@ -450,5 +461,27 @@ describe('sqlite + migrations (D.2)', () => {
     for (const content of dbFiles) {
       expect(content).not.toMatch(/['"]node:sqlite['"]/);
     }
+  });
+  test('migration 002 upgrades an existing 001 database additively and idempotently', () => {
+    const root = createTempDir();
+    const handle = trackDb(openDatabase(join(root, 'upgrade.db')));
+    const only001 = CORE_MIGRATIONS.filter((m) => m.version === 1);
+    expect(migrate(handle, only001)).toEqual({ currentVersion: 1, appliedVersions: [1] });
+    handle.db
+      .prepare(
+        "INSERT INTO projects (id, root_path, name, allowed_providers_json, created_at) VALUES ('p1', 'C:/x', 'x', '[]', '2026-01-01T00:00:00.000Z')",
+      )
+      .run();
+
+    expect(migrate(handle)).toEqual({ currentVersion: 2, appliedVersions: [2] });
+    expect(migrate(handle)).toEqual({ currentVersion: 2, appliedVersions: [] });
+
+    const row = handle.db
+      .prepare("SELECT id, last_opened_at FROM projects WHERE id = 'p1'")
+      .get() as {
+      id: string;
+      last_opened_at: string | null;
+    };
+    expect(row).toEqual({ id: 'p1', last_opened_at: null });
   });
 });

@@ -95,7 +95,7 @@ describe('hs CLI', () => {
     });
   });
 
-  it('runs hs projects add/list/active --json and rejects non-git folders cleanly', async () => {
+  it('runs hs projects add/list/active --json and accepts non-git folders and rejects missing paths cleanly', async () => {
     const { pipeArgs } = await startTestServer();
     const workspace = mkdtempSync(join(tmpdir(), 'hs-cli-ws-'));
     tempDirs.push(workspace);
@@ -133,17 +133,27 @@ describe('hs CLI', () => {
     const listed = JSON.parse(listRes.stdout) as { ok: boolean; projects: Array<{ id: string }> };
     expect(listed.projects.map((p) => p.id)).toEqual([added.project.id]);
 
-    // Non-git folder -> non-zero exit + JSON error with NOT_A_GIT_REPO
+    // Non-git folder is accepted (D-02)
     const nonGit = join(workspace, 'not-a-repo');
     mkdirSync(nonGit, { recursive: true });
-    const badRes = await execCli(['projects', 'add', nonGit, '--json', ...pipeArgs]);
+    const plainRes = await execCli(['projects', 'add', nonGit, '--json', ...pipeArgs]);
+    expect(plainRes.exitCode).toBe(0);
+
+    // Missing path -> non-zero exit + JSON error with E_PATH_NOT_FOUND
+    const badRes = await execCli([
+      'projects',
+      'add',
+      join(workspace, 'missing'),
+      '--json',
+      ...pipeArgs,
+    ]);
     expect(badRes.exitCode).not.toBe(0);
     const badErr = JSON.parse(badRes.stderr) as {
       ok: boolean;
       error: { message: string; data?: { code?: string } };
     };
     expect(badErr.ok).toBe(false);
-    expect(badErr.error.data?.code).toBe('NOT_A_GIT_REPO');
+    expect(badErr.error.data?.code).toBe('E_PATH_NOT_FOUND');
   });
 
   it('runs hs quota --json and returns persisted quota windows', async () => {

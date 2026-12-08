@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -17,7 +17,11 @@ describe('projects/service', () => {
   const tempDirs: string[] = [];
   const dbs: DatabaseHandle[] = [];
 
-  function createService(): { service: ProjectsService; sandboxRoot: string } {
+  function createService(): {
+    service: ProjectsService;
+    sandboxRoot: string;
+    repos: ReturnType<typeof createRepositories>;
+  } {
     const sandboxRoot = mkdtempSync(join(tmpdir(), 'hs-projects-test-'));
     tempDirs.push(sandboxRoot);
     const db = openDatabase(':memory:');
@@ -28,7 +32,7 @@ describe('projects/service', () => {
       projectsRepo: repos.projects,
       settingsRepo: repos.settings,
     });
-    return { service, sandboxRoot };
+    return { service, sandboxRoot, repos };
   }
 
   afterEach(() => {
@@ -43,40 +47,119 @@ describe('projects/service', () => {
     }
   });
 
-  it('rejects directories outside Git and nonexistent paths with NOT_A_GIT_REPO', async () => {
+  it('accepts a folder without Git (D-02) and marks it opened', async () => {
     const { service, sandboxRoot } = createService();
-    const nonGitDir = join(sandboxRoot, 'plain-folder');
-    mkdirSync(nonGitDir, { recursive: true });
+    const plain = join(sandboxRoot, 'Área de Trabalho', 'projeto ç');
+    mkdirSync(plain, { recursive: true });
 
-    await expect(service.add(nonGitDir)).rejects.toMatchObject({
+    const added = await service.add(plain);
+    expect(added.name).toBe('projeto ç');
+    expect(added.lastOpenedAt).toEqual(expect.any(String));
+    expect(service.list()).toHaveLength(1);
+  });
+
+  it('rejects a missing path with E_PATH_NOT_FOUND carrying data.path', async () => {
+    const { service, sandboxRoot } = createService();
+    const missing = join(sandboxRoot, 'missing-folder');
+    await expect(service.add(missing)).rejects.toMatchObject({
       name: 'ProjectServiceError',
-      code: 'NOT_A_GIT_REPO',
+      code: 'E_PATH_NOT_FOUND',
+      data: { path: missing },
     });
+    await expect(service.add('   ')).rejects.toMatchObject({ code: 'E_PATH_NOT_FOUND' });
+  });
 
-    await expect(service.add(join(sandboxRoot, 'missing-folder'))).rejects.toBeInstanceOf(
-      ProjectServiceError,
-    );
-    await expect(service.add(join(sandboxRoot, 'missing-folder'))).rejects.toMatchObject({
-      code: 'NOT_A_GIT_REPO',
+  it('rejects a file with E_NOT_A_DIRECTORY', async () => {
+    const { service, sandboxRoot } = createService();
+    const file = join(sandboxRoot, 'a-file.txt');
+    writeFileSync(file, 'x');
+    await expect(service.add(file)).rejects.toMatchObject({
+      code: 'E_NOT_A_DIRECTORY',
+      data: { path: file },
     });
   });
 
-  it('adds a valid Git repo idempotently, including from a nested subdirectory', async () => {
+  it('rejects duplicates with E_ALREADY_REGISTERED carrying the existing project', async () => {
     const { service, sandboxRoot } = createService();
-    const repoDir = join(sandboxRoot, 'demo-repo');
-    initGitRepo(repoDir);
-    const nestedDir = join(repoDir, 'packages', 'sub');
-    mkdirSync(nestedDir, { recursive: true });
+    const dir = join(sandboxRoot, 'dup');
+    mkdirSync(dir, { recursive: true });
+    const first = await service.add(dir);
 
-    const first = await service.add(repoDir);
-    const second = await service.add(repoDir);
-    const fromNested = await service.add(nestedDir);
-
-    expect(first.id).toBeTruthy();
-    expect(second.id).toBe(first.id);
-    expect(fromNested.id).toBe(first.id);
+    const err = await service.add(dir).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProjectServiceError);
+    expect((err as ProjectServiceError).code).toBe('E_ALREADY_REGISTERED');
+    expect((err as ProjectServiceError).data).toMatchObject({
+      path: expect.any(String),
+      project: { id: first.id },
+    });
+    if (process.platform === 'win32') {
+      await expect(service.add(dir.toUpperCase())).rejects.toMatchObject({
+        code: 'E_ALREADY_REGISTERED',
+      });
+    }
     expect(service.list()).toHaveLength(1);
-    expect(first.name).toBe('demo-repo');
+  });
+
+  it('open updates last_opened_at and sets the active project; unknown id fails', async () => {
+    const { service, sandboxRoot } = createService();
+    const dir = join(sandboxRoot, 'p');
+    mkdirSync(dir, { recursive: true });
+    const project = await service.add(dir, { now: () => '2026-01-01T00:00:00.000Z' });
+    expect(project.lastOpenedAt).toBe('2026-01-01T00:00:00.000Z');
+
+    const opened = service.open(project.id, { now: () => '2026-02-02T00:00:00.000Z' });
+    expect(opened.lastOpenedAt).toBe('2026-02-02T00:00:00.000Z');
+    expect(service.getActive()?.id).toBe(project.id);
+    expect(() => service.open('nope')).toThrowError(ProjectServiceError);
+  });
+
+  it('recent orders by last_opened_at desc, caps at 10 and skips never-opened', async () => {
+    const { service, sandboxRoot } = createService();
+    const ids: string[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      const dir = join(sandboxRoot, `p${i}`);
+      mkdirSync(dir, { recursive: true });
+      const p = await service.add(dir, {
+        now: () => `2026-01-${String(i + 1).padStart(2, '0')}T00:00:00.000Z`,
+      });
+      ids.push(p.id);
+    }
+    const recent = service.recent();
+    expect(recent).toHaveLength(10);
+    expect(recent[0]?.id).toBe(ids[11]);
+    expect(recent[9]?.id).toBe(ids[2]);
+    expect(service.recent(3).map((p) => p.id)).toEqual([ids[11], ids[10], ids[9]]);
+  });
+
+  it('remove deletes only the registration, clears active, never touches files', async () => {
+    const { service, sandboxRoot } = createService();
+    const dir = join(sandboxRoot, 'keep-me');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'file.txt'), 'data');
+    const project = await service.add(dir);
+    service.setActive(project.id);
+
+    service.remove(project.id);
+    expect(service.list()).toHaveLength(0);
+    expect(service.getActive()).toBeNull();
+    expect(existsSync(join(dir, 'file.txt'))).toBe(true);
+    expect(() => service.remove(project.id)).toThrowError(ProjectServiceError);
+  });
+
+  it('remove refuses with E_PROJECT_IN_USE when other records reference the project', async () => {
+    const { service, sandboxRoot, repos } = createService();
+    const dir = join(sandboxRoot, 'used');
+    mkdirSync(dir, { recursive: true });
+    const project = await service.add(dir);
+    repos.projects.appendRoutingPolicy({
+      projectId: project.id,
+      yaml: 'x: 1',
+      yamlSha256: 'abc',
+    });
+    expect(() => service.remove(project.id)).toThrowError(
+      expect.objectContaining({ code: 'E_PROJECT_IN_USE' }),
+    );
+    expect(service.list()).toHaveLength(1);
   });
 
   it('accepts Git repository paths containing spaces and Portuguese accents', async () => {
@@ -89,8 +172,10 @@ describe('projects/service', () => {
     expect(added.rootPath).toContain('Relatórios de planejamento');
     expect(added.rootPath).toContain('Projeto Ação Único');
 
-    const repeated = await service.add(accentedRepo);
-    expect(repeated.id).toBe(added.id);
+    await expect(service.add(accentedRepo)).rejects.toMatchObject({
+      code: 'E_ALREADY_REGISTERED',
+      data: { project: { id: added.id } },
+    });
   });
 
   it('persists active project selection and rejects unknown project IDs', async () => {

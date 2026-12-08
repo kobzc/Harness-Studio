@@ -1,7 +1,8 @@
 import { MIGRATION_001_SQL } from './migrations/001_init.js';
+import { MIGRATION_002_SQL } from './migrations/002_projects_recent.js';
 import type { DatabaseHandle } from './sqlite.js';
 
-export { MIGRATION_001_SQL };
+export { MIGRATION_001_SQL, MIGRATION_002_SQL };
 
 export interface Migration {
   version: number;
@@ -23,6 +24,11 @@ export const CORE_MIGRATIONS: readonly Migration[] = [
     version: 1,
     name: '001_init',
     sql: MIGRATION_001_SQL,
+  },
+  {
+    version: 2,
+    name: '002_projects_recent',
+    sql: MIGRATION_002_SQL,
   },
 ];
 

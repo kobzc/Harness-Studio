@@ -1,4 +1,5 @@
-import { realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, realpath, stat } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import type { Project } from '@hs/protocol';
 import type { ProjectsRepo } from '../db/repos/projects.js';
@@ -9,18 +10,33 @@ import { spawnSafe } from '../proc/run.js';
 
 export const ACTIVE_PROJECT_SETTING_KEY = 'active_project_id';
 
-export type ProjectServiceErrorCode = 'NOT_A_GIT_REPO' | 'PROJECT_NOT_FOUND';
+export type ProjectServiceErrorCode =
+  | 'PROJECT_NOT_FOUND'
+  | 'E_PATH_NOT_FOUND'
+  | 'E_NOT_A_DIRECTORY'
+  | 'E_PERMISSION_DENIED'
+  | 'E_ALREADY_REGISTERED'
+  | 'E_PROJECT_IN_USE';
 
-/** Domain error thrown by `ProjectsService` with a stable machine-readable `code`. */
+/** Domain error thrown by `ProjectsService` with a stable machine-readable `code` and optional `data`. */
 export class ProjectServiceError extends Error {
   readonly code: ProjectServiceErrorCode;
+  readonly data?: Record<string, unknown>;
 
-  constructor(code: ProjectServiceErrorCode, message: string) {
+  constructor(code: ProjectServiceErrorCode, message: string, data?: Record<string, unknown>) {
     super(message);
     this.name = 'ProjectServiceError';
     this.code = code;
+    this.data = data;
   }
 }
+
+export interface ProjectClockOptions {
+  now?: () => string;
+}
+
+const DEFAULT_RECENT_LIMIT = 10;
+const defaultNow = (): string => new Date().toISOString();
 
 export interface ProjectsServiceDeps {
   projectsRepo: ProjectsRepo;
@@ -59,78 +75,136 @@ export class ProjectsService {
     this.env = deps.env ?? process.env;
   }
 
-  async add(rootPath: string): Promise<Project> {
+  async add(rootPath: string, options?: ProjectClockOptions): Promise<Project> {
     const trimmed = rootPath.trim();
     if (trimmed.length === 0) {
-      throw new ProjectServiceError('NOT_A_GIT_REPO', 'NOT_A_GIT_REPO: Project path is empty');
+      throw new ProjectServiceError('E_PATH_NOT_FOUND', 'E_PATH_NOT_FOUND: Project path is empty', {
+        path: rootPath,
+      });
     }
 
     const resolvedInput = resolve(trimmed);
-    let isDir = false;
-    try {
-      const info = await stat(resolvedInput);
-      isDir = info.isDirectory();
-    } catch {
-      isDir = false;
-    }
+    await this.assertReadableDirectory(resolvedInput);
 
-    if (!isDir) {
-      throw new ProjectServiceError(
-        'NOT_A_GIT_REPO',
-        `NOT_A_GIT_REPO: Directory does not exist: ${resolvedInput}`,
-      );
-    }
-
-    const childEnv = buildChildEnv(this.env);
-    let gitCmd: Awaited<ReturnType<typeof resolveCommand>>;
-    try {
-      gitCmd = await resolveCommand('git', childEnv);
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      throw new ProjectServiceError(
-        'NOT_A_GIT_REPO',
-        `NOT_A_GIT_REPO: Unable to resolve git executable (${detail})`,
-      );
-    }
-
-    const child = spawnSafe(
-      gitCmd,
-      ['-c', 'core.quotepath=false', 'rev-parse', '--show-toplevel'],
-      {
-        cwd: resolvedInput,
-        env: childEnv,
-        timeoutMs: 10_000,
-      },
-    );
-    const runResult = await child.result;
-    const rawTopLevel = runResult.stdout.trim();
-
-    if (runResult.code !== 0 || runResult.timedOut || rawTopLevel.length === 0) {
-      throw new ProjectServiceError(
-        'NOT_A_GIT_REPO',
-        `NOT_A_GIT_REPO: Path is not inside a Git repository: ${resolvedInput}`,
-      );
-    }
-
-    const canonicalRoot = await canonicalizePath(rawTopLevel);
-    const existing = this.projectsRepo.getByRootPath(canonicalRoot);
+    const canonicalRoot = await this.resolveProjectRoot(resolvedInput);
+    const existing =
+      this.projectsRepo.getByRootPath(canonicalRoot) ??
+      this.projectsRepo.list().find((project) => samePath(project.rootPath, canonicalRoot));
     if (existing) {
-      return existing;
-    }
-
-    if (process.platform === 'win32') {
-      const caseMatch = this.projectsRepo
-        .list()
-        .find((project) => samePath(project.rootPath, canonicalRoot));
-      if (caseMatch) {
-        return caseMatch;
-      }
+      throw new ProjectServiceError(
+        'E_ALREADY_REGISTERED',
+        `E_ALREADY_REGISTERED: Project is already registered: ${canonicalRoot}`,
+        { path: canonicalRoot, project: existing },
+      );
     }
 
     return this.projectsRepo.add({
       rootPath: canonicalRoot,
       name: basename(canonicalRoot) || canonicalRoot,
+      lastOpenedAt: (options?.now ?? defaultNow)(),
     });
+  }
+
+  /** Marks the project as opened now and makes it the active project. */
+  open(id: string, options?: ProjectClockOptions): Project {
+    this.setActive(id);
+    const opened = this.projectsRepo.markOpened(id, (options?.now ?? defaultNow)());
+    if (!opened) {
+      throw new ProjectServiceError('PROJECT_NOT_FOUND', `Project not found: ${id}`);
+    }
+    return opened;
+  }
+
+  recent(limit = DEFAULT_RECENT_LIMIT): Project[] {
+    const bounded = Math.min(Math.max(Math.trunc(limit), 1), DEFAULT_RECENT_LIMIT);
+    return this.projectsRepo.listRecent(bounded);
+  }
+
+  /**
+   * Removes only the registration row (never touches files). Refused with `E_PROJECT_IN_USE` while
+   * tasks, runs, routing policies, verification runs or drafts still reference the project, so user
+   * data is never cascade-deleted silently.
+   */
+  remove(id: string): void {
+    const project = this.projectsRepo.getById(id);
+    if (!project) {
+      throw new ProjectServiceError('PROJECT_NOT_FOUND', `Project not found: ${id}`);
+    }
+    if (this.projectsRepo.hasReferences(id)) {
+      throw new ProjectServiceError(
+        'E_PROJECT_IN_USE',
+        `E_PROJECT_IN_USE: Project has recorded data and cannot be removed: ${project.rootPath}`,
+        { path: project.rootPath, project },
+      );
+    }
+    this.projectsRepo.remove(id);
+    const activeId = this.settingsRepo.get<unknown>(ACTIVE_PROJECT_SETTING_KEY);
+    if (activeId === id) {
+      this.settingsRepo.delete(ACTIVE_PROJECT_SETTING_KEY);
+    }
+  }
+
+  private async assertReadableDirectory(resolvedInput: string): Promise<void> {
+    try {
+      const info = await stat(resolvedInput);
+      if (!info.isDirectory()) {
+        throw new ProjectServiceError(
+          'E_NOT_A_DIRECTORY',
+          `E_NOT_A_DIRECTORY: Path is not a directory: ${resolvedInput}`,
+          { path: resolvedInput },
+        );
+      }
+      await access(resolvedInput, constants.R_OK);
+    } catch (err) {
+      if (err instanceof ProjectServiceError) {
+        throw err;
+      }
+      const errno = (err as NodeJS.ErrnoException).code;
+      const data = { path: resolvedInput };
+      if (errno === 'ENOENT') {
+        throw new ProjectServiceError(
+          'E_PATH_NOT_FOUND',
+          `E_PATH_NOT_FOUND: Path does not exist: ${resolvedInput}`,
+          data,
+        );
+      }
+      if (errno === 'ENOTDIR') {
+        throw new ProjectServiceError(
+          'E_NOT_A_DIRECTORY',
+          `E_NOT_A_DIRECTORY: Path is not a directory: ${resolvedInput}`,
+          data,
+        );
+      }
+      if (errno === 'EACCES' || errno === 'EPERM') {
+        throw new ProjectServiceError(
+          'E_PERMISSION_DENIED',
+          `E_PERMISSION_DENIED: Permission denied: ${resolvedInput}`,
+          data,
+        );
+      }
+      throw err;
+    }
+  }
+
+  /** Git top-level when the folder is inside a repository, otherwise the folder itself (D-02). */
+  private async resolveProjectRoot(resolvedInput: string): Promise<string> {
+    const childEnv = buildChildEnv(this.env);
+    try {
+      const gitCmd = await resolveCommand('git', childEnv);
+      const child = spawnSafe(
+        gitCmd,
+        ['-c', 'core.quotepath=false', 'rev-parse', '--show-toplevel'],
+        { cwd: resolvedInput, env: childEnv, timeoutMs: 10_000 },
+      );
+      const runResult = await child.result;
+      const rawTopLevel = runResult.stdout.trim();
+      if (runResult.code === 0 && !runResult.timedOut && rawTopLevel.length > 0) {
+        return await canonicalizePath(rawTopLevel);
+      }
+    } catch {
+      // git unavailable: fall back to the plain folder.
+    }
+    return canonicalizePath(resolvedInput);
   }
 
   list(): Project[] {

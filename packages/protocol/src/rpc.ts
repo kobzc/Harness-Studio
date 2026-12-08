@@ -10,6 +10,8 @@ export interface Project {
   name: string;
   allowedProviders: ProviderId[];
   createdAt: string;
+  /** ISO timestamp of the last time the project was added or opened; null if never opened. */
+  lastOpenedAt?: string | null;
 }
 
 export interface CapabilityRow extends Capability {
@@ -193,6 +195,18 @@ export interface RpcMethods {
     result: Project[];
   };
   'projects.setActive': {
+    params: { id: string };
+    result: Record<string, never>;
+  };
+  'projects.open': {
+    params: { id: string };
+    result: Project;
+  };
+  'projects.recent': {
+    params: { limit?: number };
+    result: Project[];
+  };
+  'projects.remove': {
     params: { id: string };
     result: Record<string, never>;
   };

@@ -12,6 +12,8 @@ use tauri::{Emitter, Manager, RunEvent};
 
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let handle = app.handle().clone();
             let handle_for_notifications = handle.clone();
