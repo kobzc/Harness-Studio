@@ -57,7 +57,9 @@ export async function runCoreMain(options: CoreMainOptions = {}): Promise<RpcSer
     dataDir: options.dataDir,
     pipePath: options.pipePath,
     tokenPath: options.tokenPath,
-    readers,
+    // Packaged QA can exercise the normal shell/core path without launching provider CLIs.
+    readers:
+      readers ?? (process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS === '1' ? {} : undefined),
     pollIntervalMs,
     log: writeErr,
   });

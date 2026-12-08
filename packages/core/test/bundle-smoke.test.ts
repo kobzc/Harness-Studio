@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
@@ -39,15 +39,23 @@ describe('bundled @hs/core daemon smoke test', () => {
     tempDirs.push(dataDir);
     const pipePath = createPipePath();
 
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', bundleEntry], {
-      cwd: pkgRoot,
-      env: {
-        ...process.env,
-        HARNESS_STUDIO_DATA_DIR: dataDir,
-        HARNESS_STUDIO_PIPE: pipePath,
+    // Import the production bundle and use its composition seam, so even a regression
+    // in a runtime environment flag cannot accidentally start a real provider command.
+    const launcher = `import { runCoreMain } from ${JSON.stringify(pathToFileURL(bundleEntry).href)};
+await runCoreMain({ readers: {} });`;
+    const child = spawn(
+      process.execPath,
+      ['--disable-warning=ExperimentalWarning', '--input-type=module', '--eval', launcher],
+      {
+        cwd: pkgRoot,
+        env: {
+          ...process.env,
+          HARNESS_STUDIO_DATA_DIR: dataDir,
+          HARNESS_STUDIO_PIPE: pipePath,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
       },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    );
 
     let stdout = '';
     let stderr = '';
@@ -94,7 +102,7 @@ describe('bundled @hs/core daemon smoke test', () => {
       expect(token).toMatch(/^[0-9a-f]{64}$/);
 
       const pingResult = await new Promise<Record<string, unknown>>((resolvePing, rejectPing) => {
-        const sock = connect(pipePath);
+        const sock = connect({ path: pipePath, signal: AbortSignal.timeout(10_000) });
         let buf = '';
         let step = 0;
 
@@ -141,8 +149,7 @@ describe('bundled @hs/core daemon smoke test', () => {
 
       expect(pingResult.result).toEqual({ ok: true });
     } finally {
-      if (!child.killed && child.exitCode === null) {
-        child.kill('SIGTERM');
+      if (child.exitCode === null && child.signalCode === null) {
         await new Promise<void>((resolveExit) => {
           const killTimer = setTimeout(() => {
             child.kill('SIGKILL');
@@ -152,6 +159,7 @@ describe('bundled @hs/core daemon smoke test', () => {
             clearTimeout(killTimer);
             resolveExit();
           });
+          child.kill('SIGTERM');
         });
       }
     }
