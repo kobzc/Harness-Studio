@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 
 export const CORE_PROTOCOL_VERSION = 1 as const;
@@ -17,6 +18,28 @@ export type CoreHelloParams = z.infer<typeof CoreHelloParamsSchema>;
 /** Generates a cryptographically random 32-byte hex authentication token (64 hex chars). */
 export function generateAuthToken(): string {
   return randomBytes(AUTH_TOKEN_BYTE_LENGTH).toString('hex');
+}
+
+/**
+ * Uses SQLite's process-level file lock for the token path, even when callers
+ * choose different pipes. The empty lock database stays on disk so all processes
+ * lock the same file; the OS releases the lock even after an abrupt exit.
+ */
+export function acquireTokenOwnership(tokenPath: string): () => void {
+  mkdirSync(dirname(tokenPath), { recursive: true });
+  const lock = new DatabaseSync(`${tokenPath}.owner`, { timeout: 0 });
+  try {
+    lock.exec('BEGIN IMMEDIATE');
+  } catch (error) {
+    lock.close();
+    if (error instanceof Error && 'errcode' in error && error.errcode === 5) {
+      throw Object.assign(new Error('Core token already has an active owner'), {
+        code: 'EADDRINUSE',
+      });
+    }
+    throw error;
+  }
+  return () => lock.close();
 }
 
 /** Writes the core authentication token atomically via sibling temp file + rename. */

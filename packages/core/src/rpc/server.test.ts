@@ -213,6 +213,51 @@ describe('rpc/server', () => {
     expect(existsSync(server.tokenPath)).toBe(false);
   });
 
+  it.each(['same pipe', 'different pipe'])(
+    'preserves the active token and allows reconnect and restart when a second core requests the %s',
+    async (mode) => {
+      const { server, dataDir } = await createTestServer();
+      const otherPipe = mode === 'same pipe' ? server.pipePath : createUniquePipePath();
+      let duplicate: RpcServerHandle | undefined;
+      try {
+        await expect(
+          startServer({ dataDir, pipePath: otherPipe }).then((value) => {
+            duplicate = value;
+          }),
+        ).rejects.toMatchObject({ code: 'EADDRINUSE' });
+        expect(existsSync(server.tokenPath)).toBe(true);
+        expect(readFileSync(server.tokenPath, 'utf8').trim() === server.token).toBe(true);
+
+        async function verifyConnection(active: RpcServerHandle) {
+          const client = await connectRawClient(active.pipePath);
+          clients.push(client);
+          client.sendJson({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'core.hello',
+            params: {
+              token: readFileSync(active.tokenPath, 'utf8').trim(),
+              client: 'reconnect',
+              protocolVersion: 1,
+            },
+          });
+          expect((await client.nextMessage()).result).toMatchObject({
+            coreVersion: active.coreVersion,
+          });
+          await client.close();
+        }
+
+        await verifyConnection(server);
+        await server.close();
+        const restarted = await startServer({ dataDir, pipePath: server.pipePath });
+        servers.push(restarted);
+        await verifyConnection(restarted);
+      } finally {
+        await duplicate?.close();
+      }
+    },
+  );
+
   it('on close, never removes a token file that another core has since written (QA-A orphan shutdown)', async () => {
     const { server } = await createTestServer();
     const newerToken = 'f'.repeat(64);

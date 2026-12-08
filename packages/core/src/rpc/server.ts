@@ -1,4 +1,3 @@
-import { rmSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import {
   type JsonRpcId,
@@ -17,6 +16,7 @@ import { ScriptRunner } from '../scripts-registry/runner.js';
 import { TasksService } from '../tasks/service.js';
 import type { QuotaScheduler } from '../telemetry/quota/scheduler.js';
 import {
+  acquireTokenOwnership,
   CORE_PROTOCOL_VERSION,
   CoreHelloParamsSchema,
   generateAuthToken,
@@ -125,10 +125,6 @@ function sendSuccessResponse(socket: Socket, id: JsonRpcId, result: unknown): vo
 }
 
 function listenOnPipe(server: Server, pipePath: string): Promise<void> {
-  if (process.platform !== 'win32') {
-    rmSync(pipePath, { force: true });
-  }
-
   return new Promise<void>((resolve, reject) => {
     const onError = (err: Error): void => {
       server.off('listening', onListening);
@@ -241,10 +237,6 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   const coreVersion = options.coreVersion ?? CORE_VERSION;
   const maxLineBytes = options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES;
   const token = options.token ?? generateAuthToken();
-  const ownsTokenFile = true;
-
-  writeTokenFile(paths.tokenPath, token);
-
   const server = createServer();
 
   const reportError = (err: unknown): void => {
@@ -466,12 +458,19 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     reportError(err);
   });
 
+  // The pipe must be ours before any token can be published. The token lock also
+  // covers custom configurations that point different pipes at the same file.
+  let releaseToken: (() => void) | undefined;
+  const closeListener = () => new Promise<void>((resolve) => server.close(() => resolve()));
   try {
     await listenOnPipe(server, paths.pipePath);
+    releaseToken = acquireTokenOwnership(paths.tokenPath);
+    writeTokenFile(paths.tokenPath, token);
   } catch (err) {
-    if (ownsTokenFile) {
-      removeTokenFileIfOwned(paths.tokenPath, token);
+    if (server.listening) {
+      await closeListener();
     }
+    releaseToken?.();
     if (ownsDb) {
       db.close();
     }
@@ -527,20 +526,14 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       }
       clients.clear();
 
-      await new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve();
-        });
-      });
-
-      if (ownsTokenFile) {
+      try {
         removeTokenFileIfOwned(paths.tokenPath, token);
-      }
-      if (process.platform !== 'win32') {
-        rmSync(paths.pipePath, { force: true });
-      }
-      if (ownsDb) {
-        db.close();
+      } finally {
+        await closeListener();
+        releaseToken?.();
+        if (ownsDb) {
+          db.close();
+        }
       }
     },
   };
