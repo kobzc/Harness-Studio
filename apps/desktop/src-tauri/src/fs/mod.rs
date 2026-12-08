@@ -1,7 +1,9 @@
 pub mod index;
 pub mod read;
+pub mod roots;
 pub mod search;
 pub mod watch;
+pub mod write;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -10,9 +12,11 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
 pub use index::{build_file_index, FileIndex};
-pub use read::{read_scoped_file, DEFAULT_MAX_READ_BYTES, MAX_READ_BYTES_CEILING};
+pub use read::{read_scoped_file, sha256_hex, DEFAULT_MAX_READ_BYTES, MAX_READ_BYTES_CEILING};
+pub use roots::RegisteredRoots;
 pub use search::{search_files, DEFAULT_SEARCH_LIMIT};
 pub use watch::{ProjectWatcher, DEBOUNCE_MS};
+pub use write::{write_scoped_file, MAX_WRITE_BYTES};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +42,19 @@ pub struct ReadFileResult {
     pub content: Option<String>,
     pub binary: bool,
     pub truncated: bool,
+    /// The file is not valid UTF-8; `content` was decoded lossily and must not be saved back.
+    pub lossy: bool,
+    pub size_bytes: u64,
+    /// Lowercase hex SHA-256 of the whole file on disk (`None` above `MAX_READ_BYTES_CEILING`).
+    pub hash: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteFileResult {
+    pub path: String,
+    /// Lowercase hex SHA-256 of the bytes now on disk.
+    pub hash: String,
     pub size_bytes: u64,
 }
 
@@ -52,6 +69,18 @@ pub struct FsChangeEvent {
 pub enum FsError {
     #[error("path escapes project root: {0}")]
     PathEscapes(String),
+    #[error("root is not a registered project: {0}")]
+    NotRegistered(String),
+    #[error("reserved name in path: {0}")]
+    ReservedName(String),
+    #[error("invalid name in path: {0}")]
+    InvalidName(String),
+    #[error("file is larger than {limit} bytes: {path}")]
+    TooLarge { path: String, limit: usize },
+    #[error("file changed on disk since it was read: {0}")]
+    Conflict(String),
+    #[error("file already exists: {0}")]
+    Exists(String),
     #[error("path not found: {0}")]
     NotFound(String),
     #[error("path is a directory, not a file: {0}")]
@@ -62,6 +91,49 @@ pub enum FsError {
     Watch(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// Error payload every `fs_*` command hands to the webview (ADR-0022 §5: code + params).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FsCommandError {
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl FsCommandError {
+    pub fn io(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_IO".to_string(),
+            path: None,
+            detail: Some(detail.into()),
+        }
+    }
+}
+
+impl From<FsError> for FsCommandError {
+    fn from(err: FsError) -> Self {
+        let detail = Some(err.to_string());
+        let (code, path) = match err {
+            FsError::PathEscapes(path) => ("E_PATH_ESCAPES", Some(path)),
+            FsError::NotRegistered(path) => ("E_NOT_REGISTERED", Some(path)),
+            FsError::ReservedName(path) => ("E_RESERVED_NAME", Some(path)),
+            FsError::InvalidName(path) => ("E_INVALID_NAME", Some(path)),
+            FsError::TooLarge { path, .. } => ("E_TOO_LARGE", Some(path)),
+            FsError::Conflict(path) => ("E_CONFLICT", Some(path)),
+            FsError::Exists(path) => ("E_EXISTS", Some(path)),
+            FsError::NotFound(path) | FsError::InvalidRoot(path) => ("E_NOT_FOUND", Some(path)),
+            FsError::IsDirectory(path) => ("E_IS_DIRECTORY", Some(path)),
+            FsError::Watch(_) | FsError::Io(_) => ("E_IO", None),
+        };
+        Self {
+            code: code.to_string(),
+            path: path.filter(|p| !p.is_empty()),
+            detail,
+        }
+    }
 }
 
 struct ActiveWatcher {
@@ -80,11 +152,17 @@ struct WatcherSlot {
 pub struct FsState {
     indexes: Arc<Mutex<HashMap<PathBuf, Arc<FileIndex>>>>,
     watcher_slot: Arc<Mutex<WatcherSlot>>,
+    registered_roots: Arc<RegisteredRoots>,
 }
 
 impl FsState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Canonical roots of the registered projects (cached `projects.list`).
+    pub fn registered_roots(&self) -> &RegisteredRoots {
+        &self.registered_roots
     }
 
     pub fn get_or_build_index(&self, root: &Path) -> Result<Arc<FileIndex>, FsError> {
@@ -232,6 +310,53 @@ mod tests {
     use std::thread;
     use std::time::Duration;
     use tempfile::TempDir;
+
+    #[test]
+    fn fs_errors_serialize_as_code_path_and_detail() {
+        let conflict = serde_json::to_value(FsCommandError::from(FsError::Conflict(
+            "docs/a.md".to_string(),
+        )))
+        .unwrap();
+        assert_eq!(
+            conflict,
+            serde_json::json!({
+                "code": "E_CONFLICT",
+                "path": "docs/a.md",
+                "detail": "file changed on disk since it was read: docs/a.md"
+            })
+        );
+
+        let cases = [
+            (FsError::PathEscapes("../x".into()), "E_PATH_ESCAPES"),
+            (FsError::NotRegistered("C:/x".into()), "E_NOT_REGISTERED"),
+            (FsError::ReservedName("CON".into()), "E_RESERVED_NAME"),
+            (FsError::InvalidName("a:b".into()), "E_INVALID_NAME"),
+            (
+                FsError::TooLarge {
+                    path: "big".into(),
+                    limit: MAX_WRITE_BYTES,
+                },
+                "E_TOO_LARGE",
+            ),
+            (FsError::Exists("a".into()), "E_EXISTS"),
+            (FsError::NotFound("a".into()), "E_NOT_FOUND"),
+            (FsError::InvalidRoot("C:/gone".into()), "E_NOT_FOUND"),
+            (FsError::IsDirectory("dir".into()), "E_IS_DIRECTORY"),
+            (FsError::Io(std::io::Error::other("disk full")), "E_IO"),
+        ];
+        for (err, code) in cases {
+            assert_eq!(FsCommandError::from(err).code, code);
+        }
+
+        let io = serde_json::to_value(FsCommandError::from(FsError::Io(std::io::Error::other(
+            "disk full",
+        ))))
+        .unwrap();
+        assert_eq!(
+            io,
+            serde_json::json!({ "code": "E_IO", "detail": "io error: disk full" })
+        );
+    }
 
     #[test]
     fn fs_state_watches_refreshes_cached_index_and_shuts_down_cleanly() {

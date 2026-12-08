@@ -38,6 +38,7 @@ pub fn run() {
             commands::fs_list_files,
             commands::fs_search_files,
             commands::fs_read_file,
+            commands::fs_write_file,
             commands::fs_watch_project
         ])
         .build(tauri::generate_context!())
