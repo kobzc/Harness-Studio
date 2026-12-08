@@ -148,7 +148,8 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
     render(<ChatCentral />);
 
     const input = screen.getByPlaceholderText(/Pergunte sobre cotas, mudanças, verificação/i);
-    await user.type(input, 'explique física quântica{enter}');
+    await user.type(input, 'explique física quântica');
+    await user.keyboard('{Control>}{Enter}{/Control}');
 
     expect(await screen.findByText('Consulta fora da Camada 0 (0 tokens)')).toBeInTheDocument();
     expect(screen.getByText('chat.l0.intents')).toBeInTheDocument();

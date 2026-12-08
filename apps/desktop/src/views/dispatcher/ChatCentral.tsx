@@ -1,10 +1,13 @@
 import type { ChatAnswer } from '@hs/protocol';
-import { MessageSquare, Send, ShieldCheck, Trash2 } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { MessageSquare, ShieldCheck, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { coreCall } from '../../lib/core';
+import { useLayoutStore } from '../../store/layout';
 import { useUiStore } from '../../store/ui';
 import { AnswerCard } from './AnswerCard';
+import { Composer } from './Composer';
+import { OrchestratorPanel } from './OrchestratorPanel';
 import { QuickChips } from './QuickChips';
 
 interface ChatTurn {
@@ -24,6 +27,8 @@ function nextTurnId(): string {
 export function ChatCentral() {
   const activeProjectId = useUiStore((s) => s.activeProjectId);
   const { t, locale } = useT();
+  const mode = useLayoutStore((s) => s.dispatcherMode);
+  const setMode = useLayoutStore((s) => s.setDispatcherMode);
 
   const [input, setInput] = useState('');
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -87,8 +92,7 @@ export function ChatCentral() {
     }
   };
 
-  const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleSend = () => {
     const text = input.trim();
     if (!activeProjectId || text.length === 0 || inFlightRef.current) {
       return;
@@ -102,7 +106,7 @@ export function ChatCentral() {
   };
 
   return (
-    <section className="mx-auto flex h-full max-w-5xl flex-col gap-5 p-6">
+    <section className="@container mx-auto flex h-full max-w-5xl flex-col gap-4 p-4">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -135,7 +139,8 @@ export function ChatCentral() {
         </div>
       ) : (
         <>
-          <QuickChips disabled={isSubmitting} onSelect={handleChipSelect} />
+          {mode === 'zero' && <QuickChips disabled={isSubmitting} onSelect={handleChipSelect} />}
+          {mode === 'orchestrator' && <OrchestratorPanel />}
 
           <div className="flex-1 space-y-4 overflow-y-auto pr-1">
             {turns.length === 0 ? (
@@ -165,7 +170,7 @@ export function ChatCentral() {
                   ) : turn.answer ? (
                     <AnswerCard
                       answer={turn.answer}
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || mode !== 'zero'}
                       onAskSuggestion={handleChipSelect}
                     />
                   ) : null}
@@ -174,28 +179,14 @@ export function ChatCentral() {
             )}
           </div>
 
-          <form
-            onSubmit={handleFormSubmit}
-            className="flex items-center gap-2 rounded-xl border border-line bg-panel/80 p-2"
-          >
-            <input
-              type="text"
-              value={input}
-              disabled={isSubmitting}
-              onChange={(event) => setInput(event.target.value)}
-              placeholder={t('chat.inputPlaceholder')}
-              aria-label={t('chat.inputPlaceholder')}
-              className="flex-1 bg-transparent px-3 py-2 text-sm text-fg placeholder:text-subtle focus:outline-none disabled:opacity-50"
-            />
-            <button
-              type="submit"
-              disabled={isSubmitting || input.trim().length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Send className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{isSubmitting ? t('chat.submitting') : t('chat.submit')}</span>
-            </button>
-          </form>
+          <Composer
+            mode={mode}
+            onModeChange={setMode}
+            draft={input}
+            onDraftChange={setInput}
+            onSend={handleSend}
+            busy={isSubmitting}
+          />
         </>
       )}
     </section>
