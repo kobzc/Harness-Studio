@@ -10,6 +10,7 @@ import { useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
 import { fileTab } from '../views/explorer/tabs';
 import {
+  deferred,
   type FakeFs,
   installFakeCore,
   installFakeFs,
@@ -76,9 +77,9 @@ describe('app close guard (I1)', () => {
   let log: string[];
   let fs: FakeFs;
 
-  async function renderShell(files: Record<string, string> = { 'src/a.ts': 'one\n' }) {
+  async function renderShell(beforeWrite?: () => Promise<void>) {
     log = [];
-    fs = installFakeFs({ [PROJECT_A.rootPath]: files });
+    fs = installFakeFs({ [PROJECT_A.rootPath]: { 'src/a.ts': 'one\n' } }, beforeWrite);
     const core = installFakeCore({
       settings: { active_project_id: PROJECT_A.id },
       handlers: {
@@ -175,6 +176,27 @@ describe('app close guard (I1)', () => {
     ).toBeInTheDocument();
     expect(win.destroy).not.toHaveBeenCalled();
     expect(fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.content).toBe('theirs\n');
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
+  });
+
+  it('cancels app close while Save All is in flight, even when the saved buffer becomes clean', async () => {
+    const write = deferred<void>();
+    const { win } = await renderShell(() => write.promise);
+    act(() => useLayoutStore.getState().openTab(fileTab('src/a.ts')));
+    const view = await editorOf('file:src/a.ts');
+    type(view, 'mine\n');
+    await win.requestClose();
+    const dialog = screen.getByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }));
+    expect(fs.calls('fs_write_file')).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect.soft(screen.queryByRole('alertdialog')).toBeNull();
+    await act(async () => write.resolve());
+    expect(win.destroy).not.toHaveBeenCalled();
+    expect(view.state.doc.toString()).toBe('one\nmine\n');
+    expect(fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.content).toBe('one\nmine\n');
   });
 
   it('counts dirty buffers of every project root, not only the active one', async () => {

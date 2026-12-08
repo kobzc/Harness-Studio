@@ -59,7 +59,7 @@ export function EditorArea({ preferencesLoaded }: { preferencesLoaded: boolean }
                 className="absolute inset-0 overflow-auto"
               >
                 <ErrorBoundary>
-                  <TabContent tab={tab} />
+                  <TabContent tab={tab} active={!showWelcome && tab.id === activeTabId} />
                 </ErrorBoundary>
               </div>
             ))}

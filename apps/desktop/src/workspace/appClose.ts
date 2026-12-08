@@ -40,22 +40,17 @@ export function dirtyBuffers(): Array<{ key: string; buffer: FileBuffer }> {
 
 /** `onCloseRequested` handler: keeps the window open while anything is unsaved. */
 export async function handleCloseRequested(event: { preventDefault(): void }): Promise<void> {
+  if (!useEditorBuffers.getState().appClose && dirtyBuffers().length === 0) {
+    await flushBeforeExit();
+  }
   const store = useEditorBuffers.getState();
-  if (store.appClose !== null || dirtyBuffers().length > 0) {
+  if (store.appClose || dirtyBuffers().length > 0) {
     event.preventDefault();
-    if (store.appClose === null) {
+    if (!store.appClose) {
+      store.setPendingClose(null);
       store.setAppClose({ saveFailed: false, saving: false });
     }
-    return;
   }
-  await flushBeforeExit();
-}
-
-async function exitNow(): Promise<void> {
-  await flushBeforeExit();
-  const transport = getAppWindowTransport();
-  useEditorBuffers.getState().setAppClose(null);
-  await transport?.destroy();
 }
 
 export type AppCloseChoice = 'save' | 'discard' | 'cancel';
@@ -64,21 +59,39 @@ export type AppCloseChoice = 'save' | 'discard' | 'cancel';
 export async function resolveAppClose(choice: AppCloseChoice): Promise<void> {
   const store = useEditorBuffers.getState();
   const pending = store.appClose;
-  if (!pending || pending.saving) {
+  if (!pending) {
     return;
   }
   if (choice === 'cancel') {
     store.setAppClose(null);
     return;
   }
+  if (pending.saving) {
+    return;
+  }
+  const attempt = { saveFailed: false, saving: true };
+  store.setAppClose(attempt);
+  const isCurrent = () => useEditorBuffers.getState().appClose === attempt;
   if (choice === 'save') {
-    store.setAppClose({ saveFailed: false, saving: true });
     const outcomes = await Promise.all(dirtyBuffers().map(({ key }) => saveBuffer(key)));
+    if (!isCurrent()) {
+      return;
+    }
     if (outcomes.some((outcome) => outcome !== 'saved') || dirtyBuffers().length > 0) {
-      // A conflict or write error stays visible in its tab, which keeps its edits.
-      useEditorBuffers.getState().setAppClose({ saveFailed: true, saving: false });
+      store.setAppClose({ saveFailed: true, saving: false });
       return;
     }
   }
-  await exitNow();
+  await flushBeforeExit();
+  if (!isCurrent()) {
+    return;
+  }
+  if (choice === 'save' && dirtyBuffers().length > 0) {
+    store.setAppClose({ saveFailed: true, saving: false });
+    return;
+  }
+  await getAppWindowTransport()?.destroy();
+  if (isCurrent()) {
+    store.setAppClose(null);
+  }
 }

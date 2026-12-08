@@ -15,7 +15,9 @@ import { defaultLayout, useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
 import { FileTab } from '../views/explorer/FileTab';
 import { fileTab } from '../views/explorer/tabs';
+import { requestCloseTab, resolvePendingClose } from './closeTab';
 import {
+  deferred,
   installFakeCore,
   installFakeFs,
   PROJECT_A,
@@ -97,6 +99,53 @@ describe('project isolation for file editing', () => {
     expect(isDirty(useEditorBuffers.getState().buffers[KEY_A])).toBe(true);
   });
 
+  it('keeps the tab and its newer text when the close save only wrote the earlier edit', async () => {
+    const write = deferred<void>();
+    const fs = installFakeFs({ [PROJECT_A.rootPath]: { [PATH]: A } }, () => write.promise);
+    select(PROJECT_A.id);
+    const layout = defaultLayout();
+    layout.editor = { tabs: [...layout.editor.tabs, tab], activeTabId: tab.id };
+    useLayoutStore.getState().applyLayout(layout, PROJECT_A.id);
+    await openBuffer(PROJECT_A.rootPath, PATH);
+    setBufferContent(KEY_A, `${A}// before saving\n`);
+    requestCloseTab(tab.id, PROJECT_A.rootPath);
+    const closing = resolvePendingClose('save');
+    expect(fs.calls('fs_write_file')).toHaveLength(1);
+    setBufferContent(KEY_A, `${A}// before saving\n// edited during save\n`);
+    write.resolve();
+    await closing;
+
+    expect(fs.files.get(PROJECT_A.rootPath)?.get(PATH)?.content).toBe(`${A}// before saving\n`);
+    expect.soft(useLayoutStore.getState().editor.activeTabId).toBe(tab.id);
+    expect(useEditorBuffers.getState().buffers[KEY_A]?.content).toBe(
+      `${A}// before saving\n// edited during save\n`,
+    );
+  });
+
+  it('never closes the new project’s same-path tab when the previous project finishes saving', async () => {
+    const write = deferred<void>();
+    const fs = installFakeFs({ [PROJECT_A.rootPath]: { [PATH]: A } }, () => write.promise);
+    const layout = defaultLayout();
+    layout.editor = { tabs: [...layout.editor.tabs, tab], activeTabId: tab.id };
+    select(PROJECT_A.id);
+    useLayoutStore.getState().applyLayout(layout, PROJECT_A.id);
+    await openBuffer(PROJECT_A.rootPath, PATH);
+    setBufferContent(KEY_A, `${A}// save in A\n`);
+    requestCloseTab(tab.id, PROJECT_A.rootPath);
+    const closing = resolvePendingClose('save');
+
+    select(PROJECT_B.id);
+    useLayoutStore.getState().applyLayout(layout, PROJECT_B.id);
+    write.resolve();
+    await closing;
+
+    expect(useLayoutStore.getState().editor.activeTabId).toBe(tab.id);
+    expect(useEditorBuffers.getState().buffers[KEY_A]?.base).toBe(`${A}// save in A\n`);
+    expect(fs.calls('fs_write_file')).toEqual([
+      expect.objectContaining({ rootPath: PROJECT_A.rootPath, relPath: PATH }),
+    ]);
+  });
+
   it('keeps the old tabs and Ctrl+S away from the new root while its layout loads', async () => {
     const fs = installFiles();
     const first = defaultLayout();
@@ -132,7 +181,7 @@ describe('project isolation for file editing', () => {
       expect.objectContaining({ rootPath: PROJECT_B.rootPath, relPath: 'only-a.ts' }),
     );
 
-    setBufferContent(KEY_B, B);
+    act(() => setBufferContent(KEY_B, B));
     await act(async () => resolveLayout(second));
     await waitFor(() => expect(editor().state.doc.toString()).toBe(B), { timeout: 4000 });
     append('// save in B\n');

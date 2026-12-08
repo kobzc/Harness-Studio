@@ -52,6 +52,14 @@ export function installFakeNative(picked: string | null): FakeNative {
   return { pickFolder };
 }
 
+export function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 export type RpcHandler = (params: Record<string, unknown>) => unknown;
 
 export interface FakeCoreOptions {
@@ -171,7 +179,10 @@ export interface FakeFs {
  * Fake Rust fs commands over in-memory projects (no Tauri): list, read (with hashes), write
  * (hash check: `E_CONFLICT` / `E_EXISTS`, like `fs_write_file`), watch and `fs://changed`.
  */
-export function installFakeFs(initial: Record<string, Record<string, string>>): FakeFs {
+export function installFakeFs(
+  initial: Record<string, Record<string, string>>,
+  beforeWrite?: () => Promise<void>,
+): FakeFs {
   let counter = 0;
   const nextHash = () => {
     counter += 1;
@@ -235,6 +246,9 @@ export function installFakeFs(initial: Record<string, Record<string, string>>): 
         }
         if (expected !== null && file?.hash !== expected) {
           throw { code: 'E_CONFLICT', path: relPath, detail: 'changed on disk' };
+        }
+        if (beforeWrite) {
+          await beforeWrite();
         }
         const hash = nextHash();
         project.set(relPath, { content: String(args.content), hash });

@@ -16,7 +16,7 @@ function EditorLoading() {
 }
 
 /** Content of a non-Dispatcher tab (the Dispatcher tab only hosts the portal slot). */
-export function TabContent({ tab }: { tab: TabRef }) {
+export function TabContent({ tab, active }: { tab: TabRef; active: boolean }) {
   switch (tab.kind) {
     case 'routing':
       return <RoutingView />;
@@ -29,7 +29,7 @@ export function TabContent({ tab }: { tab: TabRef }) {
     case 'file':
       return (
         <Suspense fallback={<EditorLoading />}>
-          <FileTab tab={tab} />
+          <FileTab tab={tab} active={active} />
         </Suspense>
       );
     case 'diff':

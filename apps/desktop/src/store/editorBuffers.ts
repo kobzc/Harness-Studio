@@ -40,6 +40,8 @@ export interface FileBuffer {
 export interface PendingClose {
   tabId: string;
   key: string;
+  projectId: string | null;
+  saving: boolean;
 }
 
 /** The app window asked to close while buffers were dirty (I1). */

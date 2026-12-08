@@ -15,6 +15,7 @@ import {
   useEditorBuffers,
 } from '../../store/editorBuffers';
 import type { TabRef } from '../../store/layout';
+import { useUiStore } from '../../store/ui';
 import { DiskCompare } from './DiskCompare';
 import { FileViewer } from './FileViewer';
 import { fsErrorText } from './fsErrorText';
@@ -23,7 +24,7 @@ const BANNER_BUTTON =
   'rounded-md border border-line-strong bg-surface px-2 py-0.5 text-xs font-medium text-fg hover:bg-hover';
 
 /** A `file` tab: the editor over the project file's buffer (ADR-0017). */
-export function FileTab({ tab }: { tab: TabRef }) {
+export function FileTab({ tab, active = true }: { tab: TabRef; active?: boolean }) {
   const { t } = useT();
   const project = useActiveProject();
   const rootPath = project?.rootPath ?? null;
@@ -35,13 +36,30 @@ export function FileTab({ tab }: { tab: TabRef }) {
       </div>
     );
   }
-  return <ProjectFileTab key={bufferKey(rootPath, path)} rootPath={rootPath} path={path} />;
+  return (
+    <ProjectFileTab
+      key={bufferKey(rootPath, path)}
+      rootPath={rootPath}
+      path={path}
+      active={active}
+    />
+  );
 }
 
-function ProjectFileTab({ rootPath, path }: { rootPath: string; path: string }) {
+function ProjectFileTab({
+  rootPath,
+  path,
+  active,
+}: {
+  rootPath: string;
+  path: string;
+  active: boolean;
+}) {
   const { t } = useT();
   const key = bufferKey(rootPath, path);
   const buffer = useEditorBuffers((s) => s.buffers[key]);
+  const projectId = useUiStore((s) => s.activeProjectId);
+  const closing = useEditorBuffers((s) => !!s.appClose || s.pendingClose?.projectId === projectId);
 
   useEffect(() => {
     if (path) {
@@ -106,7 +124,7 @@ function ProjectFileTab({ rootPath, path }: { rootPath: string; path: string }) 
           <FileViewer path={path} rootPath={rootPath} buffer={buffer} onChange={onChange} />
         )}
       </div>
-      {buffer?.conflict && (
+      {active && !closing && buffer?.conflict && (
         <ConfirmDialog
           title={t('editor.conflict.title')}
           body={t('editor.conflict.body', { path })}

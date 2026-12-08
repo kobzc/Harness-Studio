@@ -6,6 +6,7 @@ import {
   useEditorBuffers,
 } from '../store/editorBuffers';
 import { useLayoutStore } from '../store/layout';
+import { useUiStore } from '../store/ui';
 
 /**
  * Closes a tab, unless it is a `file` tab with unsaved edits: then it becomes the active tab and
@@ -14,6 +15,11 @@ import { useLayoutStore } from '../store/layout';
  */
 export function requestCloseTab(tabId: string, rootPath: string | null): void {
   const layout = useLayoutStore.getState();
+  const store = useEditorBuffers.getState();
+  const projectId = useUiStore.getState().activeProjectId;
+  if (layout.layoutProjectId !== projectId || store.appClose || store.pendingClose?.saving) {
+    return;
+  }
   const tab = layout.editor.tabs.find((candidate) => candidate.id === tabId);
   if (!tab) {
     return;
@@ -23,9 +29,10 @@ export function requestCloseTab(tabId: string, rootPath: string | null): void {
     return;
   }
   const key = bufferKey(rootPath, tab.path);
-  if (isDirty(useEditorBuffers.getState().buffers[key])) {
+  const buffer = store.buffers[key];
+  if (isDirty(buffer) || buffer?.saving) {
     layout.activateTab(tabId);
-    useEditorBuffers.getState().setPendingClose({ tabId, key });
+    store.setPendingClose({ tabId, key, projectId, saving: false });
     return;
   }
   layout.closeTab(tabId);
@@ -48,14 +55,45 @@ export async function resolvePendingClose(choice: CloseChoice): Promise<void> {
   if (!pending) {
     return;
   }
-  store.setPendingClose(null);
   if (choice === 'cancel') {
+    store.setPendingClose(null);
     return;
   }
-  if (choice === 'save' && (await saveBuffer(pending.key)) !== 'saved') {
-    // A conflict or failure stays visible in the tab, which keeps its edits.
+  if (pending.saving || store.buffers[pending.key]?.saving || store.appClose) {
     return;
   }
-  useLayoutStore.getState().closeTab(pending.tabId);
+  const layout = useLayoutStore.getState();
+  const tab = layout.editor.tabs.find((candidate) => candidate.id === pending.tabId);
+  if (
+    !tab ||
+    pending.projectId !== useUiStore.getState().activeProjectId ||
+    layout.layoutProjectId !== pending.projectId
+  ) {
+    store.setPendingClose(null);
+    return;
+  }
+  if (choice === 'save') {
+    const attempt = { ...pending, saving: true };
+    store.setPendingClose(attempt);
+    const result = await saveBuffer(pending.key);
+    const current = useEditorBuffers.getState();
+    if (current.pendingClose !== attempt) {
+      return;
+    }
+    current.setPendingClose(null);
+    const currentLayout = useLayoutStore.getState();
+    if (
+      result !== 'saved' ||
+      current.appClose ||
+      isDirty(current.buffers[pending.key]) ||
+      useUiStore.getState().activeProjectId !== pending.projectId ||
+      !currentLayout.editor.tabs.includes(tab)
+    ) {
+      return;
+    }
+  } else {
+    store.setPendingClose(null);
+  }
+  layout.closeTab(pending.tabId);
   dropBuffer(pending.key);
 }
