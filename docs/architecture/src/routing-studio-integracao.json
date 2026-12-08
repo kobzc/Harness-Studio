@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "Routing Studio — da política editada à decisão de rota (ADR-0019)",
+    "output": "docs/architecture/routing-studio-integracao.html",
+    "quality_profile": "showcase",
+    "locale": "pt-BR"
+  },
+  "stages": [
+    { "label": "Fontes" },
+    { "label": "Validação" },
+    { "label": "Política e guard" },
+    { "label": "Decisão" },
+    { "label": "Consumidores" }
+  ],
+  "nodes": [
+    { "id": "studio", "type": "frontend", "label": "Routing Studio", "sublabel": "papel × classe", "stage": 0, "row": 0, "change": "modified" },
+    { "id": "caps", "type": "database", "label": "capabilities", "sublabel": "modelos reais (M0)", "stage": 0, "row": 2, "change": "unchanged" },
+    { "id": "quota", "type": "database", "label": "quota_snapshots", "sublabel": "cota observada", "stage": 0, "row": 3, "change": "unchanged" },
+    { "id": "atest", "type": "database", "label": "attestations", "sublabel": "overages = Never", "stage": 0, "row": 4, "change": "unchanged" },
+    { "id": "validate", "type": "security", "label": "Validador", "sublabel": "schema v2 + invariantes", "stage": 1, "row": 0, "change": "added" },
+    { "id": "yaml", "type": "database", "label": "routing.yaml v2", "sublabel": ".harness-studio/", "stage": 2, "row": 0, "change": "modified" },
+    { "id": "versions", "type": "database", "label": "policy_version", "sublabel": "histórico + diff", "stage": 2, "row": 1, "change": "modified" },
+    { "id": "guard", "type": "security", "label": "Guard de cobrança", "sublabel": "checkDispatch", "stage": 2, "row": 3, "change": "unchanged" },
+    { "id": "decide", "type": "security", "label": "decideRoute()", "sublabel": "função pura", "tag": "ordem da spec §3.2", "stage": 3, "row": 2, "emphasis": true, "change": "added",
+      "explanation": "Ordem: pronto → permissão (allowlist, 1 escritor por worktree) → cota e cobrança (guard, piso, orçamento) → adequação (papel × classe, alternativas) → cache. Devolve alvo, motivo e alternativas autorizadas." },
+    { "id": "sim", "type": "frontend", "label": "Simulador", "sublabel": "no Routing Studio", "stage": 4, "row": 0, "change": "added" },
+    { "id": "options", "type": "backend", "label": "dispatch.options", "sublabel": "modo Direto", "stage": 4, "row": 2, "change": "added" },
+    { "id": "delegate", "type": "backend", "label": "hs_delegate_peer", "sublabel": "modo Orquestrador", "stage": 4, "row": 4, "change": "added" }
+  ],
+  "flows": [
+    { "id": "f1", "from": "studio", "to": "validate", "label": "política editada", "variant": "emphasis" },
+    { "id": "f2", "from": "validate", "to": "yaml", "label": "grava v2", "variant": "emphasis" },
+    { "id": "f3", "from": "validate", "to": "versions", "label": "nova versão" },
+    { "id": "f4", "from": "yaml", "to": "decide", "label": "preferências", "variant": "emphasis" },
+    { "id": "f5", "from": "caps", "to": "decide", "label": "modelos reais" },
+    { "id": "f6", "from": "quota", "to": "guard", "label": "cota atual" },
+    { "id": "f7", "from": "atest", "to": "guard", "label": "atestados", "variant": "security" },
+    { "id": "f8", "from": "guard", "to": "decide", "label": "veredito", "variant": "security" },
+    { "id": "f9", "from": "decide", "to": "sim", "label": "decisão simulada" },
+    { "id": "f10", "from": "decide", "to": "options", "label": "alvos + motivos", "variant": "emphasis" },
+    { "id": "f11", "from": "decide", "to": "delegate", "label": "aceita ou recusa", "variant": "security" }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "Uma função, três usos", "items": ["O simulador, o modo Direto e o Orquestrador chamam o mesmo decideRoute()", "O que o simulador mostra é exatamente o que o core fará"] },
+    { "dot": "amber", "title": "Migração v1 → v2", "items": ["Automática e idempotente, com backup routing.v1.bak.yaml", "classes × provedor viram papel × classe com alternativas"] },
+    { "dot": "rose", "title": "Invariantes", "items": ["writes.* não podem ser afrouxados (cadeado na UI)", "Despacho manual nunca sai da allowlist nem do guard"] }
+  ]
+}

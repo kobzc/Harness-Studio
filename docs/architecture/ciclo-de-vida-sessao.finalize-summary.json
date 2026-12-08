@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "lifecycle",
+  "quality": "showcase",
+  "specification": {
+    "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\ciclo-de-vida-sessao.json",
+    "sha256": "53573dc64a5369496f3bdfe196c6d0cc2a0740db970cd818746a5c7c988593dd",
+    "bytes": 3126
+  },
+  "artifact": {
+    "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\ciclo-de-vida-sessao.html",
+    "sha256": "a90f36b2901672bdfddeb19fe5b0d78152a8cb20f8c9f4ea6c8274def295a2c2",
+    "bytes": 946741
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [
+    {
+      "code": "i18n/locale-fallback",
+      "severity": "warning",
+      "message": "meta.locale \"pt-BR\" has no bundled catalog and no usable meta.translations; the Viewer chrome and <html lang> fall back to English.",
+      "subject": {
+        "diagramType": "lifecycle",
+        "path": "/meta/locale"
+      },
+      "evidence": {
+        "locale": "pt-BR",
+        "bundledLocales": [
+          "en",
+          "zh-CN",
+          "zh-TW",
+          "es",
+          "ko",
+          "ar",
+          "ru",
+          "th"
+        ]
+      },
+      "supportedFixes": [
+        "Supply meta.translations for this locale.",
+        "Use a bundled locale: en, zh-CN, zh-TW, es, ko, ar, ru, th."
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\ciclo-de-vida-sessao.finalize.json",
+    "summaryReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\ciclo-de-vida-sessao.finalize-summary.json",
+    "browserCheckReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\ciclo-de-vida-sessao.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 3949,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "t9",
+            "from": "running",
+            "to": "interrupting",
+            "label": "sessions.interrupt",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "right": {
+            "id": "t11",
+            "from": "running",
+            "to": "failed",
+            "label": "erro do CLI",
+            "collectionIndex": 10,
+            "artifactIndex": 11
+          },
+          "point": [
+            731,
+            131.99999999999991
+          ],
+          "sharedNode": "running"
+        }
+      ],
+      "detours": [],
+      "truncated": false
+    },
+    "repair": "Advisory only: this mode places or routes these relationships itself. Report them; do not remove relationships or meaning to reduce crossings."
+  }
+}

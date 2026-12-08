@@ -1,0 +1,49 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Orquestrador governado — fluxo de delegação (ADR-0019, proposto)",
+    "output": "docs/architecture/orquestrador-delegacao.html",
+    "quality_profile": "showcase",
+    "locale": "pt-BR"
+  },
+  "lanes": [
+    { "id": "ui", "label": "Usuário e workspace" },
+    { "id": "agent", "label": "Coordenador (agente)" },
+    { "id": "policy", "label": "Core · motor de política", "variant": "exception" },
+    { "id": "sessions", "label": "Sessões filhas" }
+  ],
+  "phases": [
+    { "id": "propose", "label": "Proposta", "fromCol": 0, "toCol": 2 },
+    { "id": "validate", "label": "Validação no core", "fromCol": 3, "toCol": 3, "variant": "emphasis" },
+    { "id": "run", "label": "Aprovação e execução", "fromCol": 4, "toCol": 5, "variant": "dashed" }
+  ],
+  "mainPath": ["goal", "coord", "delegate", "decide", "plan", "approve", "child", "dock"],
+  "nodes": [
+    { "id": "goal", "lane": "ui", "col": 0, "type": "external", "label": "Objetivo", "sublabel": "modo Orquestrador" },
+    { "id": "coord", "lane": "agent", "col": 1, "type": "backend", "label": "Coordenador", "sublabel": "escolhido no compositor" },
+    { "id": "delegate", "lane": "agent", "col": 2, "type": "backend", "label": "hs_delegate_peer", "sublabel": "papel · classe · objetivo", "tag": "única saída do coordenador" },
+    { "id": "decide", "lane": "policy", "col": 3, "type": "security", "label": "decideRoute()", "sublabel": "pronto → permissão → cota → adequação → cache", "tag": "mesma função do simulador",
+      "explanation": "Função pura compartilhada entre o motor do core e o simulador do Routing Studio. Aplica a allowlist do projeto, um escritor por worktree, o guard de cobrança, o piso de cota, o orçamento (sessões, profundidade, delegações) e a preferência papel × classe com alternativas autorizadas." },
+    { "id": "reject", "lane": "policy", "col": 4, "type": "security", "label": "Recusada", "sublabel": "motivo + alternativa" },
+    { "id": "plan", "lane": "ui", "col": 3, "type": "frontend", "label": "Plano de delegação", "sublabel": "responsáveis, dependências, motivos" },
+    { "id": "approve", "lane": "ui", "col": 4, "type": "security", "label": "Aprovação humana", "sublabel": "cada delegação (v0.2)" },
+    { "id": "child", "lane": "sessions", "col": 5, "type": "backend", "label": "Sessão filha", "sublabel": "leitura na v0.2 · escrita na v0.3" },
+    { "id": "dock", "lane": "ui", "col": 5, "type": "frontend", "label": "Agent Dock", "sublabel": "até 3 painéis" }
+  ],
+  "edges": [
+    { "id": "e1", "from": "goal", "to": "coord", "variant": "emphasis" },
+    { "id": "e2", "from": "coord", "to": "delegate", "label": "propõe" },
+    { "id": "e3", "from": "delegate", "to": "decide", "label": "valida", "variant": "security" },
+    { "id": "e4", "from": "decide", "to": "plan", "label": "aceita", "variant": "emphasis" },
+    { "id": "e5", "from": "decide", "to": "reject", "label": "recusa", "variant": "security", "role": "error" },
+    { "id": "e6", "from": "plan", "to": "approve", "variant": "emphasis" },
+    { "id": "e7", "from": "approve", "to": "child", "label": "inicia", "variant": "emphasis" },
+    { "id": "e8", "from": "child", "to": "dock", "label": "session.event", "variant": "dashed", "role": "async" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "O core decide", "items": ["O coordenador só propõe; não fala com outros CLIs", "Recusas aparecem no plano com motivo e alternativa", "Despacho manual nunca sai da allowlist nem do guard"] },
+    { "dot": "amber", "title": "Fases", "items": ["v0.2: copiloto, só leitura, análise e revisão", "v0.3: escrita em worktree isolado e semi-autônomo dentro do orçamento"] },
+    { "dot": "emerald", "title": "Invariantes", "items": ["1 escritor por worktree", "Revisão independente em sessão nova", "Merge para main sempre com clique humano"] }
+  ]
+}

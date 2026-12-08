@@ -1,0 +1,67 @@
+# Harness Studio — Design
+
+> Direção visual aprovada pelo PO em 2026-12-07 (Gate visual). Fonte técnica: [ADR-0015](docs/adr/0015-tokens-semanticos-e-temas.md). Referência navegável: `prototypes/workspace-studio` (porta 4317).
+
+## Identidade
+
+Uma IDE de agentes amigável e premium: estrutura reconhecível de IDE, porém mais limpa que o VS Code. O centro de gravidade é a conversa com os agentes. A estética é midnight / cyberpunk elegante, sem excesso de neon.
+
+**Hierarquia do workspace**
+
+1. **Topo = identidade + busca:** marca HS animada, 3 círculos de cota, busca/paleta à direita, controles de layout e janela.
+2. **Centro = trabalho:** Dispatcher, editor, Explorer, Insights e Agent Dock.
+3. **Rodapé = estado operacional:** projeto, Git, core, modo, sessões, editor, Zero-Cota e tema.
+
+Nada se repete entre o topo e o rodapé.
+
+## Temas
+
+| Tema | Barra de atividades | Barra lateral | Editor | Acento | Acento 2 |
+|---|---|---|---|---|---|
+| **Midnight** (oficial) | `#060A14` | `#080C19` | `#0A0F1F` | `#7AA2F7` | `#BB9AF7` |
+| **Midnight Violet** | `#090714` | `#0D0A19` | `#110D20` | `#A78BFA` | `#E879F9` |
+| **Neon Abyss** | `#030D13` | `#05141E` | `#071A24` | `#00E1EA` | `#5EEAD4` |
+| **Ice** (claro, todos) | `#E4E6EB` | `#ECEEF2` | `#F3F3F3` | por tema | por tema |
+
+- **Modo:** escuro, claro ou sistema, independente do tema. No claro, só o acento muda por tema e nada é `#FFFFFF`.
+- **Contraste:** texto ≥ 4,5:1 (AA) nos três níveis (`fg`, `muted`, `subtle`) e comentários de código ≥ 3,8:1.
+- **Sintaxe:** papéis fixos (keyword, string, número/constante, função, tipo, propriedade, operador, variável, especial), sem laranja fora da paleta.
+- **Gradiente do tema:** só em realces de 2 px (aba ativa) e na marca. Botão primário com brilho discreto. Sem neon em superfícies.
+
+## Tipografia
+
+| Família | Uso |
+|---|---|
+| **Space Grotesk** | Marca, títulos, abas, títulos de painéis, rótulos de destaque |
+| **Inter Tight** | Interface: botões, formulários, menus, cartões, tabelas, corpo |
+| **JetBrains Mono** | Editor, terminal, diffs, tokens técnicos, KPIs e métricas |
+
+- **Tamanhos:** 13 px (base), 12 px, 11 px. Linha de 26 px. Topo com 38 px e rodapé com 26 px.
+- **Fontes:** empacotadas localmente (`@fontsource-variable`, OFL), sem CDN.
+
+## Harnesses
+
+Cores de identidade iguais em todos os temas, validadas para daltonismo:
+
+| Harness | Escuro | Claro |
+|---|---|---|
+| Codex | `#21AECB` | `#0A8FA8` |
+| Antigravity | `#8F74FB` | `#6D4FE0` |
+| Claude Code | `#E8589F` | `#C2357F` |
+
+Nos gráficos, a série do Claude entra misturada à superfície (≈ 66%) para o rosa não dominar.
+
+## Indicadores
+
+- **Círculo de cota:** núcleo na cor do harness e arco com a cota de 5 h na cor de saúde: ≥ 40% ok, 20–39% atenção, < 20% crítico (pulsa). Sem leitura = trilha tracejada e núcleo vazado, nunca 0%.
+  - Fica ao lado da marca. Com um painel do harness visível no Agent Dock, passa para o cabeçalho do painel, e o topo mostra um marcador vazado.
+  - Modo compacto ou com percentual.
+- **Anel de contexto:** confortável (< 60%), atenção (60–79%), próximo do limite (80–89%) e crítico (≥ 90%). Cada painel de sessão mostra o círculo de cota (do harness) e o anel de contexto (da sessão).
+- **Temperatura de cache (Warm Chats):** quente (chama), resfriando (ampulheta), fria (floco) e sem dado (tracejado). Sempre com ícone e rótulo; "≈" quando heurístico.
+- **Estados honestos:** "Indisponível nesta fase · vX.Y" para o que ainda não existe. Ausência de dado nunca vira zero.
+
+## Movimento
+
+- Entradas de 220 ms com `cubic-bezier(0.16, 1, 0.3, 1)`.
+- A marca revela o nome em 360 ms.
+- `prefers-reduced-motion` zera as transições.

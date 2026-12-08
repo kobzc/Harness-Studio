@@ -7,3 +7,6 @@ dist/
 .harness-studio/out/
 apps/desktop/src-tauri/resources/core/main.mjs
 apps/desktop/src-tauri/gen/
+
+# Archify code analysis (generated, regenerable)
+docs/architecture/code-analysis/

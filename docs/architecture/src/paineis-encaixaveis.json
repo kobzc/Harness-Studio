@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Painéis encaixáveis — estado de layout, Dispatcher único e Agent Dock (ADR-0014 · 0018)",
+    "output": "docs/architecture/paineis-encaixaveis.html",
+    "quality_profile": "showcase",
+    "locale": "pt-BR"
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    { "id": "shell", "type": "frontend", "label": "WorkspaceShell", "sublabel": "regiões fixas + divisores", "emphasis": true },
+    { "id": "store", "type": "database", "label": "Store de layout", "sublabel": "zustand · fatias por projeto",
+      "explanation": "Fatias sidebar, panel, dock, editor e dispatcherSlot. Limites revalidados no resize da janela; área central nunca abaixo de 360 px." },
+    { "id": "settings", "type": "database", "label": "settings (SQLite)", "sublabel": "layout:<projectId> · prefs" },
+    { "id": "sidebar", "type": "frontend", "label": "Barra lateral", "sublabel": "conteúdo da atividade" },
+    { "id": "editor", "type": "frontend", "label": "Área de editores", "sublabel": "abas tipadas · teto de 8" },
+    { "id": "panel", "type": "frontend", "label": "Painel inferior", "sublabel": "Dispatcher · Verificação · Eventos" },
+    { "id": "host", "type": "frontend", "label": "DispatcherHost", "sublabel": "nó DOM persistente + portal" },
+    { "id": "disp", "type": "frontend", "label": "Dispatcher", "sublabel": "instância única", "tag": "estado preservado",
+      "explanation": "Um único createPortal renderizado sempre no mesmo ponto da árvore React. Mover entre centro e painel apenas reanexa o nó DOM ao slot ativo, então rascunho, histórico, rolagem e foco são preservados." },
+    { "id": "dock", "type": "frontend", "label": "Agent Dock", "sublabel": "≤ 3 painéis · pesos · ordem" },
+    { "id": "sessions", "type": "backend", "label": "sessions.* (core)", "sublabel": "estado real da sessão" }
+  ],
+  "connections": [
+    { "id": "c1", "from": "shell", "to": "store", "label": "lê e altera", "variant": "emphasis" },
+    { "id": "c2", "from": "store", "to": "settings", "label": "settings.set (300 ms)", "variant": "dashed" },
+    { "id": "c3", "from": "shell", "to": "sidebar", "label": "renderiza" },
+    { "id": "c4", "from": "shell", "to": "editor", "label": "renderiza" },
+    { "id": "c5", "from": "shell", "to": "panel", "label": "renderiza" },
+    { "id": "c6", "from": "shell", "to": "dock", "label": "renderiza" },
+    { "id": "c7", "from": "editor", "to": "host", "label": "slot centro" },
+    { "id": "c8", "from": "panel", "to": "host", "label": "slot painel" },
+    { "id": "c9", "from": "host", "to": "disp", "label": "createPortal", "variant": "emphasis" },
+    { "id": "c10", "from": "dock", "to": "sessions", "label": "sessions.events" }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "Fonte única", "items": ["Um Dispatcher, uma lista de sessões, um store de layout", "dispatcherSlot escolhe o slot; o nó é reanexado, não recriado"] },
+    { "dot": "amber", "title": "Painel ≠ sessão", "items": ["Fechar um painel só remove o id de dock.panes", "4ª sessão substitui o painel visível mais antigo", "Interromper chama sessions.interrupt com confirmação"] },
+    { "dot": "cyan", "title": "Validado no protótipo", "items": ["prototypes/workspace-studio: App.tsx (DispatcherHost), store.ts (layout)", "Persistência por projeto em localStorage no protótipo; settings do core no produto"] }
+  ]
+}

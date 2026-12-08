@@ -1,0 +1,18 @@
+{
+  "roles": {
+    "generated": ["**/vendor/**", "**/third_party/**", ".agents/**", ".agent/**", ".claude/**", ".codex/**", ".superpowers/**", "prototypes/**", "**/generated/**", "**/dist/**", "**/node_modules/**", "**/target/**", "**/build/**", "**/src-tauri/resources/**"]
+  },
+  "boundaries": {
+    "layers": {
+      "protocol": ["packages/protocol/src/**"],
+      "core": ["packages/core/src/**"],
+      "ui": ["apps/desktop/src/**"],
+      "cli": ["apps/cli/src/**"]
+    },
+    "rules": [
+      { "from": "protocol", "allow": [], "reason": "contratos não dependem de implementação" },
+      { "from": "ui", "disallow": ["core", "cli"], "reason": "a UI fala com o core só por RPC e tipos do protocolo" },
+      { "from": "core", "disallow": ["ui", "cli"], "reason": "o core não conhece clientes" }
+    ]
+  }
+}

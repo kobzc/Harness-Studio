@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\arquitetura-proposta-v4.json",
+    "sha256": "55ab4e1c6dd78e82a808ea9cf9c3f16ceb4728e01119b616b31d7f482e83d3bf",
+    "bytes": 5299
+  },
+  "artifact": {
+    "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\arquitetura-proposta-v4.html",
+    "sha256": "61abf0dee72d3f851c49403fc1754a5f897accc86f21bcf75a6dcd61260969fa",
+    "bytes": 970332
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [
+    {
+      "code": "i18n/locale-fallback",
+      "severity": "warning",
+      "message": "meta.locale \"pt-BR\" has no bundled catalog and no usable meta.translations; the Viewer chrome and <html lang> fall back to English.",
+      "subject": {
+        "diagramType": "architecture",
+        "path": "/meta/locale"
+      },
+      "evidence": {
+        "locale": "pt-BR",
+        "bundledLocales": [
+          "en",
+          "zh-CN",
+          "zh-TW",
+          "es",
+          "ko",
+          "ar",
+          "ru",
+          "th"
+        ]
+      },
+      "supportedFixes": [
+        "Supply meta.translations for this locale.",
+        "Use a bundled locale: en, zh-CN, zh-TW, es, ko, ar, ru, th."
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\arquitetura-proposta-v4.finalize.json",
+    "summaryReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\arquitetura-proposta-v4.finalize-summary.json",
+    "browserCheckReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\arquitetura-proposta-v4.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 13217,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 2
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "shell-core",
+            "from": "shell",
+            "to": "core",
+            "label": "named pipe",
+            "collectionIndex": 2,
+            "artifactIndex": 3
+          },
+          "right": {
+            "id": "policy-guard",
+            "from": "policy",
+            "to": "guard",
+            "label": "cobrança",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "point": [
+            682.7,
+            410
+          ]
+        },
+        {
+          "left": {
+            "id": "policy-guard",
+            "from": "policy",
+            "to": "guard",
+            "label": "cobrança",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "right": {
+            "id": "core-db",
+            "from": "core",
+            "to": "sqlite",
+            "label": "SQL",
+            "collectionIndex": 12,
+            "artifactIndex": 13
+          },
+          "point": [
+            561.4000000000001,
+            410
+          ]
+        }
+      ],
+      "detours": [],
+      "truncated": false
+    },
+    "hints": [
+      "shell → core crosses policy → guard: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "policy → guard crosses core → sqlite: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

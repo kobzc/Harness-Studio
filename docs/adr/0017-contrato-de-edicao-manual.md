@@ -1,0 +1,33 @@
+# ADR-0017 — Contrato de Edição Manual de Arquivos pelo Usuário
+
+- **Status:** Proposta
+- **Data:** 2026-12-07
+- **Relaciona-se a:** ADR-0013 (visualização somente leitura), Gates de escrita autônoma (v0.3)
+
+## Contexto
+
+O PO pediu edição real no editor com abas: alterações não salvas, salvamento explícito, `Ctrl+S`, detecção de alteração externa e conflito, validação de caminho e limites. A escrita **por agentes** continua bloqueada até o Gate de escrita da v0.3 (worktree isolado, um escritor, aprovação humana). As duas permissões não podem se confundir.
+
+## Decisão
+
+1. **Novo comando Tauri `fs_write_file`** (Rust, no shell), com a assinatura `{ root, relPath, content, expectedSha256 | null }` e a resposta `{ sha256, bytes, mtime }`.
+2. **Validação de caminho idêntica à de `fs_read_file`:** recusa travessia (`..`), caminhos absolutos, *junctions* e *symlinks* que saiam da raiz, *Alternate Data Streams* (`:`), nomes reservados do Windows (`CON`, `NUL`…) e escrita dentro de `.git/`.
+3. **Limites:** no máximo 2 MiB por arquivo; apenas UTF-8 válido. Os finais de linha são preservados como o arquivo original tinha.
+4. **Concorrência:** se `expectedSha256` não bater com o arquivo atual, o comando devolve `E_CONFLICT` com o hash atual e não grava. Arquivo novo exige `expectedSha256 = null` e que o arquivo não exista.
+5. **Atomicidade:** grava num temporário no mesmo diretório e faz `rename` (substituição atômica no NTFS). Falha no meio não deixa arquivo truncado.
+6. **Separação de privilégio:** o comando existe **somente** no shell Tauri e é chamado pela UI por ação explícita do usuário (`Ctrl+S` ou botão). **O core não tem método RPC de escrita de arquivos do projeto**, e nenhum adaptador de harness pode chegar a este comando. A permissão de agentes continua governada pelo motor de política (ADR-0019) e pelos Gates da v0.3.
+7. **UI:** o estado sujo é guardado por aba (conteúdo + hash base). Fechar uma aba ou o app com alterações pede confirmação. A faixa de conflito oferece Comparar (abre o diff), Recarregar do disco e Manter a minha (grava com o hash novo, depois de confirmar).
+8. **Watcher:** alteração externa numa aba limpa recarrega sozinha. Numa aba suja, mostra a faixa de conflito.
+
+## Consequências
+
+- **Positivas:** o usuário edita sem sair do app, e a regra "agentes não escrevem antes da v0.3" continua verificável.
+- **Negativas:** mais superfície de escrita no shell Rust. Exige testes de segurança dedicados (travessia, *junction*, ADS, nomes reservados, conflito e atomicidade).
+
+## Alternativas rejeitadas
+
+| Alternativa | Motivo |
+|---|---|
+| Método `fs.write` no core | Coloca escrita de arquivos no mesmo processo que fala com os agentes e aproxima demais as duas permissões |
+| `tauri-plugin-fs` com escopo amplo | Escopo genérico e difícil de auditar; a validação própria já existe para leitura |
+| Delegar toda edição ao VS Code | O PO pediu edição dentro do workspace |

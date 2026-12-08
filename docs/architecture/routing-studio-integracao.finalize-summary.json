@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "dataflow",
+  "quality": "showcase",
+  "specification": {
+    "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\routing-studio-integracao.json",
+    "sha256": "95dbdd6a85f1dfe2628b3145efe928d2a21b34ff146afeefc3f61c61754ac290",
+    "bytes": 4149
+  },
+  "artifact": {
+    "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.html",
+    "sha256": "5e229cc5357d989e8faf662a5cd8e8b3a0c45a64f2cd5a575e32a611cd273325",
+    "bytes": 949398
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [
+    {
+      "code": "i18n/locale-fallback",
+      "severity": "warning",
+      "message": "meta.locale \"pt-BR\" has no bundled catalog and no usable meta.translations; the Viewer chrome and <html lang> fall back to English.",
+      "subject": {
+        "diagramType": "dataflow",
+        "path": "/meta/locale"
+      },
+      "evidence": {
+        "locale": "pt-BR",
+        "bundledLocales": [
+          "en",
+          "zh-CN",
+          "zh-TW",
+          "es",
+          "ko",
+          "ar",
+          "ru",
+          "th"
+        ]
+      },
+      "supportedFixes": [
+        "Supply meta.translations for this locale.",
+        "Use a bundled locale: en, zh-CN, zh-TW, es, ko, ar, ru, th."
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.finalize.json",
+    "summaryReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.finalize-summary.json",
+    "browserCheckReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 4337,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

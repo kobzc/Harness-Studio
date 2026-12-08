@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Harness Studio — arquitetura proposta v4 (implementado × planejado)",
+    "output": "docs/architecture/arquitetura-proposta-v4.html",
+    "quality_profile": "showcase",
+    "locale": "pt-BR"
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    { "id": "po", "type": "external", "label": "Usuário (PO)", "sublabel": "Windows 11", "change": "unchanged" },
+    { "id": "ui", "type": "frontend", "label": "Workspace React", "sublabel": "layout composto + tokens", "tag": "ADR-0014 · 0015 · 0018", "change": "modified",
+      "explanation": "Substitui o switch de activeView por regiões fixas: barra superior, activity bar, barra lateral, editores com abas, painel inferior, Agent Dock e barra de status. O Dispatcher é uma instância única reparentada entre o centro e o painel inferior. Fase v0.1-R." },
+    { "id": "shell", "type": "backend", "label": "Shell Tauri (Rust)", "sublabel": "+ dialog · opener · fs_write_file", "tag": "ADR-0016 · 0017", "change": "modified" },
+    { "id": "fsidx", "type": "backend", "label": "Índice, busca e watch", "sublabel": "ignore + nucleo + notify", "change": "unchanged" },
+    { "id": "projfiles", "type": "database", "label": "Pasta do projeto", "sublabel": "leitura + edição manual", "change": "modified" },
+    { "id": "core", "type": "backend", "label": "harness-core (Node)", "sublabel": "+ dispatch.* · sessions.*", "emphasis": true, "change": "modified" },
+    { "id": "policy", "type": "security", "label": "Motor de política", "sublabel": "decideRoute · routing v2", "tag": "ADR-0019", "change": "added" },
+    { "id": "guard", "type": "security", "label": "Guard de cobrança", "sublabel": "checkCoverage / checkDispatch", "change": "unchanged" },
+    { "id": "chatl0", "type": "backend", "label": "Chat Camada 0", "sublabel": "modo Zero-Cota", "change": "unchanged" },
+    { "id": "scheduler", "type": "backend", "label": "QuotaScheduler", "sublabel": "ligado em main.ts", "tag": "correção D-04", "change": "modified" },
+    { "id": "adapters", "type": "backend", "label": "Adaptadores de execução", "sublabel": "codex · acp · stream-json", "tag": "v0.2", "change": "added" },
+    { "id": "bridge", "type": "backend", "label": "harness-bridge MCP", "sublabel": "hs_delegate_peer", "tag": "v0.2", "change": "added" },
+    { "id": "sqlite", "type": "database", "label": "SQLite WAL", "sublabel": "+ sessions · last_opened_at", "change": "modified" },
+    { "id": "clis", "type": "external", "label": "CLIs codex · claude · agy", "sublabel": "processos filhos", "change": "unchanged" }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "harness-studio.exe (WebView2 + Rust)", "wraps": ["ui", "shell", "fsidx"] },
+    { "kind": "region", "label": "harness-core (node.exe)", "wraps": ["core", "policy", "guard", "chatl0", "scheduler", "adapters", "bridge"] }
+  ],
+  "connections": [
+    { "id": "po-ui", "from": "po", "to": "ui", "label": "usa", "variant": "emphasis" },
+    { "id": "ui-shell", "from": "ui", "to": "shell", "label": "invoke", "variant": "emphasis" },
+    { "id": "shell-core", "from": "shell", "to": "core", "label": "named pipe", "variant": "emphasis" },
+    { "id": "shell-fs", "from": "shell", "to": "fsidx", "label": "fs_*" },
+    { "id": "shell-files", "from": "shell", "to": "projfiles", "label": "salvar (usuário)", "variant": "security", "change": "added" },
+    { "id": "fs-files", "from": "fsidx", "to": "projfiles", "label": "lê" },
+    { "id": "core-policy", "from": "core", "to": "policy", "label": "decide rota", "variant": "security", "change": "added" },
+    { "id": "policy-guard", "from": "policy", "to": "guard", "label": "cobrança", "variant": "security", "change": "added" },
+    { "id": "core-chat", "from": "core", "to": "chatl0", "label": "chat.ask" },
+    { "id": "core-sched", "from": "core", "to": "scheduler", "label": "quota.refresh", "change": "modified" },
+    { "id": "core-adapters", "from": "core", "to": "adapters", "label": "inicia sessão", "change": "added" },
+    { "id": "bridge-policy", "from": "bridge", "to": "policy", "label": "delegação", "variant": "security", "change": "added" },
+    { "id": "core-db", "from": "core", "to": "sqlite", "label": "SQL" },
+    { "id": "sched-clis", "from": "scheduler", "to": "clis", "label": "leitura sem turno", "variant": "dashed", "change": "modified" },
+    { "id": "adapters-clis", "from": "adapters", "to": "clis", "label": "spawn", "change": "added" },
+    { "id": "clis-bridge", "from": "clis", "to": "bridge", "label": "MCP", "variant": "dashed", "change": "added" }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "v0.1-R (correção)", "items": ["Workspace, tokens e tema em toda a UI", "Abrir pasta, recentes e edição manual com conflito", "QuotaScheduler ligado; refresh falha alto", "dispatch.options / preview a 0 tokens"] },
+    { "dot": "amber", "title": "v0.2", "items": ["Adaptadores de execução e sessões reais no Agent Dock", "Envio no modo Direto", "Orquestrador copiloto somente leitura via hs_delegate_peer"] },
+    { "dot": "rose", "title": "v0.3", "items": ["Escrita em worktree com 1 escritor e aprovação", "Modo semi-autônomo dentro do orçamento", "Terminal PTY no painel inferior"] }
+  ]
+}

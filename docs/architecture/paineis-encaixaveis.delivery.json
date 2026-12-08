@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "60420177-7935-4492-bd74-61502c380a5c",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\paineis-encaixaveis.json",
+  "output": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\paineis-encaixaveis.html",
+  "specification": {
+    "sha256": "b69080cb7b85778f87e24392a3b72e6af76e57ef232f0650c848795cd2a25ad8",
+    "bytes": 3455
+  },
+  "artifact": {
+    "sha256": "545964ceae84adf4681e87ba71058ee0aa48842fdf55d4a7638887b2148dbf06",
+    "bytes": 949037
+  }
+}

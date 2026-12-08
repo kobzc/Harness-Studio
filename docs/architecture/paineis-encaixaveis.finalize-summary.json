@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\paineis-encaixaveis.json",
+    "sha256": "b69080cb7b85778f87e24392a3b72e6af76e57ef232f0650c848795cd2a25ad8",
+    "bytes": 3455
+  },
+  "artifact": {
+    "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\paineis-encaixaveis.html",
+    "sha256": "545964ceae84adf4681e87ba71058ee0aa48842fdf55d4a7638887b2148dbf06",
+    "bytes": 949037
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [
+    {
+      "code": "i18n/locale-fallback",
+      "severity": "warning",
+      "message": "meta.locale \"pt-BR\" has no bundled catalog and no usable meta.translations; the Viewer chrome and <html lang> fall back to English.",
+      "subject": {
+        "diagramType": "architecture",
+        "path": "/meta/locale"
+      },
+      "evidence": {
+        "locale": "pt-BR",
+        "bundledLocales": [
+          "en",
+          "zh-CN",
+          "zh-TW",
+          "es",
+          "ko",
+          "ar",
+          "ru",
+          "th"
+        ]
+      },
+      "supportedFixes": [
+        "Supply meta.translations for this locale.",
+        "Use a bundled locale: en, zh-CN, zh-TW, es, ko, ar, ru, th."
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\paineis-encaixaveis.finalize.json",
+    "summaryReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\paineis-encaixaveis.finalize-summary.json",
+    "browserCheckReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\paineis-encaixaveis.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 4937,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

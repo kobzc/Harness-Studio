@@ -1,0 +1,256 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Despacho no modo Direto — Dispatcher ↔ Core ↔ adaptadores (proposto)",
+    "output": "docs/architecture/despacho-dispatcher-core-adaptadores.html",
+    "quality_profile": "showcase",
+    "locale": "pt-BR"
+  },
+  "participants": [
+    {
+      "id": "user",
+      "type": "external",
+      "label": "Usuário",
+      "sublabel": "compositor"
+    },
+    {
+      "id": "disp",
+      "type": "frontend",
+      "label": "Dispatcher",
+      "sublabel": "UI, instância única"
+    },
+    {
+      "id": "core",
+      "type": "backend",
+      "label": "harness-core",
+      "sublabel": "JSON-RPC"
+    },
+    {
+      "id": "policy",
+      "type": "security",
+      "label": "Política",
+      "sublabel": "rota + guard"
+    },
+    {
+      "id": "db",
+      "type": "database",
+      "label": "SQLite",
+      "sublabel": "sessions · events"
+    },
+    {
+      "id": "adapter",
+      "type": "backend",
+      "label": "Adaptador",
+      "sublabel": "3 protocolos"
+    },
+    {
+      "id": "cli",
+      "type": "external",
+      "label": "CLI do harness",
+      "sublabel": "processo filho"
+    },
+    {
+      "id": "dock",
+      "type": "frontend",
+      "label": "Agent Dock",
+      "sublabel": "painel da sessão"
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 300,
+      "label": "Escolha · 0 tokens (v0.1-R)"
+    },
+    {
+      "from": 310,
+      "to": 490,
+      "label": "Envio (v0.2)"
+    },
+    {
+      "from": 500,
+      "to": 736,
+      "label": "Eventos e aprovação (v0.2 leitura · v0.3 escrita)"
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "from": "disp",
+      "to": "core",
+      "y": 165,
+      "label": "dispatch.options",
+      "note": "capabilities ∩ allowlist do projeto"
+    },
+    {
+      "id": "m2",
+      "from": "core",
+      "to": "policy",
+      "y": 215,
+      "label": "avaliar cada alvo",
+      "variant": "security"
+    },
+    {
+      "id": "m3",
+      "from": "core",
+      "to": "disp",
+      "y": 245,
+      "label": "opções + disponibilidade + motivo",
+      "variant": "return"
+    },
+    {
+      "id": "m4",
+      "from": "user",
+      "to": "disp",
+      "y": 275,
+      "label": "escolhe harness, modelo, esforço"
+    },
+    {
+      "id": "m5",
+      "from": "user",
+      "to": "disp",
+      "y": 325,
+      "label": "Enviar",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m6",
+      "from": "disp",
+      "to": "core",
+      "y": 350,
+      "label": "dispatch.send(alvo exato)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m7",
+      "from": "core",
+      "to": "policy",
+      "y": 378,
+      "label": "revalidar alvo",
+      "variant": "security",
+      "note": "indisponível → E_TARGET_UNAVAILABLE, sem troca silenciosa"
+    },
+    {
+      "id": "m8",
+      "from": "core",
+      "to": "db",
+      "y": 450,
+      "label": "INSERT session",
+      "variant": "dashed"
+    },
+    {
+      "id": "m9",
+      "from": "core",
+      "to": "adapter",
+      "y": 478,
+      "label": "start(sessão)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m10",
+      "from": "adapter",
+      "to": "cli",
+      "y": 510,
+      "label": "spawn sem chaves de API",
+      "variant": "security"
+    },
+    {
+      "id": "m11",
+      "from": "cli",
+      "to": "adapter",
+      "y": 540,
+      "label": "protocolo nativo",
+      "variant": "return"
+    },
+    {
+      "id": "m12",
+      "from": "adapter",
+      "to": "core",
+      "y": 568,
+      "label": "eventos normalizados",
+      "variant": "return",
+      "note": "status · model.effective · tool · file.change · usage"
+    },
+    {
+      "id": "m13",
+      "from": "core",
+      "to": "db",
+      "y": 645,
+      "label": "INSERT events",
+      "variant": "dashed"
+    },
+    {
+      "id": "m14",
+      "from": "core",
+      "to": "dock",
+      "y": 673,
+      "label": "session.event",
+      "variant": "emphasis"
+    },
+    {
+      "id": "m15",
+      "from": "dock",
+      "to": "core",
+      "y": 701,
+      "label": "approvals.respond",
+      "variant": "security",
+      "note": "aprovação sempre humana"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "core",
+      "from": 160,
+      "to": 250,
+      "type": "backend"
+    },
+    {
+      "participant": "core",
+      "from": 345,
+      "to": 701,
+      "type": "backend"
+    },
+    {
+      "participant": "adapter",
+      "from": 473,
+      "to": 577,
+      "type": "backend"
+    },
+    {
+      "participant": "cli",
+      "from": 505,
+      "to": 545,
+      "type": "external"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Já existe",
+      "items": [
+        "Guard de cobrança (checkDispatch) e atestados",
+        "Tabela events e servidor JSON-RPC",
+        "Fixtures dos 3 protocolos (Gate M0)"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Novo",
+      "items": [
+        "dispatch.options / preview / send (ADR-0019)",
+        "Tabela sessions e session.event (ADR-0018)",
+        "Adaptadores de execução (T2.4–T2.6)"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Regras",
+      "items": [
+        "Trocar modo ou alvo não chama dispatch.send",
+        "Modelo efetivo ≠ solicitado é destacado no painel",
+        "Fechar o painel não interrompe a sessão"
+      ]
+    }
+  ]
+}

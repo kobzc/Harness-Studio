@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "ae76101d-6f4d-4ccd-87dc-c9deeaba25b6",
+  "status": "current",
+  "command": "deliver",
+  "type": "lifecycle",
+  "input": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\ciclo-de-vida-sessao.json",
+  "output": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\ciclo-de-vida-sessao.html",
+  "specification": {
+    "sha256": "53573dc64a5369496f3bdfe196c6d0cc2a0740db970cd818746a5c7c988593dd",
+    "bytes": 3126
+  },
+  "artifact": {
+    "sha256": "a90f36b2901672bdfddeb19fe5b0d78152a8cb20f8c9f4ea6c8274def295a2c2",
+    "bytes": 946741
+  }
+}

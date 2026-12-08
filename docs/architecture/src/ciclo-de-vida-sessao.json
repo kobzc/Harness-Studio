@@ -1,0 +1,42 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "Ciclo de vida de uma sessão de agente (ADR-0018, proposto)",
+    "output": "docs/architecture/ciclo-de-vida-sessao.html",
+    "quality_profile": "showcase",
+    "locale": "pt-BR"
+  },
+  "mainPath": ["queued", "starting", "running", "verifying", "done"],
+  "states": [
+    { "id": "queued", "type": "start", "label": "Na fila", "sublabel": "dispatch.send ou delegação aceita", "step": "01" },
+    { "id": "starting", "type": "active", "label": "Iniciando", "sublabel": "spawn do CLI", "step": "02" },
+    { "id": "running", "type": "active", "label": "Executando", "sublabel": "eventos normalizados", "step": "03" },
+    { "id": "verifying", "type": "decision", "label": "Verificando", "sublabel": "scripts do projeto", "step": "04" },
+    { "id": "done", "type": "success", "label": "Concluída", "sublabel": "relatório + diffs", "step": "05" },
+    { "id": "approval", "type": "waiting", "label": "Aguardando aprovação", "sublabel": "decisão humana" },
+    { "id": "blocked", "type": "waiting", "label": "Bloqueada", "sublabel": "guard, cota ou dependência" },
+    { "id": "interrupting", "type": "neutral", "label": "Interrompendo", "sublabel": "pedido do usuário" },
+    { "id": "interrupted", "type": "neutral", "label": "Interrompida", "sublabel": "terminal" },
+    { "id": "failed", "type": "failure", "label": "Falhou", "sublabel": "erro com motivo" }
+  ],
+  "transitions": [
+    { "id": "t1", "from": "queued", "to": "starting", "label": "há vaga" },
+    { "id": "t2", "from": "starting", "to": "running", "label": "pronto" },
+    { "id": "t3", "from": "running", "to": "verifying", "label": "terminou" },
+    { "id": "t4", "from": "verifying", "to": "done", "label": "ok" },
+    { "id": "t5", "from": "running", "to": "approval", "label": "approval.request", "variant": "security" },
+    { "id": "t6", "from": "approval", "to": "running", "label": "aprovado ou recusado" },
+    { "id": "t7", "from": "queued", "to": "blocked", "label": "guard ou cota", "variant": "security" },
+    { "id": "t8", "from": "blocked", "to": "queued", "label": "condição resolvida", "variant": "dashed" },
+    { "id": "t9", "from": "running", "to": "interrupting", "label": "sessions.interrupt" },
+    { "id": "t10", "from": "interrupting", "to": "interrupted", "label": "CLI encerrado" },
+    { "id": "t11", "from": "running", "to": "failed", "label": "erro do CLI", "variant": "security" },
+    { "id": "t12", "from": "verifying", "to": "failed", "label": "verificação falhou", "variant": "security" }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "Sessão ≠ painel", "items": ["Fechar o painel no Agent Dock não muda o estado", "A sessão continua listada em Sessões e pode ser reaberta"] },
+    { "dot": "amber", "title": "Honestidade", "items": ["Estado só muda por evento do adaptador ou do core", "Sem progresso estimado: o progresso vem de plano, verificação e aprovações"] },
+    { "dot": "rose", "title": "Interromper", "items": ["Ação separada, com confirmação", "Usa o mecanismo nativo de cada harness"] }
+  ]
+}

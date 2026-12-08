@@ -1,0 +1,232 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Harness Studio v0.1 — arquitetura implementada (estado do Gate reprovado)",
+    "output": "docs/architecture/arquitetura-atual-v0.1.html",
+    "quality_profile": "showcase",
+    "locale": "pt-BR"
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "po",
+      "type": "external",
+      "label": "Usuário (PO)",
+      "sublabel": "instalador NSIS v0.1"
+    },
+    {
+      "id": "ui",
+      "type": "frontend",
+      "label": "UI React 19",
+      "sublabel": "uma visão por vez (activeView)",
+      "tag": "tema sem efeito · D-01",
+      "explanation": "Toda a navegação é um switch sobre activeView. Trocar de visão desmonta a anterior. Nenhuma chamada a projects.add existe na UI (D-02), e as 556 classes de paleta crua ignoram o tema salvo (D-01). Evidência no commit 73b5154: apps/desktop/src/App.tsx:175-200; apps/desktop/src/store/ui.ts:6-58; apps/desktop/src/lib/core.ts:58-92."
+    },
+    {
+      "id": "shell",
+      "type": "backend",
+      "label": "Shell Tauri (Rust)",
+      "sublabel": "comandos core_call e fs_*",
+      "tag": "sem plugin dialog/opener",
+      "explanation": "Evidência no commit 73b5154: apps/desktop/src-tauri/src/commands.rs:14-95; apps/desktop/src-tauri/src/pipe_client.rs:323-400."
+    },
+    {
+      "id": "fsidx",
+      "type": "backend",
+      "label": "Índice, busca e watch",
+      "sublabel": "ignore + nucleo + notify",
+      "explanation": "Evidência no commit 73b5154: apps/desktop/src-tauri/src/fs/index.rs:25; apps/desktop/src-tauri/src/fs/read.rs:72; apps/desktop/src-tauri/src/fs/watch.rs:72."
+    },
+    {
+      "id": "supervisor",
+      "type": "backend",
+      "label": "Supervisor do core",
+      "sublabel": "spawn + backoff",
+      "explanation": "Evidência no commit 73b5154: apps/desktop/src-tauri/src/core_supervisor.rs:233-270."
+    },
+    {
+      "id": "projfiles",
+      "type": "database",
+      "label": "Pasta do projeto",
+      "sublabel": "somente leitura"
+    },
+    {
+      "id": "core",
+      "type": "backend",
+      "label": "harness-core (Node)",
+      "sublabel": "JSON-RPC NDJSON + token",
+      "emphasis": true,
+      "explanation": "Evidência no commit 73b5154: packages/core/src/main.ts:15-35; packages/core/src/rpc/server.ts:146-250; packages/core/src/rpc/methods.ts:390-406."
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "label": "Guard de cobrança",
+      "sublabel": "checkCoverage / checkDispatch",
+      "explanation": "Evidência no commit 73b5154: packages/core/src/billing/guard.ts:226; packages/core/src/billing/guard.ts:436."
+    },
+    {
+      "id": "chatl0",
+      "type": "backend",
+      "label": "Chat Camada 0",
+      "sublabel": "intenções locais, 0 tokens",
+      "explanation": "Evidência no commit 73b5154: packages/core/src/chat-l0/answer.ts:1; packages/core/src/rpc/methods.ts:929."
+    },
+    {
+      "id": "scheduler",
+      "type": "backend",
+      "label": "QuotaScheduler",
+      "sublabel": "existe só nos testes",
+      "tag": "não instanciado · D-04",
+      "explanation": "Evidência no commit 73b5154: packages/core/src/telemetry/quota/scheduler.ts:44-60; packages/core/src/rpc/server.ts:222-235."
+    },
+    {
+      "id": "sqlite",
+      "type": "database",
+      "label": "SQLite WAL",
+      "sublabel": "harness.db (node:sqlite)",
+      "explanation": "Evidência no commit 73b5154: packages/core/src/db/sqlite.ts:27."
+    },
+    {
+      "id": "clis",
+      "type": "external",
+      "label": "CLIs codex · claude · agy",
+      "sublabel": "leituras de cota sem turno",
+      "explanation": "Evidência no commit 73b5154: packages/core/src/telemetry/quota/claude.ts:775; packages/core/src/telemetry/quota/antigravity.ts:248."
+    },
+    {
+      "id": "hscli",
+      "type": "frontend",
+      "label": "CLI hs",
+      "sublabel": "único caminho para projects.add",
+      "explanation": "Evidência no commit 73b5154: apps/cli/src/hs.ts:1-20."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "harness-studio.exe (WebView2 + Rust)",
+      "wraps": [
+        "ui",
+        "shell",
+        "fsidx",
+        "supervisor"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "harness-core (node.exe)",
+      "wraps": [
+        "core",
+        "guard",
+        "chatl0",
+        "scheduler"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "po-ui",
+      "from": "po",
+      "to": "ui",
+      "label": "usa",
+      "variant": "emphasis"
+    },
+    {
+      "id": "ui-shell",
+      "from": "ui",
+      "to": "shell",
+      "label": "invoke",
+      "variant": "emphasis"
+    },
+    {
+      "id": "shell-core",
+      "from": "shell",
+      "to": "core",
+      "label": "named pipe",
+      "variant": "emphasis"
+    },
+    {
+      "id": "shell-fs",
+      "from": "shell",
+      "to": "fsidx",
+      "label": "fs_*"
+    },
+    {
+      "id": "fs-files",
+      "from": "fsidx",
+      "to": "projfiles",
+      "label": "lê"
+    },
+    {
+      "id": "sup-core",
+      "from": "supervisor",
+      "to": "core",
+      "label": "spawn"
+    },
+    {
+      "id": "core-guard",
+      "from": "core",
+      "to": "guard",
+      "label": "valida",
+      "variant": "security"
+    },
+    {
+      "id": "core-chat",
+      "from": "core",
+      "to": "chatl0",
+      "label": "chat.ask"
+    },
+    {
+      "id": "core-db",
+      "from": "core",
+      "to": "sqlite",
+      "label": "SQL"
+    },
+    {
+      "id": "core-sched",
+      "from": "core",
+      "to": "scheduler",
+      "label": "opcional, ausente",
+      "variant": "dashed"
+    },
+    {
+      "id": "sched-clis",
+      "from": "scheduler",
+      "to": "clis",
+      "label": "nunca roda",
+      "variant": "dashed"
+    },
+    {
+      "id": "cli-core",
+      "from": "hscli",
+      "to": "core",
+      "label": "JSON-RPC"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "Defeitos na cadeia",
+      "items": [
+        "D-02: UI sem projects.add nem seletor de pasta; projetos = 0 no banco real",
+        "D-03: Explorer depende de projeto ativo, então nunca lista arquivos",
+        "D-04: quota.refresh devolve lista vazia do SQLite; quota_snapshots = 0",
+        "D-01: 556 classes de paleta crua, CodeMirror oneDark e Mermaid dark fixos"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Preservado",
+      "items": [
+        "Guard de cobrança, atestados e remoção de chaves de API",
+        "SQLite, migrations, sementes de capacidades e preços",
+        "Leitura isolada de arquivos, busca e watch em Rust",
+        "Chat Camada 0, report.build, routing.apply, Script Registry"
+      ]
+    }
+  ]
+}
