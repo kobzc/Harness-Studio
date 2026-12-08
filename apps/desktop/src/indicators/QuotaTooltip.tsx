@@ -9,6 +9,7 @@ import {
   formatRelativeInstant,
   formatWindowLabel,
   isKnownQuotaReason,
+  latestObservedPlan,
   resolveRemainingFraction,
 } from './formatQuota';
 import type { QuotaFault } from './quotaFault';
@@ -99,7 +100,7 @@ export function QuotaTooltip({
   const { t, locale } = useT();
   const groups = groupWindowsByBucket(windows);
   const showBuckets = groups.length > 1;
-  const plan = windows.find((w) => w.plan !== 'unknown')?.plan ?? windows[0]?.plan ?? null;
+  const plan = latestObservedPlan(windows);
 
   return (
     <div className="space-y-1 p-3">

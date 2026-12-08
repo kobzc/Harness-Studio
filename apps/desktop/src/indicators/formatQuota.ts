@@ -8,6 +8,23 @@ import {
 } from '@hs/protocol';
 import { createFormatters, type Locale, type MessageKey, translate } from '../i18n';
 
+/** A retained window can carry an older plan than the latest provider observation. */
+export function latestObservedPlan(windows: readonly QuotaWindow[]): PlanId | null {
+  let latest: QuotaWindow | undefined;
+  for (const window of windows) {
+    const previousTime = latest?.readAt ?? '';
+    const readAt = window.readAt ?? '';
+    if (
+      !latest ||
+      readAt > previousTime ||
+      (readAt === previousTime && window.plan === 'unknown')
+    ) {
+      latest = window;
+    }
+  }
+  return latest?.plan ?? null;
+}
+
 export type QuotaTone = 'ok' | 'warn' | 'crit' | 'muted';
 
 export interface FormatQuotaOptions {

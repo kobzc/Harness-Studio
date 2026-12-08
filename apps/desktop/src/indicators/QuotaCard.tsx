@@ -8,6 +8,7 @@ import {
   formatProviderName,
   formatQuota,
   formatWindowLabel,
+  latestObservedPlan,
   type QuotaTone,
 } from './formatQuota';
 import { groupWindowsByBucket } from './windows';
@@ -64,7 +65,7 @@ export function QuotaCard({
   const { t } = useT();
 
   const providerName = formatProviderName(providerId);
-  const detectedPlan = windows.find((w) => w.plan !== 'unknown')?.plan ?? windows[0]?.plan ?? null;
+  const detectedPlan = latestObservedPlan(windows);
   const bucketGroups = groupWindowsByBucket(windows);
   const showBucketHeaders =
     bucketGroups.length > 1 || (providerId === 'antigravity' && bucketGroups.length > 0);

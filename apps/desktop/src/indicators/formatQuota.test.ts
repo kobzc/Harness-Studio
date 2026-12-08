@@ -7,6 +7,7 @@ import {
   formatQuota,
   formatRelativeInstant,
   formatWindowLabel,
+  latestObservedPlan,
   resolveRemainingFraction,
 } from './formatQuota';
 
@@ -281,4 +282,11 @@ describe('resolveRemainingFraction and formatRelativeInstant', () => {
     expect(formatRelativeInstant(null, NOW_ISO, 'en')).toBeNull();
     expect(formatRelativeInstant('not a date', NOW_ISO, 'en')).toBeNull();
   });
+});
+
+it('shows the latest unknown plan even when an older weekly window still knows a plan', () => {
+  const weekly = makeWindow({ window: '7d', readAt: '2026-12-05T11:00:00.000Z' });
+  const current = makeWindow({ plan: 'unknown' });
+  expect(latestObservedPlan([weekly, current])).toBe('unknown');
+  expect(latestObservedPlan([current, weekly])).toBe('unknown');
 });
