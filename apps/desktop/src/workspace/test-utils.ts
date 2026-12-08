@@ -94,6 +94,7 @@ export function installFakeCore(options: FakeCoreOptions = {}): FakeCore {
     'attestations.set': () => ({}),
     'routing.get': () => null,
     'quota.list': () => [],
+    'capabilities.list': () => [],
     ...options.handlers,
   };
 

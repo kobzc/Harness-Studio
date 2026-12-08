@@ -1,8 +1,8 @@
 import type { WorktreeInfo } from '@hs/protocol';
 import { useQuery } from '@tanstack/react-query';
-import { Bot, FileCode2, GitBranch, RotateCcw, Zap } from 'lucide-react';
+import { Bot, FileCode2, GitBranch, RotateCcw, Send, Workflow, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useT } from '../i18n';
+import { type MessageKey, useT } from '../i18n';
 import { type CoreStatus, coreCall, restartCore } from '../lib/core';
 import { useProjectsList } from '../lib/projects';
 import { useLayoutStore } from '../store/layout';
@@ -157,6 +157,9 @@ export function StatusBar() {
   const isCoreReady = useUiStore((s) => s.coreStatus.state === 'ready');
   const activeProjectId = useUiStore((s) => s.activeProjectId);
   const focusDispatcher = useLayoutStore((s) => s.focusDispatcher);
+  const dispatcherMode = useLayoutStore((s) => s.dispatcherMode);
+  const ModeIcon = { zero: Zap, direct: Send, orchestrator: Workflow }[dispatcherMode];
+  const modeLabel = t(`workspace.status.mode.${dispatcherMode}` as MessageKey);
   const showSidebar = useLayoutStore((s) => s.showSidebar);
   const activeTab = useLayoutStore((s) =>
     s.editor.tabs.find((tab) => tab.id === s.editor.activeTabId),
@@ -182,10 +185,11 @@ export function StatusBar() {
         type="button"
         onClick={focusDispatcher}
         title={t('workspace.status.mode')}
+        aria-label={`${t('workspace.status.mode')}: ${modeLabel}`}
         className={BUTTON_ITEM}
       >
-        <Zap className="size-3" aria-hidden="true" />
-        {t('workspace.status.mode.zero')}
+        <ModeIcon className="size-3" aria-hidden="true" />
+        {modeLabel}
       </button>
       <button
         type="button"

@@ -1,0 +1,112 @@
+import { Bot } from 'lucide-react';
+import { Fragment, useRef, useState } from 'react';
+import { useT } from '../../i18n';
+import { selectVisiblePanes, useLayoutStore } from '../../store/layout';
+import { DispatcherSlot } from '../DispatcherHost';
+import { DockPane } from './DockPane';
+import { PaneSplitter } from './PaneSplitter';
+import { PANE_MIN_HEIGHT, type PaneWeights, resizeWeights, weightOf } from './paneWeights';
+
+/**
+ * The Agent Dock body: ordered panes with splitters, collapse, maximize and reorder, plus the
+ * honest empty state while there is no session pane. Only the Dispatcher pane exists in this
+ * phase; session panes arrive with real sessions (v0.2).
+ */
+export function AgentDock() {
+  const { t } = useT();
+  const dockPanes = useLayoutStore((s) => s.dockPanes);
+  const maximizedPaneId = useLayoutStore((s) => s.maximizedPaneId);
+  const [weights, setWeights] = useState<PaneWeights>({});
+  const wrappers = useRef(new Map<string, HTMLElement>());
+
+  const visible = selectVisiblePanes({ dockPanes });
+  const shown = maximizedPaneId ? visible.filter((pane) => pane.id === maximizedPaneId) : visible;
+  const hasSession = visible.some((pane) => pane.kind === 'session');
+
+  const resize = (aId: string, bId: string, deltaPx: number) => {
+    const a = wrappers.current.get(aId);
+    const b = wrappers.current.get(bId);
+    if (!a || !b) {
+      return;
+    }
+    const total = weightOf(weights, aId) + weightOf(weights, bId);
+    setWeights((current) =>
+      resizeWeights(current, aId, bId, deltaPx, (a.offsetHeight + b.offsetHeight) / total),
+    );
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {visible.length > 0 && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {visible.map((pane, index) => {
+            const isShown = shown.includes(pane);
+            const shownIndex = shown.indexOf(pane);
+            const next = shown[shownIndex + 1];
+            const splitBelow = isShown && next && !pane.collapsed && !next.collapsed;
+            const share = weightOf(weights, pane.id);
+            const nextShare = next ? weightOf(weights, next.id) : 0;
+            return (
+              <Fragment key={pane.id}>
+                <div
+                  ref={(element) => {
+                    if (element) {
+                      wrappers.current.set(pane.id, element);
+                    } else {
+                      wrappers.current.delete(pane.id);
+                    }
+                  }}
+                  hidden={!isShown}
+                  className="flex min-h-0 flex-col"
+                  style={
+                    pane.collapsed
+                      ? { flex: 'none' }
+                      : { flex: `${share} 1 0px`, minHeight: PANE_MIN_HEIGHT }
+                  }
+                >
+                  <DockPane
+                    pane={pane}
+                    index={index}
+                    total={visible.length}
+                    maximized={maximizedPaneId === pane.id}
+                  >
+                    {pane.kind === 'dispatcher' ? (
+                      <DispatcherSlot location="dock" />
+                    ) : (
+                      <div className="grid flex-1 place-items-center p-4 text-center text-xs text-muted">
+                        {t('workspace.dock.empty')}
+                      </div>
+                    )}
+                  </DockPane>
+                </div>
+                {isShown &&
+                  next &&
+                  (splitBelow ? (
+                    <PaneSplitter
+                      label={t('workspace.dock.pane.resize')}
+                      value={(share / (share + nextShare)) * 100}
+                      onDelta={(delta) => resize(pane.id, next.id, delta)}
+                    />
+                  ) : (
+                    <div className="h-px shrink-0 bg-line" />
+                  ))}
+              </Fragment>
+            );
+          })}
+        </div>
+      )}
+      {!hasSession && (
+        <div
+          className={`grid place-items-center p-6 text-center ${
+            visible.length === 0 ? 'flex-1' : 'shrink-0 border-t border-line'
+          }`}
+        >
+          <div className="space-y-2">
+            <Bot className="mx-auto size-6 text-subtle" aria-hidden="true" />
+            <p className="text-xs text-muted">{t('workspace.dock.empty')}</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

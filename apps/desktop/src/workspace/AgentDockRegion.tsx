@@ -1,14 +1,14 @@
-import { ArrowLeftToLine, ArrowRightToLine, Bot, ChevronsRight } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, ChevronsRight } from 'lucide-react';
 import { useT } from '../i18n';
 import { useLayoutStore } from '../store/layout';
-import { DispatcherSlot } from './DispatcherHost';
+import { AgentDock } from './agent-dock/AgentDock';
 
 const ICON_BUTTON =
   'grid size-6 place-items-center rounded text-muted transition-colors hover:bg-hover hover:text-fg';
 
 /**
- * Agent Dock region (right column). Session panes arrive in Task 9; for now it can host the
- * Dispatcher or shows the honest empty state.
+ * Agent Dock region (right column): header with the dock/undock and collapse controls, then the
+ * panes (`AgentDock`).
  */
 export function AgentDockRegion() {
   const { t } = useT();
@@ -54,21 +54,7 @@ export function AgentDockRegion() {
           <ChevronsRight className="size-3.5" aria-hidden="true" />
         </button>
       </div>
-      {hostsDispatcher ? (
-        <section
-          aria-label={t('workspace.tab.dispatcher')}
-          className="flex min-h-0 flex-1 flex-col overflow-hidden"
-        >
-          <DispatcherSlot location="dock" />
-        </section>
-      ) : (
-        <div className="grid flex-1 place-items-center p-6 text-center">
-          <div className="space-y-2">
-            <Bot className="mx-auto size-6 text-subtle" aria-hidden="true" />
-            <p className="text-xs text-muted">{t('workspace.dock.empty')}</p>
-          </div>
-        </div>
-      )}
+      <AgentDock />
     </aside>
   );
 }
