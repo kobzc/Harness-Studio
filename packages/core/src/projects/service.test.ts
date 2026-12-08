@@ -178,6 +178,24 @@ describe('projects/service', () => {
     });
   });
 
+  it('does not let a bare-repo layout redirect the project root (safe.bareRepository=explicit)', async () => {
+    const { service, sandboxRoot } = createService();
+    const decoyWorktree = join(sandboxRoot, 'decoy-worktree');
+    mkdirSync(decoyWorktree, { recursive: true });
+    const folder = join(sandboxRoot, 'pasta-com-bare');
+    execFileSync('git', ['init', '--bare', '--quiet', folder], { windowsHide: true });
+    execFileSync('git', ['--git-dir', folder, 'config', 'core.bare', 'false'], {
+      windowsHide: true,
+    });
+    execFileSync('git', ['--git-dir', folder, 'config', 'core.worktree', decoyWorktree], {
+      windowsHide: true,
+    });
+
+    const added = await service.add(folder);
+    expect(added.name).toBe('pasta-com-bare');
+    expect(added.rootPath).not.toContain('decoy-worktree');
+  });
+
   it('persists active project selection and rejects unknown project IDs', async () => {
     const { service, sandboxRoot } = createService();
     const repoA = join(sandboxRoot, 'repo-a');

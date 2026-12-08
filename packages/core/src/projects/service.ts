@@ -207,7 +207,16 @@ export class ProjectsService {
       const gitCmd = await resolveCommand('git', childEnv);
       const child = spawnSafe(
         gitCmd,
-        ['-c', 'core.quotepath=false', 'rev-parse', '--show-toplevel'],
+        // Same hardening as runGit: a bare-repo layout inside the folder must never be discovered
+        // (its core.worktree could redirect the project root anywhere on disk).
+        [
+          '-c',
+          'core.quotepath=false',
+          '-c',
+          'safe.bareRepository=explicit',
+          'rev-parse',
+          '--show-toplevel',
+        ],
         { cwd: resolvedInput, env: childEnv, timeoutMs: 10_000 },
       );
       const runResult = await child.result;
