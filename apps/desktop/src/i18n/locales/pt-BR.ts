@@ -67,6 +67,9 @@ export const ptBR: Record<MessageKey, string> = {
     'Histórico, retomada e temperatura de cache chegam junto com as sessões dos agentes.',
   'workspace.tabs.label': 'Abas abertas',
   'workspace.tabs.close': 'Fechar {title}',
+  'error.boundary.title': 'Algo deu errado nesta área',
+  'error.boundary.retry': 'Tentar novamente',
+  'error.boundary.reload': 'Recarregar aplicativo',
   'workspace.tabs.empty': 'Nenhuma aba aberta',
   'workspace.tabs.emptyHint':
     'Escolha uma atividade ou use Ctrl+P para abrir a paleta de comandos.',

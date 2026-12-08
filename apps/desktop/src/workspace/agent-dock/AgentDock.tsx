@@ -3,6 +3,7 @@ import { Fragment, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { selectVisiblePanes, useLayoutStore } from '../../store/layout';
 import { DispatcherSlot } from '../DispatcherHost';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { DockPane } from './DockPane';
 import { PaneSplitter } from './PaneSplitter';
 import { PANE_MIN_HEIGHT, type PaneWeights, resizeWeights, weightOf } from './paneWeights';
@@ -70,13 +71,15 @@ export function AgentDock() {
                     total={visible.length}
                     maximized={maximizedPaneId === pane.id}
                   >
-                    {pane.kind === 'dispatcher' ? (
-                      <DispatcherSlot location="dock" />
-                    ) : (
-                      <div className="grid flex-1 place-items-center p-4 text-center text-xs text-muted">
-                        {t('workspace.dock.empty')}
-                      </div>
-                    )}
+                    <ErrorBoundary>
+                      {pane.kind === 'dispatcher' ? (
+                        <DispatcherSlot location="dock" />
+                      ) : (
+                        <div className="grid flex-1 place-items-center p-4 text-center text-xs text-muted">
+                          {t('workspace.dock.empty')}
+                        </div>
+                      )}
+                    </ErrorBoundary>
                   </DockPane>
                 </div>
                 {isShown &&

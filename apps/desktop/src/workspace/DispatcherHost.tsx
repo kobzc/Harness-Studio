@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } fro
 import { createPortal } from 'react-dom';
 import { type DispatcherLocation, useLayoutStore } from '../store/layout';
 import { DispatcherView } from '../views/dispatcher';
+import { ErrorBoundary } from './ErrorBoundary';
 
 /**
  * Single Dispatcher instance (ADR-0014 §4, Arquitetura v4 §5).
@@ -78,7 +79,7 @@ export function DispatcherHost({ children }: DispatcherHostProps) {
     }
   }, [host, offsets, target]);
 
-  return createPortal(children ?? <DispatcherView />, host);
+  return createPortal(<ErrorBoundary>{children ?? <DispatcherView />}</ErrorBoundary>, host);
 }
 
 export interface DispatcherSlotProps {

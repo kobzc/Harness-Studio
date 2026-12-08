@@ -4,6 +4,7 @@ import { DISPATCHER_TAB_ID, selectMountedTabIds, useLayoutStore } from '../store
 import { useUiStore } from '../store/ui';
 import { CloseDirtyTabDialog } from './CloseDirtyTabDialog';
 import { DispatcherSlot } from './DispatcherHost';
+import { ErrorBoundary } from './ErrorBoundary';
 import { TabContent } from './TabContent';
 import { TabStrip, tabPanelId } from './TabStrip';
 import { Welcome } from './Welcome';
@@ -51,7 +52,9 @@ export function EditorArea({ preferencesLoaded }: { preferencesLoaded: boolean }
               hidden={showWelcome || tab.id !== activeTabId}
               className="absolute inset-0 overflow-auto"
             >
-              <TabContent tab={tab} />
+              <ErrorBoundary>
+                <TabContent tab={tab} />
+              </ErrorBoundary>
             </div>
           ))}
         {showWelcome && <Welcome />}

@@ -70,6 +70,9 @@ export const es: Record<MessageKey, string> = {
     'El historial, la reanudación y la temperatura de caché llegan junto con las sesiones de los agentes.',
   'workspace.tabs.label': 'Pestañas abiertas',
   'workspace.tabs.close': 'Cerrar {title}',
+  'error.boundary.title': 'Algo salió mal en esta área',
+  'error.boundary.retry': 'Intentar de nuevo',
+  'error.boundary.reload': 'Recargar la aplicación',
   'workspace.tabs.empty': 'Ninguna pestaña abierta',
   'workspace.tabs.emptyHint':
     'Elige una actividad o pulsa Ctrl+P para abrir la paleta de comandos.',

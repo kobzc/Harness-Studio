@@ -177,9 +177,11 @@ describe('Workspace smoke: every activity and tab kind, 3 locales, 6 theme x mod
               expect(activePanel(tab.id).textContent?.length ?? 0).toBeGreaterThan(0);
             }
           }
-          // No view may have thrown: nothing renders a crash alert of its own.
+          // No area may have fallen back to the ErrorBoundary (catalog title, 3 locales).
           expect(
-            screen.queryByText(/Something went wrong|Algo deu errado|Algo salió mal/),
+            screen.queryByText(
+              /Something went wrong in this area|Algo deu errado nesta área|Algo salió mal en esta área/,
+            ),
           ).toBeNull();
         }
       }
