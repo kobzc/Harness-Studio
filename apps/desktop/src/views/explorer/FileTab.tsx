@@ -28,11 +28,23 @@ export function FileTab({ tab }: { tab: TabRef }) {
   const project = useActiveProject();
   const rootPath = project?.rootPath ?? null;
   const path = tab.path ?? '';
-  const key = rootPath ? bufferKey(rootPath, path) : '';
-  const buffer = useEditorBuffers((s) => (key ? s.buffers[key] : undefined));
+  if (!rootPath) {
+    return (
+      <div className="grid h-full place-items-center p-6 text-xs text-muted">
+        {t('explorer.loadingFile')}
+      </div>
+    );
+  }
+  return <ProjectFileTab key={bufferKey(rootPath, path)} rootPath={rootPath} path={path} />;
+}
+
+function ProjectFileTab({ rootPath, path }: { rootPath: string; path: string }) {
+  const { t } = useT();
+  const key = bufferKey(rootPath, path);
+  const buffer = useEditorBuffers((s) => s.buffers[key]);
 
   useEffect(() => {
-    if (rootPath && path) {
+    if (path) {
       void openBuffer(rootPath, path);
     }
   }, [rootPath, path]);
@@ -47,14 +59,6 @@ export function FileTab({ tab }: { tab: TabRef }) {
       setComparing(false);
     }
   }, [changedOnDisk]);
-
-  if (!rootPath) {
-    return (
-      <div className="grid h-full place-items-center p-6 text-xs text-muted">
-        {t('explorer.loadingFile')}
-      </div>
-    );
-  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">

@@ -158,37 +158,42 @@ export function installFakeCore(options: FakeCoreOptions = {}): FakeCore {
 }
 
 export interface FakeFs {
-  files: Map<string, { content: string; hash: string }>;
+  files: Map<string, Map<string, { content: string; hash: string }>>;
   invoke: ReturnType<typeof vi.fn>;
   /** Simulates another program writing a file (new hash) and the watcher reporting it. */
-  externalWrite: (path: string, content: string) => void;
+  externalWrite: (rootPath: string, path: string, content: string) => void;
   /** Fires `fs://changed` for the given paths. */
-  emitChange: (paths: string[]) => void;
+  emitChange: (rootPath: string, paths: string[]) => void;
   calls: (command: string) => Array<Record<string, unknown>>;
 }
 
 /**
- * Fake Rust fs commands over an in-memory project (no Tauri): list, read (with hashes), write
+ * Fake Rust fs commands over in-memory projects (no Tauri): list, read (with hashes), write
  * (hash check: `E_CONFLICT` / `E_EXISTS`, like `fs_write_file`), watch and `fs://changed`.
  */
-export function installFakeFs(rootPath: string, initial: Record<string, string>): FakeFs {
+export function installFakeFs(initial: Record<string, Record<string, string>>): FakeFs {
   let counter = 0;
   const nextHash = () => {
     counter += 1;
     return `hash-${counter}`;
   };
-  const files = new Map<string, { content: string; hash: string }>();
-  for (const [path, content] of Object.entries(initial)) {
-    files.set(path, { content, hash: nextHash() });
-  }
+  const files = new Map(
+    Object.entries(initial).map(([rootPath, entries]) => [
+      rootPath,
+      new Map(
+        Object.entries(entries).map(([path, content]) => [path, { content, hash: nextHash() }]),
+      ),
+    ]),
+  );
   const listeners = new Set<(payload: FsChangeEvent) => void>();
 
   const invoke = vi.fn(async (command: string, args: Record<string, unknown> = {}) => {
     const relPath = String(args.relPath ?? '');
+    const project = files.get(String(args.rootPath ?? ''));
     switch (command) {
       case 'fs_list_files': {
         const dirs = new Set<string>();
-        for (const path of files.keys()) {
+        for (const path of project?.keys() ?? []) {
           const parts = path.split('/');
           for (let i = 1; i < parts.length; i += 1) {
             dirs.add(parts.slice(0, i).join('/'));
@@ -196,7 +201,7 @@ export function installFakeFs(rootPath: string, initial: Record<string, string>)
         }
         return [
           ...[...dirs].map((path) => ({ path, name: path, isDir: true, sizeBytes: 0 })),
-          ...[...files.entries()].map(([path, file]) => ({
+          ...[...(project?.entries() ?? [])].map(([path, file]) => ({
             path,
             name: path.slice(path.lastIndexOf('/') + 1),
             isDir: false,
@@ -205,7 +210,7 @@ export function installFakeFs(rootPath: string, initial: Record<string, string>)
         ] satisfies FileEntry[];
       }
       case 'fs_read_file': {
-        const file = files.get(relPath);
+        const file = project?.get(relPath);
         if (!file) {
           throw { code: 'E_NOT_FOUND', path: relPath };
         }
@@ -220,7 +225,10 @@ export function installFakeFs(rootPath: string, initial: Record<string, string>)
         } satisfies ReadFileResult;
       }
       case 'fs_write_file': {
-        const file = files.get(relPath);
+        if (!project) {
+          throw { code: 'E_NOT_FOUND', path: relPath };
+        }
+        const file = project?.get(relPath);
         const expected = args.expectedHash ?? null;
         if (expected === null && file) {
           throw { code: 'E_EXISTS', path: relPath };
@@ -229,7 +237,7 @@ export function installFakeFs(rootPath: string, initial: Record<string, string>)
           throw { code: 'E_CONFLICT', path: relPath, detail: 'changed on disk' };
         }
         const hash = nextHash();
-        files.set(relPath, { content: String(args.content), hash });
+        project.set(relPath, { content: String(args.content), hash });
         return { path: relPath, hash, sizeBytes: String(args.content).length };
       }
       default:
@@ -237,7 +245,7 @@ export function installFakeFs(rootPath: string, initial: Record<string, string>)
     }
   });
 
-  const emitChange = (paths: string[]) => {
+  const emitChange = (rootPath: string, paths: string[]) => {
     for (const listener of listeners) {
       listener({ rootPath, changedPaths: paths });
     }
@@ -260,8 +268,12 @@ export function installFakeFs(rootPath: string, initial: Record<string, string>)
   return {
     files,
     invoke,
-    externalWrite: (path, content) => {
-      files.set(path, { content, hash: nextHash() });
+    externalWrite: (rootPath, path, content) => {
+      const project = files.get(rootPath);
+      if (!project) {
+        throw new Error('Missing fake project');
+      }
+      project.set(path, { content, hash: nextHash() });
     },
     emitChange,
     calls: (command) =>

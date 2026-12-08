@@ -32,7 +32,7 @@ const CHANGE: FileChange = {
 const layout = () => useLayoutStore.getState();
 
 async function renderShell(files: Record<string, string>, changes: FileChange[] = [CHANGE]) {
-  const fs = installFakeFs(PROJECT_A.rootPath, files);
+  const fs = installFakeFs({ [PROJECT_A.rootPath]: files });
   const core = installFakeCore({
     settings: { active_project_id: PROJECT_A.id },
     handlers: {
@@ -118,7 +118,7 @@ describe('Explorer side bar and file editor', () => {
 
   it('shows distinct loading, empty and error states, and the open-folder hint without a project', async () => {
     let rejectList: (reason: unknown) => void = () => {};
-    const fake = installFakeFs(PROJECT_A.rootPath, {});
+    const fake = installFakeFs({ [PROJECT_A.rootPath]: {} });
     const original = fake.invoke.getMockImplementation() as
       | ((command: string, args?: Record<string, unknown>) => unknown)
       | undefined;
@@ -186,14 +186,16 @@ describe('Explorer side bar and file editor', () => {
     act(() => layout().openTab(fileTab('src/a.ts')));
     const view = await editorOf('file:src/a.ts');
     expect(view.state.doc.toString()).toBe('one\n');
-    const readHash = fs.files.get('src/a.ts')?.hash;
+    const readHash = fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.hash;
 
     type(view, 'two\n');
     expect(within(tabNamed(/a\.ts/)).getByTestId('tab-dirty')).toBeInTheDocument();
     expect(screen.getByTestId('file-viewer')).toHaveAttribute('data-dirty', 'true');
 
     pressCtrl('s');
-    await waitFor(() => expect(fs.files.get('src/a.ts')?.content).toBe('one\ntwo\n'));
+    await waitFor(() =>
+      expect(fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.content).toBe('one\ntwo\n'),
+    );
     expect(fs.calls('fs_write_file')).toEqual([
       {
         rootPath: PROJECT_A.rootPath,
@@ -210,7 +212,7 @@ describe('Explorer side bar and file editor', () => {
     act(() => layout().openTab(fileTab('src/a.ts')));
     const view = await editorOf('file:src/a.ts');
     type(view, 'mine\n');
-    fs.externalWrite('src/a.ts', 'theirs\n');
+    fs.externalWrite(PROJECT_A.rootPath, 'src/a.ts', 'theirs\n');
 
     pressCtrl('s');
     let dialog = await screen.findByRole('alertdialog', { name: 'O arquivo mudou no disco' });
@@ -221,11 +223,13 @@ describe('Explorer side bar and file editor', () => {
     pressCtrl('s');
     dialog = await screen.findByRole('alertdialog', { name: 'O arquivo mudou no disco' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sobrescrever' }));
-    await waitFor(() => expect(fs.files.get('src/a.ts')?.content).toBe('one\nmine\n'));
+    await waitFor(() =>
+      expect(fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.content).toBe('one\nmine\n'),
+    );
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
 
     type(view, 'draft\n');
-    fs.externalWrite('src/a.ts', 'newer\n');
+    fs.externalWrite(PROJECT_A.rootPath, 'src/a.ts', 'newer\n');
     pressCtrl('s');
     dialog = await screen.findByRole('alertdialog', { name: 'O arquivo mudou no disco' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Recarregar do disco' }));
@@ -238,13 +242,15 @@ describe('Explorer side bar and file editor', () => {
     act(() => layout().openTab(fileTab('src/a.ts')));
     const view = await editorOf('file:src/a.ts');
     type(view, 'mine\n');
-    fs.externalWrite('src/a.ts', 'theirs\n');
-    const diskHash = fs.files.get('src/a.ts')?.hash;
+    fs.externalWrite(PROJECT_A.rootPath, 'src/a.ts', 'theirs\n');
+    const diskHash = fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.hash;
 
     pressCtrl('s');
     const dialog = await screen.findByRole('alertdialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sobrescrever' }));
-    await waitFor(() => expect(fs.files.get('src/a.ts')?.content).toBe('one\nmine\n'));
+    await waitFor(() =>
+      expect(fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.content).toBe('one\nmine\n'),
+    );
     expect(fs.calls('fs_write_file').at(-1)?.expectedHash).toBe(diskHash);
   });
 
@@ -267,7 +273,7 @@ describe('Explorer side bar and file editor', () => {
     await waitFor(() =>
       expect(layout().editor.tabs.some((tab) => tab.id === 'file:src/a.ts')).toBe(false),
     );
-    expect(fs.files.get('src/a.ts')?.content).toBe('one\nedit\n');
+    expect(fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.content).toBe('one\nedit\n');
 
     // Ctrl+W goes through the same confirmation; Descartar closes without writing.
     act(() => layout().openTab(fileTab('src/b.ts')));
@@ -276,7 +282,7 @@ describe('Explorer side bar and file editor', () => {
     dialog = await screen.findByRole('alertdialog', { name: 'Salvar as alterações em b.ts?' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Descartar' }));
     expect(layout().editor.tabs.some((tab) => tab.id === 'file:src/b.ts')).toBe(false);
-    expect(fs.files.get('src/b.ts')?.content).toBe('bee\n');
+    expect(fs.files.get(PROJECT_A.rootPath)?.get('src/b.ts')?.content).toBe('bee\n');
     expect(useEditorBuffers.getState().buffers).toEqual({});
   });
 
@@ -318,9 +324,9 @@ describe('Explorer side bar and file editor', () => {
     const viewB = await editorOf('file:src/b.ts');
     type(viewB, 'mine\n');
 
-    fs.externalWrite('src/a.ts', 'one\nexternal\n');
-    fs.externalWrite('src/b.ts', 'bee external\n');
-    act(() => fs.emitChange(['src/a.ts', 'src/b.ts']));
+    fs.externalWrite(PROJECT_A.rootPath, 'src/a.ts', 'one\nexternal\n');
+    fs.externalWrite(PROJECT_A.rootPath, 'src/b.ts', 'bee external\n');
+    act(() => fs.emitChange(PROJECT_A.rootPath, ['src/a.ts', 'src/b.ts']));
 
     await waitFor(() => expect(viewA.state.doc.toString()).toBe('one\nexternal\n'));
     const banner = await within(panel('file:src/b.ts')).findByRole('alert');
@@ -334,8 +340,8 @@ describe('Explorer side bar and file editor', () => {
     act(() => layout().openTab(fileTab('src/b.ts')));
     const view = await editorOf('file:src/b.ts');
     type(view, 'mine\n');
-    fs.externalWrite('src/b.ts', 'bee external\n');
-    act(() => fs.emitChange(['src/b.ts']));
+    fs.externalWrite(PROJECT_A.rootPath, 'src/b.ts', 'bee external\n');
+    act(() => fs.emitChange(PROJECT_A.rootPath, ['src/b.ts']));
     const banner = await within(panel('file:src/b.ts')).findByRole('alert');
     return { view, banner };
   }
@@ -347,18 +353,20 @@ describe('Explorer side bar and file editor', () => {
     await userEvent.click(within(banner).getByRole('button', { name: 'Sobrescrever' }));
     let dialog = await screen.findByRole('alertdialog', { name: 'O arquivo mudou no disco' });
     expect(fs.calls('fs_write_file')).toHaveLength(writesBefore);
-    expect(fs.files.get('src/b.ts')?.content).toBe('bee external\n');
+    expect(fs.files.get(PROJECT_A.rootPath)?.get('src/b.ts')?.content).toBe('bee external\n');
 
     // Cancelar: nothing written, the banner is back.
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     const again = await within(panel('file:src/b.ts')).findByRole('alert');
-    expect(fs.files.get('src/b.ts')?.content).toBe('bee external\n');
+    expect(fs.files.get(PROJECT_A.rootPath)?.get('src/b.ts')?.content).toBe('bee external\n');
 
     await userEvent.click(within(again).getByRole('button', { name: 'Sobrescrever' }));
     dialog = await screen.findByRole('alertdialog', { name: 'O arquivo mudou no disco' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sobrescrever' }));
-    await waitFor(() => expect(fs.files.get('src/b.ts')?.content).toBe('bee\nmine\n'));
+    await waitFor(() =>
+      expect(fs.files.get(PROJECT_A.rootPath)?.get('src/b.ts')?.content).toBe('bee\nmine\n'),
+    );
     expect(view.state.doc.toString()).toBe('bee\nmine\n');
   });
 
@@ -386,7 +394,7 @@ describe('Explorer side bar and file editor', () => {
     ({ fs } = await renderShell({ 'src/a.ts': 'one\n' }));
     act(() => layout().openTab(fileTab('src/a.ts')));
     type(await editorOf('file:src/a.ts'), 'mine\n');
-    fs.externalWrite('src/a.ts', 'theirs\n');
+    fs.externalWrite(PROJECT_A.rootPath, 'src/a.ts', 'theirs\n');
     pressCtrl('s');
     const dialog = await screen.findByRole('alertdialog', { name: 'O arquivo mudou no disco' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Comparar' }));

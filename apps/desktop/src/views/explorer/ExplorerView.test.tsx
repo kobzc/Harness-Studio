@@ -40,7 +40,7 @@ describe('ExplorerView (side bar)', () => {
   });
 
   it('switches Alterações / Mapa / Árvore as compact segmented tabs', async () => {
-    installFakeFs(PROJECT_A.rootPath, FILES);
+    installFakeFs({ [PROJECT_A.rootPath]: FILES });
     installFakeCore({ handlers: { 'git.status': () => CHANGES } });
     const user = userEvent.setup();
     renderWithQuery(<ExplorerView />);
@@ -64,7 +64,7 @@ describe('ExplorerView (side bar)', () => {
   });
 
   it('highlights the file of the active tab and opens a diff tab from Alterações', async () => {
-    installFakeFs(PROJECT_A.rootPath, FILES);
+    installFakeFs({ [PROJECT_A.rootPath]: FILES });
     installFakeCore({ handlers: { 'git.status': () => CHANGES } });
     const user = userEvent.setup();
     renderWithQuery(<ExplorerView />);
@@ -81,7 +81,7 @@ describe('ExplorerView (side bar)', () => {
   });
 
   it('shows the Git changes error with a retry, separately from the file list', async () => {
-    installFakeFs(PROJECT_A.rootPath, FILES);
+    installFakeFs({ [PROJECT_A.rootPath]: FILES });
     installFakeCore({
       handlers: {
         'git.status': () => {
@@ -96,7 +96,7 @@ describe('ExplorerView (side bar)', () => {
   });
 
   it('a folder that is not a Git repository opens on Árvore and shows a neutral note, not an error (M4)', async () => {
-    installFakeFs(PROJECT_A.rootPath, FILES);
+    installFakeFs({ [PROJECT_A.rootPath]: FILES });
     installFakeCore({
       handlers: {
         'git.status': () => {

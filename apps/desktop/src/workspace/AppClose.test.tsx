@@ -78,7 +78,7 @@ describe('app close guard (I1)', () => {
 
   async function renderShell(files: Record<string, string> = { 'src/a.ts': 'one\n' }) {
     log = [];
-    fs = installFakeFs(PROJECT_A.rootPath, files);
+    fs = installFakeFs({ [PROJECT_A.rootPath]: files });
     const core = installFakeCore({
       settings: { active_project_id: PROJECT_A.id },
       handlers: {
@@ -141,7 +141,7 @@ describe('app close guard (I1)', () => {
     dialog = await screen.findByRole('alertdialog', { name: 'Fechar com 1 arquivo não salvo?' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }));
     await waitFor(() => expect(win.destroy).toHaveBeenCalledTimes(1));
-    expect(fs.files.get('src/a.ts')?.content).toBe('one\ntwo\n');
+    expect(fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.content).toBe('one\ntwo\n');
   });
 
   it('Descartar closes without writing', async () => {
@@ -153,7 +153,7 @@ describe('app close guard (I1)', () => {
     const dialog = await screen.findByRole('alertdialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Descartar' }));
     await waitFor(() => expect(win.destroy).toHaveBeenCalledTimes(1));
-    expect(fs.files.get('src/a.ts')?.content).toBe('one\n');
+    expect(fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.content).toBe('one\n');
     expect(fs.calls('fs_write_file')).toHaveLength(0);
   });
 
@@ -161,7 +161,7 @@ describe('app close guard (I1)', () => {
     const { win } = await renderShell();
     act(() => useLayoutStore.getState().openTab(fileTab('src/a.ts')));
     type(await editorOf('file:src/a.ts'), 'mine\n');
-    fs.externalWrite('src/a.ts', 'theirs\n');
+    fs.externalWrite(PROJECT_A.rootPath, 'src/a.ts', 'theirs\n');
 
     await win.requestClose();
     const dialog = await screen.findByRole('alertdialog', {
@@ -174,7 +174,7 @@ describe('app close guard (I1)', () => {
       ),
     ).toBeInTheDocument();
     expect(win.destroy).not.toHaveBeenCalled();
-    expect(fs.files.get('src/a.ts')?.content).toBe('theirs\n');
+    expect(fs.files.get(PROJECT_A.rootPath)?.get('src/a.ts')?.content).toBe('theirs\n');
   });
 
   it('counts dirty buffers of every project root, not only the active one', async () => {

@@ -32,9 +32,9 @@ export function saveActiveFileTab(rootPath: string | null): void {
  */
 export function useWorkspaceShortcuts(): void {
   const { openFolder } = useProjectActions();
-  const rootPath = useActiveProject()?.rootPath ?? null;
-  const rootRef = useRef(rootPath);
-  rootRef.current = rootPath;
+  const project = useActiveProject();
+  const projectRef = useRef(project);
+  projectRef.current = project;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
@@ -49,9 +49,14 @@ export function useWorkspaceShortcuts(): void {
         ui.setCommandPaletteOpen(!isOpenInMode, mode);
         return;
       }
+      const projectId = useUiStore.getState().activeProjectId;
+      const ownsLayout = useLayoutStore.getState().layoutProjectId === projectId;
+      const rootPath = projectRef.current?.id === projectId ? projectRef.current.rootPath : null;
       if (key === 's') {
         event.preventDefault();
-        saveActiveFileTab(rootRef.current);
+        if (ownsLayout) {
+          saveActiveFileTab(rootPath);
+        }
         return;
       }
       if (key === 'o') {
@@ -71,7 +76,9 @@ export function useWorkspaceShortcuts(): void {
         layout.toggleDock();
       } else if (key === 'w') {
         event.preventDefault();
-        requestCloseActiveTab(rootRef.current);
+        if (ownsLayout) {
+          requestCloseActiveTab(rootPath);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);

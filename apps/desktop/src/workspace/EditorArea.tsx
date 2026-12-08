@@ -1,5 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { useT } from '../i18n';
+import { useActiveProject } from '../lib/projects';
+import { bufferKey } from '../store/editorBuffers';
 import { DISPATCHER_TAB_ID, selectMountedTabIds, useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
 import { CloseDirtyTabDialog } from './CloseDirtyTabDialog';
@@ -15,7 +17,10 @@ import { Welcome } from './Welcome';
  */
 export function EditorArea({ preferencesLoaded }: { preferencesLoaded: boolean }) {
   const { t } = useT();
-  const hasProject = useUiStore((s) => s.activeProjectId !== null);
+  const projectId = useUiStore((s) => s.activeProjectId);
+  const rootPath = useActiveProject()?.rootPath;
+  const ownsLayout = useLayoutStore((s) => s.layoutProjectId === projectId);
+  const hasProject = projectId !== null;
   const tabs = useLayoutStore((s) => s.editor.tabs);
   const activeTabId = useLayoutStore((s) => s.editor.activeTabId);
   const dispatcherInTab = useLayoutStore((s) => s.dispatcherLocation === 'tab');
@@ -29,36 +34,37 @@ export function EditorArea({ preferencesLoaded }: { preferencesLoaded: boolean }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface-2 @container">
-      {tabs.length > 0 && <TabStrip />}
+      {ownsLayout && tabs.length > 0 && <TabStrip />}
       <div className="relative min-h-0 flex-1">
         {dispatcherInTab && (
           <div
             role="tabpanel"
             id={tabPanelId(DISPATCHER_TAB_ID)}
-            hidden={showWelcome || activeTabId !== DISPATCHER_TAB_ID}
+            hidden={!ownsLayout || showWelcome || activeTabId !== DISPATCHER_TAB_ID}
             className="absolute inset-0 overflow-hidden"
           >
             <DispatcherSlot location="tab" />
           </div>
         )}
-        {tabs
-          .filter((tab) => tab.kind !== 'dispatcher' && mounted.includes(tab.id))
-          .map((tab) => (
-            <div
-              key={tab.id}
-              role="tabpanel"
-              id={tabPanelId(tab.id)}
-              data-tab-panel={tab.id}
-              hidden={showWelcome || tab.id !== activeTabId}
-              className="absolute inset-0 overflow-auto"
-            >
-              <ErrorBoundary>
-                <TabContent tab={tab} />
-              </ErrorBoundary>
-            </div>
-          ))}
+        {ownsLayout &&
+          tabs
+            .filter((tab) => tab.kind !== 'dispatcher' && mounted.includes(tab.id))
+            .map((tab) => (
+              <div
+                key={bufferKey(rootPath ?? '', tab.id)}
+                role="tabpanel"
+                id={tabPanelId(tab.id)}
+                data-tab-panel={tab.id}
+                hidden={showWelcome || tab.id !== activeTabId}
+                className="absolute inset-0 overflow-auto"
+              >
+                <ErrorBoundary>
+                  <TabContent tab={tab} />
+                </ErrorBoundary>
+              </div>
+            ))}
         {showWelcome && <Welcome />}
-        <CloseDirtyTabDialog />
+        {ownsLayout && <CloseDirtyTabDialog />}
         {!showWelcome && activeTabId === null && (
           <div className="grid h-full place-items-center p-6 text-center">
             <div className="space-y-1">

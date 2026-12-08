@@ -106,7 +106,7 @@ describe('Workspace smoke: every activity and tab kind, 3 locales, 6 theme x mod
   it.each(LOCALES as readonly Locale[])(
     'opens everything in %s',
     async (locale) => {
-      installFakeFs(PROJECT_A.rootPath, FILES);
+      installFakeFs({ [PROJECT_A.rootPath]: FILES });
       const core = installFakeCore({
         settings: { active_project_id: PROJECT_A.id },
         handlers: {

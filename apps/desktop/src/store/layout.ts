@@ -319,11 +319,13 @@ export function sanitizeLayout(value: unknown): ProjectLayout {
 }
 
 export interface LayoutState extends ProjectLayout {
+  /** Owner of the layout currently in memory (runtime only). */
+  layoutProjectId: string | null;
   /** Tab ids, most recently activated first (runtime only). */
   tabOrder: string[];
   /** One persistent target element per Dispatcher location (runtime only). */
   dispatcherTargets: Partial<Record<DispatcherLocation, HTMLElement>>;
-  applyLayout: (layout: ProjectLayout) => void;
+  applyLayout: (layout: ProjectLayout, projectId?: string | null) => void;
   setSidebarWidth: (width: number) => void;
   resetSidebarWidth: () => void;
   setSidebarVisible: (visible: boolean) => void;
@@ -369,12 +371,13 @@ function touch(order: readonly string[], id: string): string[] {
 
 export const useLayoutStore = create<LayoutState>((set, get) => ({
   ...defaultLayout(),
+  layoutProjectId: null,
   tabOrder: initialOrder(defaultLayout().editor),
   dispatcherTargets: {},
 
-  applyLayout: (layout) => {
+  applyLayout: (layout, projectId = get().layoutProjectId) => {
     const clean = sanitizeLayout(layout);
-    set({ ...clean, tabOrder: initialOrder(clean.editor) });
+    set({ ...clean, layoutProjectId: projectId, tabOrder: initialOrder(clean.editor) });
   },
 
   setSidebarWidth: (width) =>
@@ -585,7 +588,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
 
   reset: () => {
     const layout = defaultLayout();
-    set({ ...layout, tabOrder: initialOrder(layout.editor), dispatcherTargets: {} });
+    set({
+      ...layout,
+      layoutProjectId: null,
+      tabOrder: initialOrder(layout.editor),
+      dispatcherTargets: {},
+    });
   },
 }));
 
@@ -704,12 +712,16 @@ export function createLayoutPersistence(
       try {
         stored = await io.load(key);
       } catch {
+        const layout = useLayoutStore.getState();
+        if (seq === loadSeq && layout.layoutProjectId !== projectId) {
+          layout.applyLayout(defaultLayout(), projectId);
+        }
         return;
       }
       if (seq !== loadSeq) {
         return;
       }
-      useLayoutStore.getState().applyLayout(sanitizeLayout(stored));
+      useLayoutStore.getState().applyLayout(sanitizeLayout(stored), projectId);
       lastSaved = JSON.stringify(pickPersistedLayout(useLayoutStore.getState()));
       currentKey = key;
     },

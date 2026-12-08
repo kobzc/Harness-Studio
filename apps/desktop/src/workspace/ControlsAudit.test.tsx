@@ -26,7 +26,7 @@ import { WorkspaceShell } from './WorkspaceShell';
 const layout = () => useLayoutStore.getState();
 
 async function renderShell(handlers: Parameters<typeof installFakeCore>[0] = {}) {
-  installFakeFs(PROJECT_A.rootPath, { 'src/a.ts': 'export const a = 2;\n' });
+  installFakeFs({ [PROJECT_A.rootPath]: { 'src/a.ts': 'export const a = 2;\n' } });
   const core = installFakeCore({
     settings: { active_project_id: PROJECT_A.id },
     ...handlers,
