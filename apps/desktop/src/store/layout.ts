@@ -393,14 +393,19 @@ export interface LayoutPersistence {
 }
 
 /**
- * Connects the layout store to `settings` (debounced writes, per-project keys). Changes made
- * while a layout is loading are not saved under the new key; the loaded layout replaces them.
+ * Connects the layout store to `settings` (debounced writes, per-project keys).
+ * - A save counts as done only once it resolves; a failed save is retried on the next flush.
+ * - A failed load persists nothing for that key (so stored layouts are never overwritten with
+ *   defaults); the next `activate` for the project retries the load.
+ * - Changes made while a layout is loading are not saved; the loaded layout replaces them.
  */
 export function createLayoutPersistence(
   io: LayoutPersistenceIo,
   delayMs: number = LAYOUT_SAVE_DEBOUNCE_MS,
 ): LayoutPersistence {
+  /** Key of the loaded layout; null while loading, after a failed load or after dispose. */
   let currentKey: string | null = null;
+  /** Last layout JSON known to be stored under `currentKey`. */
   let lastSaved: string | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let loadSeq = 0;
@@ -413,13 +418,24 @@ export function createLayoutPersistence(
     if (currentKey === null) {
       return;
     }
+    const key = currentKey;
     const layout = pickPersistedLayout(useLayoutStore.getState());
     const json = JSON.stringify(layout);
     if (json === lastSaved) {
       return;
     }
-    lastSaved = json;
-    void io.save(currentKey, layout).catch(() => {});
+    io.save(key, layout).then(
+      () => {
+        if (currentKey === key) {
+          lastSaved = json;
+        }
+      },
+      () => {
+        if (currentKey === key) {
+          lastSaved = null;
+        }
+      },
+    );
   };
 
   const unsubscribe = useLayoutStore.subscribe(() => {
@@ -436,17 +452,20 @@ export function createLayoutPersistence(
     activate: async (projectId) => {
       const key = layoutKeyFor(projectId);
       if (key === currentKey) {
+        // Same project (e.g. core back to ready): retry a save that may have failed.
+        flush();
         return;
       }
       flush();
       currentKey = null;
+      lastSaved = null;
       loadSeq += 1;
       const seq = loadSeq;
-      let stored: unknown = null;
+      let stored: unknown;
       try {
         stored = await io.load(key);
       } catch {
-        stored = null;
+        return;
       }
       if (seq !== loadSeq) {
         return;
@@ -459,6 +478,7 @@ export function createLayoutPersistence(
     dispose: () => {
       flush();
       unsubscribe();
+      loadSeq += 1;
       currentKey = null;
     },
   };

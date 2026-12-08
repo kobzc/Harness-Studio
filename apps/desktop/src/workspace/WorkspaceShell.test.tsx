@@ -106,6 +106,40 @@ describe('WorkspaceShell', () => {
     expect(core.settings.get(`layout:${PROJECT_A.id}`)).toMatchObject({ dock: { visible: false } });
   });
 
+  it('retries a failed layout load when the core is ready again, never saving over it', async () => {
+    const stored = storedLayout({ sidebar: { visible: true, width: 420, activity: 'sessions' } });
+    let failLoads = true;
+    const core = installFakeCore({
+      settings: { active_project_id: PROJECT_A.id, [`layout:${PROJECT_A.id}`]: stored },
+      handlers: {
+        'settings.get': (params) => {
+          const key = String(params.key);
+          if (key.startsWith('layout:') && failLoads) {
+            throw new Error('core restarting');
+          }
+          return key === 'active_project_id'
+            ? PROJECT_A.id
+            : key.startsWith('layout:')
+              ? stored
+              : null;
+        },
+      },
+    });
+    renderWithQuery(<WorkspaceShell />);
+    await waitForLayoutLoad(core, `layout:${PROJECT_A.id}`);
+    act(() => layout().toggleDock());
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(core.calls('settings.set')).toEqual([]);
+
+    failLoads = false;
+    act(() => core.emitStatus({ state: 'crashed', detail: 'exit_code' }));
+    act(() => core.emitStatus({ state: 'ready' }));
+    await waitFor(() =>
+      expect(layout().sidebar).toMatchObject({ width: 420, activity: 'sessions' }),
+    );
+    expect(core.calls('settings.set')).toEqual([]);
+  });
+
   it('shows the crash reason code (first detail line) and restarts the core from the footer', async () => {
     const core = installFakeCore({
       status: { state: 'crashed', detail: 'ready_timeout\nError: boom\n    at main.js:1' },

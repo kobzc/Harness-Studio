@@ -295,15 +295,67 @@ describe('layout persistence', () => {
     persistence.dispose();
   });
 
-  it('keeps working when loading or saving fails', async () => {
-    io.load.mockRejectedValueOnce(new Error('core down'));
-    io.save.mockRejectedValueOnce(new Error('core down'));
+  it('retries a failed save on the next flush instead of dropping the change', async () => {
     const persistence = createLayoutPersistence(io);
     await persistence.activate('p1');
-    expect(pickPersistedLayout(store())).toEqual(defaultLayout());
+    io.save.mockRejectedValueOnce(new Error('core restarting'));
     store().toggleDock();
     await vi.advanceTimersByTimeAsync(500);
     expect(io.save).toHaveBeenCalledTimes(1);
+    expect(saved.has('layout:p1')).toBe(false);
+
+    // No further layout change: the next flush still writes the unsaved layout.
+    persistence.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(io.save).toHaveBeenCalledTimes(2);
+    expect((saved.get('layout:p1') as ProjectLayout).dock.visible).toBe(false);
+
+    // Once saved, an unchanged layout is not written again.
+    persistence.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(io.save).toHaveBeenCalledTimes(2);
     persistence.dispose();
+  });
+
+  it('a failed load never saves over the stored layout, and the next activation retries', async () => {
+    const stored = {
+      ...defaultLayout(),
+      sidebar: { visible: true, width: 420, activity: 'sessions' },
+    };
+    saved.set('layout:p1', stored);
+    io.load.mockRejectedValueOnce(new Error('core down'));
+    const persistence = createLayoutPersistence(io);
+    await persistence.activate('p1');
+
+    store().toggleDock();
+    store().setSidebarWidth(200);
+    await vi.advanceTimersByTimeAsync(1000);
+    persistence.flush();
+    expect(io.save).not.toHaveBeenCalled();
+    expect(saved.get('layout:p1')).toEqual(stored);
+
+    await persistence.activate('p1');
+    expect(io.load).toHaveBeenCalledTimes(2);
+    expect(store().sidebar).toMatchObject({ width: 420, activity: 'sessions' });
+    persistence.dispose();
+  });
+
+  it('ignores a load that resolves after dispose', async () => {
+    let resolveLoad: (value: unknown) => void = () => {};
+    io.load.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+    const persistence = createLayoutPersistence(io);
+    const pending = persistence.activate('p1');
+    persistence.dispose();
+    resolveLoad({ ...defaultLayout(), dock: { visible: false, width: 600 } });
+    await pending;
+    expect(store().dock).toEqual({ visible: true, width: 380 });
+    store().toggleSidebar();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(io.save).not.toHaveBeenCalled();
   });
 });

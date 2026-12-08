@@ -5,10 +5,12 @@ import { useUiStore } from '../store/ui';
 
 /**
  * Loads `layout:<activeProjectId>` (or `layout:_none`) whenever the active project changes
- * and saves layout changes debounced. `enabled` waits for the core and the global preferences.
+ * and saves layout changes debounced. `enabled` waits for the global preferences; activation
+ * re-runs whenever the core becomes ready again, which retries a failed load or save.
  */
 export function useLayoutPersistence(enabled: boolean): void {
   const activeProjectId = useUiStore((s) => s.activeProjectId);
+  const isCoreReady = useUiStore((s) => s.coreStatus.state === 'ready');
   const persistence = useRef<LayoutPersistence | null>(null);
 
   useEffect(() => {
@@ -27,8 +29,8 @@ export function useLayoutPersistence(enabled: boolean): void {
   }, []);
 
   useEffect(() => {
-    if (enabled) {
+    if (enabled && isCoreReady) {
       void persistence.current?.activate(activeProjectId);
     }
-  }, [enabled, activeProjectId]);
+  }, [enabled, isCoreReady, activeProjectId]);
 }
