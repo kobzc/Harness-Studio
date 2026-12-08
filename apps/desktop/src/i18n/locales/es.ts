@@ -339,7 +339,12 @@ export const es: Record<MessageKey, string> = {
   'chat.layerBadge': 'Capa 0 · Determinista · 0 tokens (sin LLM)',
   'chat.cardBadge': '0 tokens · Capa 0',
   'chat.noActiveProject':
-    'Selecciona o agrega un proyecto en la barra lateral para consultar cuotas, cambios de Git, verificación y pendientes de la Spec con cero tokens.',
+    'Abre una carpeta de proyecto (selector de proyecto en el pie) para consultar cuotas, cambios de Git, verificación y pendientes de la Spec con cero tokens.',
+  'chat.coreStarting':
+    'El core local se está iniciando. El Chat Central responde en cuanto esté listo.',
+  'chat.coreUnavailableTitle': 'Core no disponible',
+  'chat.coreUnavailableBody':
+    'El core local de Harness no está en ejecución, así que el Chat Central no puede consultar SQLite, Git y Spec. Consulta el motivo en el estado del core, en el pie, o reinicia el core.',
   'chat.emptyThread':
     'Escribe una pregunta abajo o haz clic en un chip rápido para consultar SQLite, Git y la Spec sin gastar ningún token de LLM.',
   'chat.inputPlaceholder':

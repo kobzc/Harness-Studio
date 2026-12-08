@@ -214,14 +214,18 @@ describe('WorkspaceShell', () => {
     expect(await within(footer).findByText('Node.js ausente')).toBeInTheDocument();
     expect(within(footer).getByText('node_not_found')).toBeInTheDocument();
     await user.click(within(footer).getByRole('button', { name: /Node\.js ausente/ }));
-    await user.click(await screen.findByRole('button', { name: 'Reiniciar core' }));
-    expect(await screen.findByText('Não foi possível reiniciar o core.')).toBeInTheDocument();
+    // The Dispatcher's core-unavailable panel has its own restart button (QA-D): use the popover's.
+    const popover = await screen.findByRole('dialog', { name: 'Detalhes do status do core' });
+    await user.click(within(popover).getByRole('button', { name: 'Reiniciar core' }));
+    expect(
+      await within(popover).findByText('Não foi possível reiniciar o core.'),
+    ).toBeInTheDocument();
 
     act(() => core.emitStatus({ state: 'crashed', detail: 'ready_timeout' }));
     await waitFor(() =>
       expect(screen.queryByText('Não foi possível reiniciar o core.')).not.toBeInTheDocument(),
     );
-    expect(screen.getByRole('button', { name: 'Reiniciar core' })).toBeEnabled();
+    expect(within(popover).getByRole('button', { name: 'Reiniciar core' })).toBeEnabled();
   });
 
   it('hides the Git branch quietly when the project is not a Git repository', async () => {

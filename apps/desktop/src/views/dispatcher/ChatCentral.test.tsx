@@ -1,5 +1,5 @@
 import type { ChatAnswer } from '@hs/protocol';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCoreTransport } from '../../lib/core';
@@ -34,7 +34,35 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
     render(<ChatCentral />);
 
     expect(screen.getByText(/Camada 0 · Determinístico · 0 tokens/i)).toBeInTheDocument();
-    expect(screen.getByText(/Selecione ou adicione um projeto/i)).toBeInTheDocument();
+    expect(screen.getByText(/Abra uma pasta de projeto/i)).toBeInTheDocument();
+    expect(screen.queryByText(/barra lateral/i)).not.toBeInTheDocument();
+  });
+
+  it('core stopped: shows a core-unavailable state with a restart action, not the project notice (QA-D)', async () => {
+    useUiStore.getState().setActiveProjectId(null);
+    useUiStore.getState().setCoreStatus({ state: 'crashed', detail: 'restarts_exhausted' });
+    invokeMock.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<ChatCentral />);
+
+    const panel = screen.getByTestId('chat-core-unavailable');
+    expect(panel).toHaveTextContent('O core local do Harness não está em execução');
+    expect(panel).toHaveTextContent('rodapé');
+    expect(screen.queryByText(/Abra uma pasta de projeto/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/barra lateral/i)).not.toBeInTheDocument();
+
+    await user.click(within(panel).getByRole('button', { name: 'Reiniciar core' }));
+    expect(invokeMock.mock.calls.map(([command]) => command)).toContain('core_restart');
+  });
+
+  it('core starting: shows a neutral starting note instead of the composer', () => {
+    useUiStore.getState().setCoreStatus({ state: 'starting' });
+    render(<ChatCentral />);
+
+    const panel = screen.getByTestId('chat-core-starting');
+    expect(panel).toHaveTextContent('O core local está iniciando');
+    expect(panel).toHaveAttribute('role', 'status');
+    expect(screen.queryByTestId('chat-core-unavailable')).not.toBeInTheDocument();
   });
 
   it('submits chat.ask when clicking a QuickChip and renders AnswerCard with asOf, sources, table, and stale warning', async () => {

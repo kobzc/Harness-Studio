@@ -334,7 +334,11 @@ export const en = {
   'chat.layerBadge': 'Layer 0 · Deterministic · 0 tokens (no LLM)',
   'chat.cardBadge': '0 tokens · Layer 0',
   'chat.noActiveProject':
-    'Select or add a project in the sidebar to ask deterministic zero-quota questions about quotas, Git changes, verification, and Spec status.',
+    'Open a project folder (project switcher in the footer) to ask deterministic zero-quota questions about quotas, Git changes, verification, and Spec status.',
+  'chat.coreStarting': 'The local core is starting. Chat Central answers as soon as it is ready.',
+  'chat.coreUnavailableTitle': 'Core unavailable',
+  'chat.coreUnavailableBody':
+    'The local Harness core is not running, so Chat Central cannot query SQLite, Git and Spec. See the reason in the core status in the footer, or restart the core.',
   'chat.emptyThread':
     'Ask a question below or pick a quick chip to inspect SQLite, Git, and Spec state with zero LLM tokens.',
   'chat.inputPlaceholder': 'Ask about quotas, changes, verification, Spec, tasks, or errors...',

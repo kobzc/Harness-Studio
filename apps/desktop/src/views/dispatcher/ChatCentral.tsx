@@ -1,8 +1,8 @@
 import type { ChatAnswer } from '@hs/protocol';
-import { MessageSquare, ShieldCheck, Trash2 } from 'lucide-react';
+import { MessageSquare, RotateCcw, ServerOff, ShieldCheck, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
-import { coreCall } from '../../lib/core';
+import { coreCall, restartCore } from '../../lib/core';
 import { useLayoutStore } from '../../store/layout';
 import { useUiStore } from '../../store/ui';
 import { AnswerCard } from './AnswerCard';
@@ -24,8 +24,65 @@ function nextTurnId(): string {
   return `chat-turn-${turnCounter}`;
 }
 
+/**
+ * Shown instead of the thread while the core is not ready (QA-D): the Chat Central answers
+ * come from the core, so the real problem is the core, not a missing project.
+ */
+function CoreUnavailable({ state }: { state: 'starting' | 'crashed' | 'node_missing' }) {
+  const { t } = useT();
+  const [restart, setRestart] = useState<'idle' | 'pending' | 'failed'>('idle');
+  if (state === 'starting') {
+    return (
+      <div
+        data-testid="chat-core-starting"
+        role="status"
+        className="rounded-xl border border-line bg-panel/60 p-6 text-sm text-muted"
+      >
+        {t('chat.coreStarting')}
+      </div>
+    );
+  }
+  const onRestart = () => {
+    setRestart('pending');
+    restartCore().then(
+      () => setRestart('idle'),
+      () => setRestart('failed'),
+    );
+  };
+  return (
+    <div
+      data-testid="chat-core-unavailable"
+      className="space-y-3 rounded-xl border border-crit/40 bg-crit-soft p-6 text-sm text-fg"
+    >
+      <p className="flex items-center gap-2 font-head font-semibold">
+        <ServerOff className="size-4 shrink-0 text-crit" aria-hidden="true" />
+        {t('chat.coreUnavailableTitle')}
+      </p>
+      <p className="text-muted">{t('chat.coreUnavailableBody')}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={onRestart}
+          disabled={restart === 'pending'}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-panel px-3 py-1.5 text-xs font-medium text-fg transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <RotateCcw className="size-3.5" aria-hidden="true" />
+          {restart === 'pending'
+            ? t('workspace.status.core.restarting')
+            : t('workspace.status.core.restart')}
+        </button>
+        {restart === 'failed' && (
+          <span className="text-xs">{t('workspace.status.core.restartFailed')}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function ChatCentral() {
   const activeProjectId = useUiStore((s) => s.activeProjectId);
+  const coreState = useUiStore((s) => s.coreStatus.state);
+  const coreDetail = useUiStore((s) => s.coreStatus.detail);
   const { t, locale } = useT();
   const mode = useLayoutStore((s) => s.dispatcherMode);
   const setMode = useLayoutStore((s) => s.setDispatcherMode);
@@ -139,7 +196,10 @@ export function ChatCentral() {
         ) : null}
       </header>
 
-      {!activeProjectId ? (
+      {coreState !== 'ready' ? (
+        // Remounts on every status change so a stale restart outcome is forgotten.
+        <CoreUnavailable key={`${coreState}:${coreDetail ?? ''}`} state={coreState} />
+      ) : !activeProjectId ? (
         <div className="rounded-xl border border-line bg-panel/60 p-6 text-sm text-fg">
           {t('chat.noActiveProject')}
         </div>
