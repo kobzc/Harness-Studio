@@ -9,7 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { type Formatters, useT } from '../../i18n';
-import { useUiStore, VIEW_IDS, type ViewId } from '../../store/ui';
+import { isNavigableViewId, navigateToView } from '../../workspace/navigation';
 
 type BlockTone = 'info' | 'warning' | 'success' | 'error';
 
@@ -50,10 +50,6 @@ function parseTone(value: unknown): BlockTone {
     return value;
   }
   return 'info';
-}
-
-function isViewId(value: string): value is ViewId {
-  return (VIEW_IDS as readonly string[]).includes(value);
 }
 
 function formatAsOfTimestamp(asOf: string, fmt: Formatters): string {
@@ -271,21 +267,21 @@ function renderListBlock(
   );
 }
 
-function renderLinkBlock(data: unknown, setActiveView: (view: ViewId) => void) {
+function renderLinkBlock(data: unknown) {
   if (!isPlainRecord(data) || typeof data.label !== 'string' || typeof data.view !== 'string') {
     return null;
   }
   const payload = data as unknown as LinkBlockPayload;
-  if (!isViewId(payload.view)) {
+  if (!isNavigableViewId(payload.view)) {
     return null;
   }
-  const targetView: ViewId = payload.view;
+  const targetView = payload.view;
 
   return (
     <div>
       <button
         type="button"
-        onClick={() => setActiveView(targetView)}
+        onClick={() => navigateToView(targetView)}
         className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong/80 bg-panel px-3 py-1.5 text-xs font-medium text-accent transition-colors hover:border-accent/60 hover:bg-accent-soft hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         <span>{payload.label}</span>
@@ -302,7 +298,6 @@ export interface AnswerCardProps {
 }
 
 export function AnswerCard({ answer, disabled = false, onAskSuggestion }: AnswerCardProps) {
-  const setActiveView = useUiStore((s) => s.setActiveView);
   const { t, fmt } = useT();
 
   const renderBlock = (block: ChatAnswerBlock, idx: number) => {
@@ -319,7 +314,7 @@ export function AnswerCard({ answer, disabled = false, onAskSuggestion }: Answer
           </div>
         );
       case 'link':
-        return <div key={key}>{renderLinkBlock(block.data, setActiveView)}</div>;
+        return <div key={key}>{renderLinkBlock(block.data)}</div>;
     }
   };
 

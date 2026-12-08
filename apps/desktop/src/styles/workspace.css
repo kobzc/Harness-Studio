@@ -1,0 +1,68 @@
+/*
+ * Workspace shell pieces that utilities cannot express cleanly (ported from the approved
+ * prototype, prototypes/workspace-studio/src/styles.css `.hs-brand*`). Tokens only.
+ * Reduced motion: the global rule in index.css zeroes every transition.
+ */
+
+@layer components {
+  .hs-brand {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 6px 0 2px;
+    border-radius: 6px;
+    color: var(--fg);
+  }
+
+  .hs-brand-mark {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    background: var(--grad, var(--accent));
+    color: var(--accent-fg);
+    font-family: var(--font-head-stack);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .hs-brand-name {
+    display: inline-block;
+    max-width: 0;
+    margin-left: 0;
+    opacity: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    font-family: var(--font-head-stack);
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    transition:
+      max-width 360ms cubic-bezier(0.16, 1, 0.3, 1),
+      margin-left 360ms cubic-bezier(0.16, 1, 0.3, 1),
+      opacity 360ms ease-out;
+  }
+
+  .hs-brand-name b {
+    font-weight: 700;
+    background: var(--grad, var(--accent));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .hs-brand:hover .hs-brand-name,
+  .hs-brand:focus-visible .hs-brand-name {
+    max-width: 132px;
+    margin-left: 8px;
+    opacity: 1;
+  }
+
+  .hs-brand:hover .hs-brand-mark,
+  .hs-brand:focus-visible .hs-brand-mark {
+    transform: rotate(-8deg) scale(1.06);
+  }
+}

@@ -4,36 +4,23 @@ import { applyLocale, type Locale, rememberLocale } from '../i18n/core';
 import type { CoreStatus } from '../lib/core';
 import type { ThemeMode, ThemeName } from '../theme/theme';
 
-export const VIEW_IDS = [
-  'overview',
-  'dispatcher',
-  'explorer',
-  'tasks',
-  'routing',
-  'promptlab',
-  'sessions',
-] as const;
-
-export type ViewId = (typeof VIEW_IDS)[number];
+/**
+ * Global preferences and app-wide runtime state. Each preference keeps its own `settings` key
+ * (`theme`, `theme_name`, `locale`, `active_project_id`, `gemini_dock`); the per-project
+ * workspace layout lives in `store/layout.ts`.
+ */
 
 export const DEFAULT_GEMINI_DOCK: GeminiDockSettings = GeminiDockSettingsSchema.parse(undefined);
 
 export interface UiState {
-  activeView: ViewId;
-  sidebarCollapsed: boolean;
   commandPaletteOpen: boolean;
-  settingsOpen: boolean;
   theme: ThemeMode;
   themeName: ThemeName;
   locale: Locale;
   coreStatus: CoreStatus;
   activeProjectId: string | null;
   geminiDock: GeminiDockSettings;
-  setActiveView: (view: ViewId) => void;
-  setSidebarCollapsed: (collapsed: boolean) => void;
-  toggleSidebar: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
-  setSettingsOpen: (open: boolean) => void;
   setTheme: (theme: ThemeMode) => void;
   setThemeName: (themeName: ThemeName) => void;
   setLocale: (locale: Locale) => void;
@@ -44,10 +31,7 @@ export interface UiState {
 }
 
 const initialState = {
-  activeView: 'overview' as ViewId,
-  sidebarCollapsed: false,
   commandPaletteOpen: false,
-  settingsOpen: false,
   // Defaults when nothing is persisted (main.tsx seeds these from the localStorage mirror).
   theme: 'system' as ThemeMode,
   themeName: 'midnight' as ThemeName,
@@ -59,11 +43,7 @@ const initialState = {
 
 export const useUiStore = create<UiState>((set) => ({
   ...initialState,
-  setActiveView: (activeView) => set({ activeView }),
-  setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
-  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setTheme: (theme) => set({ theme }),
   setThemeName: (themeName) => set({ themeName }),
   setLocale: (locale) => {

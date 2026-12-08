@@ -1,38 +1,163 @@
+import type { Project } from '@hs/protocol';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Command } from 'cmdk';
-import { PanelLeft, Search, Settings } from 'lucide-react';
-import { useEffect } from 'react';
-import { useT } from '../i18n';
-import { useUiStore, VIEW_IDS } from '../store/ui';
+import {
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  Bot,
+  FileCode2,
+  FlaskConical,
+  FolderOpen,
+  Gauge,
+  ListChecks,
+  MessageSquareText,
+  PanelLeft,
+  PanelRight,
+  Route,
+  Search,
+  Settings,
+  X,
+} from 'lucide-react';
+import { type ComponentType, useEffect } from 'react';
+import { type MessageKey, useT } from '../i18n';
+import { coreCall } from '../lib/core';
+import { type LayoutState, singletonTab, useLayoutStore } from '../store/layout';
+import { useUiStore } from '../store/ui';
+
+interface PaletteCommand {
+  id: string;
+  label: MessageKey;
+  icon: ComponentType<{ className?: string }>;
+  run: (layout: LayoutState) => void;
+  shortcut?: string;
+}
+
+const ITEM =
+  'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent-soft aria-disabled:cursor-not-allowed aria-disabled:text-muted';
+
+function workspaceCommands(dispatcherInTab: boolean): PaletteCommand[] {
+  return [
+    {
+      id: 'dispatcher',
+      label: 'palette.openDispatcher',
+      icon: MessageSquareText,
+      run: (l) => l.focusDispatcher(),
+    },
+    {
+      id: 'explorer',
+      label: 'palette.showExplorer',
+      icon: FileCode2,
+      run: (l) => l.showSidebar('explorer'),
+    },
+    {
+      id: 'sessions',
+      label: 'palette.showSessions',
+      icon: Bot,
+      run: (l) => l.showSidebar('sessions'),
+    },
+    {
+      id: 'routing',
+      label: 'palette.openRouting',
+      icon: Route,
+      run: (l) => l.openTab(singletonTab('routing')),
+    },
+    {
+      id: 'insights',
+      label: 'palette.openInsights',
+      icon: Gauge,
+      run: (l) => l.openTab(singletonTab('insights')),
+    },
+    {
+      id: 'report',
+      label: 'palette.openReport',
+      icon: ListChecks,
+      run: (l) => l.openTab(singletonTab('report')),
+    },
+    {
+      id: 'settings',
+      label: 'palette.openSettings',
+      icon: Settings,
+      run: (l) => l.openTab(singletonTab('settings')),
+    },
+    {
+      id: 'move-dispatcher',
+      label: dispatcherInTab ? 'palette.dockDispatcher' : 'palette.undockDispatcher',
+      icon: dispatcherInTab ? ArrowRightToLine : ArrowLeftToLine,
+      run: (l) => l.moveDispatcher(dispatcherInTab ? 'dock' : 'tab'),
+    },
+    {
+      id: 'toggle-sidebar',
+      label: 'palette.toggleSidebar',
+      icon: PanelLeft,
+      run: (l) => l.toggleSidebar(),
+      shortcut: 'Ctrl+B',
+    },
+    {
+      id: 'toggle-dock',
+      label: 'palette.toggleDock',
+      icon: PanelRight,
+      run: (l) => l.toggleDock(),
+      shortcut: 'Ctrl+J',
+    },
+    {
+      id: 'close-tab',
+      label: 'palette.closeTab',
+      icon: X,
+      run: (l) => l.closeActiveTab(),
+      shortcut: 'Ctrl+W',
+    },
+  ];
+}
 
 export function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
-  const setActiveView = useUiStore((s) => s.setActiveView);
-  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
-  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
-
+  const isCoreReady = useUiStore((s) => s.coreStatus.state === 'ready');
+  const activeProjectId = useUiStore((s) => s.activeProjectId);
+  const setActiveProjectId = useUiStore((s) => s.setActiveProjectId);
+  const dispatcherInTab = useLayoutStore((s) => s.dispatcherLocation === 'tab');
+  const queryClient = useQueryClient();
   const { t } = useT();
 
+  // Ctrl+P / Ctrl+K are handled by the workspace shortcuts; Escape closes the palette.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        setOpen(!useUiStore.getState().commandPaletteOpen);
-      } else if (event.key === 'Escape' && useUiStore.getState().commandPaletteOpen) {
+      if (event.key === 'Escape' && useUiStore.getState().commandPaletteOpen) {
         event.preventDefault();
         setOpen(false);
       }
     };
-
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [setOpen]);
 
+  const projectsQuery = useQuery<Project[]>({
+    queryKey: ['projects'],
+    queryFn: () => coreCall('projects.list', {}),
+    enabled: isCoreReady && open,
+    initialData: [],
+  });
+
+  // Stopgap until the Task 6 project switcher: same RPC the removed side bar used.
+  const setActiveProject = useMutation({
+    mutationFn: (id: string) => coreCall('projects.setActive', { id }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+
   if (!open) {
     return null;
   }
+
+  const runCommand = (command: PaletteCommand) => {
+    command.run(useLayoutStore.getState());
+    setOpen(false);
+  };
+
+  const otherProjects = projectsQuery.data.filter((project) => project.id !== activeProjectId);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-ground/75 px-4 pt-24 backdrop-blur-xs">
@@ -52,7 +177,7 @@ export function CommandPalette() {
             />
           </div>
 
-          <Command.List className="max-h-72 overflow-y-auto p-2 text-sm">
+          <Command.List className="max-h-80 overflow-y-auto p-2 text-sm">
             <Command.Empty className="py-6 text-center text-xs text-muted">
               {t('palette.empty')}
             </Command.Empty>
@@ -61,52 +186,55 @@ export function CommandPalette() {
               heading={t('palette.groupNavigation')}
               className="mb-2 text-[11px] font-medium text-muted"
             >
-              {VIEW_IDS.map((viewId) => {
-                const label = t(`nav.${viewId}`);
+              {workspaceCommands(dispatcherInTab).map((command) => {
+                const Icon = command.icon;
+                const label = t(command.label);
                 return (
                   <Command.Item
-                    key={viewId}
-                    value={`${label} ${viewId}`}
-                    onSelect={() => {
-                      setActiveView(viewId);
-                      setOpen(false);
-                    }}
-                    className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent-soft"
+                    key={command.id}
+                    value={`${label} ${command.id}`}
+                    onSelect={() => runCommand(command)}
+                    className={ITEM}
                   >
-                    <span>{label}</span>
-                    <span className="font-code text-[11px] text-muted">{viewId}</span>
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="flex-1">{label}</span>
+                    {command.shortcut && (
+                      <kbd className="font-code text-[10px] text-muted">{command.shortcut}</kbd>
+                    )}
                   </Command.Item>
                 );
               })}
+              <Command.Item value={t('palette.promptLab')} disabled className={ITEM}>
+                <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+                <span>{t('palette.promptLab')}</span>
+              </Command.Item>
             </Command.Group>
 
-            <Command.Group
-              heading={t('palette.groupActions')}
-              className="text-[11px] font-medium text-muted"
-            >
-              <Command.Item
-                value={t('palette.openSettings')}
-                onSelect={() => {
-                  setOpen(false);
-                  setSettingsOpen(true);
-                }}
-                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent-soft"
+            {otherProjects.length > 0 && (
+              <Command.Group
+                heading={t('palette.groupProjects')}
+                className="text-[11px] font-medium text-muted"
               >
-                <Settings className="h-3.5 w-3.5" />
-                <span>{t('palette.openSettings')}</span>
-              </Command.Item>
-              <Command.Item
-                value={t('palette.toggleSidebar')}
-                onSelect={() => {
-                  toggleSidebar();
-                  setOpen(false);
-                }}
-                className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent-soft"
-              >
-                <PanelLeft className="h-3.5 w-3.5" />
-                <span>{t('palette.toggleSidebar')}</span>
-              </Command.Item>
-            </Command.Group>
+                {otherProjects.map((project) => (
+                  <Command.Item
+                    key={project.id}
+                    value={`${project.name} ${project.rootPath}`}
+                    onSelect={() => {
+                      setActiveProjectId(project.id);
+                      setActiveProject.mutate(project.id);
+                      setOpen(false);
+                    }}
+                    className={ITEM}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                    <span>{project.name}</span>
+                    <span className="ml-auto truncate font-code text-[10px] text-muted">
+                      {project.rootPath}
+                    </span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            )}
           </Command.List>
         </Command>
       </div>

@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCoreTransport } from '../../lib/core';
+import { useLayoutStore } from '../../store/layout';
 import { useUiStore } from '../../store/ui';
 import { ChatCentral } from './ChatCentral';
 
@@ -11,6 +12,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
   const invokeMock = vi.fn();
 
   beforeEach(() => {
+    useLayoutStore.getState().reset();
     useUiStore.getState().reset();
     useUiStore.getState().setLocale('pt-BR');
     useUiStore.getState().setCoreStatus({ state: 'ready' });
@@ -94,9 +96,9 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
       '2026-12-06T20:30:00.000Z',
     );
 
-    // Clicking the link block switches the active view in useUiStore
+    // Clicking the link block opens the Tasks and reports tab in the workspace
     await user.click(screen.getByRole('button', { name: /Abrir Tarefas SDD/i }));
-    expect(useUiStore.getState().activeView).toBe('tasks');
+    expect(useLayoutStore.getState().editor.activeTabId).toBe('report');
   });
 
   it('triggers a follow-up chat.ask when clicking a suggested chip inside an unknown answer', async () => {

@@ -22,9 +22,9 @@ describe('translate / t', () => {
   });
 
   it('resolves the same key in the three languages', () => {
-    expect(translate('en', 'nav.overview')).toBe('Overview');
-    expect(translate('pt-BR', 'nav.overview')).toBe('Visão Geral');
-    expect(translate('es', 'nav.overview')).toBe('Vista general');
+    expect(translate('en', 'workspace.activity.settings')).toBe('Settings');
+    expect(translate('pt-BR', 'workspace.activity.settings')).toBe('Configurações');
+    expect(translate('es', 'workspace.activity.settings')).toBe('Configuración');
   });
 
   it('interpolates {name} placeholders and leaves unknown placeholders intact', () => {

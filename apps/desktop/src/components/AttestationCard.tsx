@@ -1,7 +1,7 @@
 import type { AttestationRow, ProviderId } from '@hs/protocol';
 import { AlertTriangle, CheckCircle2, Clock, ShieldCheck } from 'lucide-react';
-import { type MessageKey, useT } from '../../i18n';
-import { formatProviderName } from './formatQuota';
+import { type MessageKey, useT } from '../i18n';
+import { formatProviderName } from '../indicators/formatQuota';
 
 export const ATTESTATION_TTL_DAYS = 30;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;

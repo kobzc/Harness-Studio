@@ -1,5 +1,5 @@
 import type { PlanId, ProviderId, QuotaSnapshotValue, QuotaState, QuotaWindow } from '@hs/protocol';
-import { createFormatters, type Locale, type MessageKey, translate } from '../../i18n';
+import { createFormatters, type Locale, type MessageKey, translate } from '../i18n';
 
 export type QuotaTone = 'ok' | 'warn' | 'crit' | 'muted';
 

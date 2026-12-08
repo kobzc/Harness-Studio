@@ -1,3 +1,4 @@
 @import "tailwindcss";
 @import "./styles/themes.css";
 @import "./styles/tokens.css";
+@import "./styles/workspace.css";

@@ -1,0 +1,34 @@
+import { useEffect, useRef } from 'react';
+import { coreCall } from '../lib/core';
+import { createLayoutPersistence, type LayoutPersistence } from '../store/layout';
+import { useUiStore } from '../store/ui';
+
+/**
+ * Loads `layout:<activeProjectId>` (or `layout:_none`) whenever the active project changes
+ * and saves layout changes debounced. `enabled` waits for the core and the global preferences.
+ */
+export function useLayoutPersistence(enabled: boolean): void {
+  const activeProjectId = useUiStore((s) => s.activeProjectId);
+  const persistence = useRef<LayoutPersistence | null>(null);
+
+  useEffect(() => {
+    const instance = createLayoutPersistence({
+      load: (key) => coreCall('settings.get', { key }),
+      save: (key, value) => coreCall('settings.set', { key, value }),
+    });
+    persistence.current = instance;
+    const flush = () => instance.flush();
+    window.addEventListener('beforeunload', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      instance.dispose();
+      persistence.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (enabled) {
+      void persistence.current?.activate(activeProjectId);
+    }
+  }, [enabled, activeProjectId]);
+}

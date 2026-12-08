@@ -1,7 +1,7 @@
 import type { ProviderId, QuotaWindow } from '@hs/protocol';
 import { AlertTriangle, FileText, Gauge, MinusCircle, RefreshCw } from 'lucide-react';
-import { useT } from '../../i18n';
-import { useUiStore } from '../../store/ui';
+import { useT } from '../i18n';
+import { useUiStore } from '../store/ui';
 import {
   formatBucketLabel,
   formatPlanLabel,

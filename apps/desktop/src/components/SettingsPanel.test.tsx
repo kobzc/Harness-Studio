@@ -1,16 +1,15 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCoreTransport } from '../lib/core';
 import { useUiStore } from '../store/ui';
-import { SettingsModal } from './SettingsModal';
+import { SettingsPanel } from './SettingsPanel';
 
-describe('SettingsModal', () => {
+describe('SettingsPanel', () => {
   const invokeMock = vi.fn();
 
   beforeEach(() => {
     useUiStore.getState().reset();
-    useUiStore.getState().setSettingsOpen(true);
     invokeMock.mockReset();
     invokeMock.mockResolvedValue({});
     setCoreTransport({
@@ -25,9 +24,9 @@ describe('SettingsModal', () => {
 
   it('saves gemini_dock.onUndock via settings.set RPC when updated', async () => {
     const user = userEvent.setup();
-    render(<SettingsModal />);
+    render(<SettingsPanel />);
 
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Configurações' })).toBeInTheDocument();
     expect(screen.getByText(/Gemini Dock/i)).toBeInTheDocument();
 
     const onUndockSelect = screen.getByLabelText(/ao desencaixar/i);
@@ -57,7 +56,7 @@ describe('SettingsModal', () => {
 
   it('persists the colour theme as settings.theme_name next to settings.theme', async () => {
     const user = userEvent.setup();
-    render(<SettingsModal />);
+    render(<SettingsPanel />);
 
     await user.selectOptions(screen.getByLabelText(/tema de cores/i), 'violet');
     await user.selectOptions(screen.getByLabelText(/^modo$/i), 'light');
@@ -77,10 +76,10 @@ describe('SettingsModal', () => {
 
   it('offers Español and persists settings.locale es, updating the store and <html lang>', async () => {
     const user = userEvent.setup();
-    render(<SettingsModal />);
+    render(<SettingsPanel />);
 
     await user.selectOptions(screen.getByLabelText(/idioma/i), 'es');
-    // the modal previews the draft language
+    // the panel previews the draft language
     expect(screen.getByRole('button', { name: /guardar cambios/i })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /guardar cambios/i }));
 
@@ -90,5 +89,20 @@ describe('SettingsModal', () => {
     });
     expect(useUiStore.getState().locale).toBe('es');
     expect(document.documentElement.lang).toBe('es');
+  });
+
+  it('follows persisted values that arrive after mount until the user edits a field', () => {
+    render(<SettingsPanel />);
+    expect(screen.getByLabelText(/tema de cores/i)).toHaveValue('midnight');
+    act(() => useUiStore.getState().setThemeName('violet'));
+    expect(screen.getByLabelText(/tema de cores/i)).toHaveValue('violet');
+  });
+
+  it('renders a close action only when hosted with onClose', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<SettingsPanel onClose={onClose} />);
+    await user.click(screen.getByRole('button', { name: 'Fechar' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
