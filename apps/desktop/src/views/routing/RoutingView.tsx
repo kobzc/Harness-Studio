@@ -2,8 +2,8 @@ import type { RoutingPolicy } from '@hs/protocol';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, RotateCcw, ShieldAlert, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useT } from '../../i18n';
 import { coreCall, subscribeCoreNotification } from '../../lib/core';
-import { translate } from '../../lib/i18n';
 import { useUiStore } from '../../store/ui';
 import {
   countInvalidCells,
@@ -14,10 +14,9 @@ import {
 import { MatrixEditor } from './MatrixEditor';
 
 export function RoutingView() {
-  const locale = useUiStore((s) => s.locale);
   const activeProjectId = useUiStore((s) => s.activeProjectId);
   const queryClient = useQueryClient();
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const [draft, setDraft] = useState<RoutingPolicy | null>(null);
   const [isDirty, setIsDirty] = useState(false);

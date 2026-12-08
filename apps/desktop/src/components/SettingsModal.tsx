@@ -7,8 +7,8 @@ import {
 } from '@hs/protocol';
 import { X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { isLocale, type Locale, type MessageKey, translate } from '../i18n';
 import { coreCall } from '../lib/core';
-import { type Locale, translate } from '../lib/i18n';
 import { useUiStore } from '../store/ui';
 import { THEME_LABELS, THEME_NAMES, type ThemeMode, type ThemeName } from '../theme/theme';
 
@@ -46,7 +46,8 @@ export function SettingsModal() {
     return null;
   }
 
-  const t = (key: string) => translate(locale, key);
+  // The modal previews the draft language before saving.
+  const t = (key: MessageKey) => translate(locale, key);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -157,13 +158,16 @@ export function SettingsModal() {
                   id="hs-setting-locale"
                   value={locale}
                   onChange={(e) => {
-                    setLocale(e.target.value as Locale);
+                    if (isLocale(e.target.value)) {
+                      setLocale(e.target.value);
+                    }
                     setFeedback('idle');
                   }}
                   className="w-full rounded-md border border-line-strong bg-ground px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
                 >
                   <option value="pt-BR">{t('settings.locale.ptBR')}</option>
                   <option value="en">{t('settings.locale.en')}</option>
+                  <option value="es">{t('settings.locale.es')}</option>
                 </select>
               </div>
             </div>

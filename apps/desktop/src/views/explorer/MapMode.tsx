@@ -1,9 +1,8 @@
 import type { FileChange } from '@hs/protocol';
 import { ChevronDown, ChevronRight, FileText } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useT } from '../../i18n';
 import type { FileEntry } from '../../lib/fs';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
 import { getStatusBadgeMeta } from './ChangesMode';
 import { type FileRole, groupByRole } from './groupByRole';
 
@@ -22,8 +21,7 @@ export function MapMode({
   onSelectFile,
   loading = false,
 }: MapModeProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const [collapsedRoles, setCollapsedRoles] = useState<Partial<Record<FileRole, boolean>>>({});
 

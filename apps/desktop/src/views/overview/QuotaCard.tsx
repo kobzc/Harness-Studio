@@ -1,6 +1,6 @@
 import type { ProviderId, QuotaWindow } from '@hs/protocol';
 import { AlertTriangle, FileText, Gauge, MinusCircle, RefreshCw } from 'lucide-react';
-import { translate } from '../../lib/i18n';
+import { useT } from '../../i18n';
 import { useUiStore } from '../../store/ui';
 import {
   formatBucketLabel,
@@ -99,7 +99,7 @@ export function QuotaCard({
   now,
 }: QuotaCardProps) {
   const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const providerName = formatProviderName(providerId);
   const detectedPlan = windows.find((w) => w.plan !== 'unknown')?.plan ?? windows[0]?.plan ?? null;

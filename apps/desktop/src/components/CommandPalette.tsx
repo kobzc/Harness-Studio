@@ -1,7 +1,7 @@
 import { Command } from 'cmdk';
 import { PanelLeft, Search, Settings } from 'lucide-react';
 import { useEffect } from 'react';
-import { translate } from '../lib/i18n';
+import { useT } from '../i18n';
 import { useUiStore, VIEW_IDS } from '../store/ui';
 
 export function CommandPalette() {
@@ -10,9 +10,8 @@ export function CommandPalette() {
   const setActiveView = useUiStore((s) => s.setActiveView);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
-  const locale = useUiStore((s) => s.locale);
 
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

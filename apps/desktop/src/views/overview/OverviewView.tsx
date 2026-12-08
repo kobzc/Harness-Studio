@@ -8,8 +8,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useT } from '../../i18n';
 import { coreCall, subscribeCoreNotification } from '../../lib/core';
-import { translate } from '../../lib/i18n';
 import { useUiStore, VIEW_IDS } from '../../store/ui';
 import { AttestationCard, type AttestationTogglePayload } from './AttestationCard';
 import { QuotaCard } from './QuotaCard';
@@ -53,11 +53,10 @@ function mergeQuotaWindows(
 
 export function OverviewView({ projects = [], now }: OverviewViewProps) {
   const queryClient = useQueryClient();
-  const locale = useUiStore((s) => s.locale);
   const coreStatus = useUiStore((s) => s.coreStatus);
   const activeProjectId = useUiStore((s) => s.activeProjectId);
   const setActiveView = useUiStore((s) => s.setActiveView);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const isCoreReady = coreStatus.state === 'ready';
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;

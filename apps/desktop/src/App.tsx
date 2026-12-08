@@ -11,13 +11,13 @@ import { CommandPalette } from './components/CommandPalette';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { StatusBanner } from './components/StatusBanner';
+import { isLocale, useT } from './i18n';
 import {
   coreCall,
   getCoreStatus,
   subscribeCoreNotification,
   subscribeCoreStatus,
 } from './lib/core';
-import { type Locale, translate } from './lib/i18n';
 import { useUiStore } from './store/ui';
 import { isThemeMode, isThemeName, useTheme } from './theme/theme';
 import { DispatcherView } from './views/dispatcher';
@@ -45,7 +45,7 @@ function DesktopShell() {
   const setCoreStatus = useUiStore((s) => s.setCoreStatus);
   const setTheme = useUiStore((s) => s.setTheme);
   const setThemeName = useUiStore((s) => s.setThemeName);
-  const locale = useUiStore((s) => s.locale);
+  const { t } = useT();
   const setLocale = useUiStore((s) => s.setLocale);
   const setActiveProjectId = useUiStore((s) => s.setActiveProjectId);
   const setGeminiDock = useUiStore((s) => s.setGeminiDock);
@@ -127,11 +127,8 @@ function DesktopShell() {
       if (themeNameRes.status === 'fulfilled' && isThemeName(themeNameRes.value)) {
         setThemeName(themeNameRes.value);
       }
-      if (
-        localeRes.status === 'fulfilled' &&
-        (localeRes.value === 'pt-BR' || localeRes.value === 'en')
-      ) {
-        setLocale(localeRes.value as Locale);
+      if (localeRes.status === 'fulfilled' && isLocale(localeRes.value)) {
+        setLocale(localeRes.value);
       }
       if (projectRes.status === 'fulfilled' && typeof projectRes.value === 'string') {
         setActiveProjectId(projectRes.value);
@@ -172,11 +169,7 @@ function DesktopShell() {
       case 'explorer':
         return (
           <Suspense
-            fallback={
-              <div className="p-6 text-xs text-muted">
-                {translate(locale, 'explorer.loadingFiles')}
-              </div>
-            }
+            fallback={<div className="p-6 text-xs text-muted">{t('explorer.loadingFiles')}</div>}
           >
             <ExplorerView projects={projectsQuery.data} />
           </Suspense>

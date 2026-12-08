@@ -1,7 +1,6 @@
 import type { AttestationRow, ProviderId } from '@hs/protocol';
 import { AlertTriangle, CheckCircle2, Clock, ShieldCheck } from 'lucide-react';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
+import { type MessageKey, useT } from '../../i18n';
 import { formatProviderName } from './formatQuota';
 
 export const ATTESTATION_TTL_DAYS = 30;
@@ -11,8 +10,8 @@ const ATTESTATION_TTL_MS = ATTESTATION_TTL_DAYS * MS_PER_DAY;
 export interface RequiredAttestationDefinition {
   readonly provider: ProviderId;
   readonly name: string;
-  readonly titleKey: string;
-  readonly descriptionKey: string;
+  readonly titleKey: MessageKey;
+  readonly descriptionKey: MessageKey;
 }
 
 export const REQUIRED_ATTESTATION_DEFINITIONS: readonly RequiredAttestationDefinition[] = [
@@ -135,8 +134,7 @@ export function AttestationCard({
   onToggle,
   now,
 }: AttestationCardProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   return (
     <section

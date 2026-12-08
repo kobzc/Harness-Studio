@@ -8,8 +8,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Play, Plus } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
+import { useT } from '../../i18n';
 import { coreCall, subscribeCoreNotification } from '../../lib/core';
-import { translate } from '../../lib/i18n';
 import { useUiStore } from '../../store/ui';
 import { ReportView } from './ReportView';
 import { SpecStatusList } from './SpecStatusList';
@@ -17,9 +17,8 @@ import { TaskDetail, VerifyProgressPanel, type VerifyProgressStep } from './Task
 
 function TasksWorkspace({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
-  const locale = useUiStore((s) => s.locale);
   const coreStatus = useUiStore((s) => s.coreStatus);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const isCoreReady = coreStatus.state === 'ready';
 
@@ -339,9 +338,8 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
 }
 
 export function TasksView() {
-  const locale = useUiStore((s) => s.locale);
   const activeProjectId = useUiStore((s) => s.activeProjectId);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   if (!activeProjectId) {
     return (

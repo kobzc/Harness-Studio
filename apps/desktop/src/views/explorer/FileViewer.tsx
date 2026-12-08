@@ -8,9 +8,8 @@ import { EditorState, type Extension } from '@codemirror/state';
 import { EditorView, lineNumbers } from '@codemirror/view';
 import { Code2, ExternalLink, Eye, FileWarning } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { type Formatters, useT } from '../../i18n';
 import type { ReadFileResult } from '../../lib/fs';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
 import { hsEditorTheme } from '../../theme/codemirror';
 import { MarkdownView } from './MarkdownView';
 import { joinProjectPath, openInVsCode } from './openInVsCode';
@@ -52,14 +51,15 @@ function isMarkdownPath(filePath: string): boolean {
   return lower.endsWith('.md') || lower.endsWith('.mdx');
 }
 
-function formatByteSize(bytes: number): string {
+function formatByteSize(bytes: number, fmt: Formatters): string {
+  const oneDecimal = { maximumFractionDigits: 1, minimumFractionDigits: 1 } as const;
   if (bytes < 1024) {
-    return `${bytes} B`;
+    return `${fmt.number(bytes)} B`;
   }
   if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${fmt.number(bytes / 1024, oneDecimal)} KB`;
   }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${fmt.number(bytes / (1024 * 1024), oneDecimal)} MB`;
 }
 
 export interface FileViewerProps {
@@ -79,8 +79,7 @@ export function FileViewer({
   error = null,
   onOpenInVsCode,
 }: FileViewerProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t, fmt } = useT();
 
   const isMarkdown = isMarkdownPath(path);
   const [markdownMode, setMarkdownMode] = useState<'rendered' | 'raw'>('rendered');
@@ -147,7 +146,7 @@ export function FileViewer({
           </span>
           {file && (
             <span className="shrink-0 font-code text-[11px] text-subtle">
-              {formatByteSize(file.sizeBytes)}
+              {formatByteSize(file.sizeBytes, fmt)}
             </span>
           )}
         </div>

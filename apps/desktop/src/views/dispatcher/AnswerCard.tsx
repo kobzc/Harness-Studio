@@ -8,7 +8,7 @@ import {
   Info,
   XCircle,
 } from 'lucide-react';
-import { type Locale, translate } from '../../lib/i18n';
+import { type Formatters, useT } from '../../i18n';
 import { useUiStore, VIEW_IDS, type ViewId } from '../../store/ui';
 
 type BlockTone = 'info' | 'warning' | 'success' | 'error';
@@ -56,16 +56,13 @@ function isViewId(value: string): value is ViewId {
   return (VIEW_IDS as readonly string[]).includes(value);
 }
 
-function formatAsOfTimestamp(asOf: string, locale: Locale): string {
+function formatAsOfTimestamp(asOf: string, fmt: Formatters): string {
   const parsed = Date.parse(asOf);
   if (Number.isNaN(parsed)) {
     return asOf;
   }
   try {
-    return new Intl.DateTimeFormat(locale, {
-      dateStyle: 'short',
-      timeStyle: 'medium',
-    }).format(new Date(parsed));
+    return fmt.date(parsed, { dateStyle: 'short', timeStyle: 'medium' });
   } catch {
     return asOf;
   }
@@ -300,14 +297,13 @@ function renderLinkBlock(data: unknown, setActiveView: (view: ViewId) => void) {
 
 export interface AnswerCardProps {
   answer: ChatAnswer;
-  locale: Locale;
   disabled?: boolean;
   onAskSuggestion?: (prompt: string) => void;
 }
 
-export function AnswerCard({ answer, locale, disabled = false, onAskSuggestion }: AnswerCardProps) {
+export function AnswerCard({ answer, disabled = false, onAskSuggestion }: AnswerCardProps) {
   const setActiveView = useUiStore((s) => s.setActiveView);
-  const t = (key: string) => translate(locale, key);
+  const { t, fmt } = useT();
 
   const renderBlock = (block: ChatAnswerBlock, idx: number) => {
     const key = `${block.kind}-${idx}`;
@@ -352,7 +348,7 @@ export function AnswerCard({ answer, locale, disabled = false, onAskSuggestion }
         >
           <Clock className="h-3 w-3" aria-hidden="true" />
           <span>
-            {t('chat.asOfLabel')}: {formatAsOfTimestamp(answer.asOf, locale)}
+            {t('chat.asOfLabel')}: {formatAsOfTimestamp(answer.asOf, fmt)}
           </span>
         </time>
       </header>

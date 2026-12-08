@@ -79,6 +79,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
         params: {
           projectId,
           text: 'O que foi validado?',
+          locale: 'pt-BR',
         },
       });
     });
@@ -166,6 +167,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
       params: {
         projectId,
         text: 'O que mudou?',
+        locale: 'pt-BR',
       },
     });
     expect(await screen.findByText('Mudanças no repositório')).toBeInTheDocument();
@@ -234,6 +236,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
       params: {
         projectId: 'proj-chat-2',
         text: 'Quanto tenho disponível?',
+        locale: 'pt-BR',
       },
     });
   });
@@ -248,5 +251,34 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/PROJECT_NOT_FOUND: missing workspace/i);
+  });
+
+  it('localizes chips and sends the locale to chat.ask, switching language without remounting', async () => {
+    const user = userEvent.setup();
+    invokeMock.mockResolvedValue({
+      intent: 'errors',
+      title: 'Errores y fallos recientes',
+      asOf: '2026-12-06T20:41:00.000Z',
+      sources: ['script_runs'],
+      blocks: [{ kind: 'text', data: { text: 'Sin errores' } }],
+    } satisfies ChatAnswer);
+
+    render(<ChatCentral />);
+    const title = screen.getByRole('heading', { level: 1 });
+    expect(title).toHaveTextContent('Chat Central');
+
+    act(() => useUiStore.getState().setLocale('es'));
+    expect(screen.getByRole('heading', { level: 1 })).toBe(title);
+    expect(screen.getByText('Consultas rápidas (0 tokens)')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Errores recientes' }));
+    expect(invokeMock).toHaveBeenLastCalledWith('core_call', {
+      method: 'chat.ask',
+      params: { projectId, text: '¿Qué errores ocurrieron?', locale: 'es' },
+    });
+
+    act(() => useUiStore.getState().setLocale('en'));
+    expect(screen.getByRole('button', { name: 'Recent errors' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toBe(title);
   });
 });

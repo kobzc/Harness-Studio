@@ -1,7 +1,6 @@
 import DOMPurify from 'dompurify';
 import { useEffect, useId, useRef, useState } from 'react';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
+import { useT } from '../../i18n';
 import { getMermaidTheme } from '../../theme/mermaid';
 import { THEME_CHANGE_EVENT } from '../../theme/theme';
 
@@ -11,8 +10,7 @@ export interface MermaidBlockProps {
 }
 
 export function MermaidBlock({ code, className = '' }: MermaidBlockProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const rawId = useId();
   const diagramId = `hs-mermaid-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;

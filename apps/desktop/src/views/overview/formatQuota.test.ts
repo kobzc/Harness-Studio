@@ -56,7 +56,7 @@ describe('formatQuota', () => {
     expect(formatQuota(makeWindow({ usedPct: 90 }), { now: NOW }).tone).toBe('crit');
     expect(formatQuota(makeWindow({ usedPct: 97.5 }), { now: NOW }).tone).toBe('crit');
     expect(formatQuota(makeWindow({ usedPct: 97.5 }), { now: NOW, locale: 'pt-BR' }).label).toBe(
-      '97.5% usado',
+      '97,5% usado',
     );
   });
 

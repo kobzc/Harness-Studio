@@ -1,6 +1,5 @@
 import type { FileChange, FileChangeKind, ProviderId } from '@hs/protocol';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
+import { useT } from '../../i18n';
 
 export interface ChangesModeProps {
   changes: readonly FileChange[];
@@ -52,8 +51,7 @@ export function ChangesMode({
   onSelect,
   loading = false,
 }: ChangesModeProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   if (loading) {
     return <div className="p-4 text-xs text-muted">{t('explorer.loadingChanges')}</div>;
@@ -115,7 +113,7 @@ export function ChangesMode({
 
               {isBinary ? (
                 <span className="rounded bg-surface-2 px-1.5 py-0.5 font-code text-[10px] text-muted">
-                  bin
+                  {t('explorer.binaryBadge')}
                 </span>
               ) : (
                 <span className="flex items-center gap-1 rounded bg-surface-2 px-1.5 py-0.5 font-code text-[11px]">

@@ -1,9 +1,8 @@
 import type { FileChange } from '@hs/protocol';
 import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useT } from '../../i18n';
 import type { FileEntry } from '../../lib/fs';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
 import { getStatusBadgeMeta } from './ChangesMode';
 
 export interface TreeModeProps {
@@ -102,8 +101,7 @@ export function TreeMode({
   onSelectFile,
   loading = false,
 }: TreeModeProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const tree = useMemo(() => buildFileTree(files), [files]);
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});

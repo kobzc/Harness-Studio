@@ -4,8 +4,7 @@ import { EditorView, lineNumbers } from '@codemirror/view';
 import type { FileChangeKind } from '@hs/protocol';
 import { ExternalLink } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
+import { useT } from '../../i18n';
 import { hsEditorTheme } from '../../theme/codemirror';
 import { getLanguageExtension } from './FileViewer';
 import { joinProjectPath, openInVsCode } from './openInVsCode';
@@ -31,8 +30,7 @@ export function DiffViewer({
   error = null,
   onOpenInVsCode,
 }: DiffViewerProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
   const mergeContainerRef = useRef<HTMLDivElement | null>(null);
 
   const canMountMerge = !loading && !error && (head !== null || working !== null);

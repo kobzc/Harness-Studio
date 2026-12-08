@@ -1,8 +1,7 @@
 import type { SpecEvidenceStatus, SpecItemStatus } from '@hs/protocol';
 import { AlertTriangle, CheckCircle2, Circle, Clock } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
+import { useT } from '../../i18n';
 
 export interface SpecStatusListProps {
   items: SpecItemStatus[];
@@ -47,8 +46,7 @@ export function SpecStatusList({
   selectedSpecRef = null,
   onSelectSpecRef,
 }: SpecStatusListProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
   const [filter, setFilter] = useState<SpecFilter>('all');
 
   const counts = useMemo(() => {

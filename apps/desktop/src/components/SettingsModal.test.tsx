@@ -74,4 +74,21 @@ describe('SettingsModal', () => {
     expect(useUiStore.getState().themeName).toBe('violet');
     expect(useUiStore.getState().theme).toBe('light');
   });
+
+  it('offers Español and persists settings.locale es, updating the store and <html lang>', async () => {
+    const user = userEvent.setup();
+    render(<SettingsModal />);
+
+    await user.selectOptions(screen.getByLabelText(/idioma/i), 'es');
+    // the modal previews the draft language
+    expect(screen.getByRole('button', { name: /guardar cambios/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /guardar cambios/i }));
+
+    expect(invokeMock).toHaveBeenCalledWith('core_call', {
+      method: 'settings.set',
+      params: { key: 'locale', value: 'es' },
+    });
+    expect(useUiStore.getState().locale).toBe('es');
+    expect(document.documentElement.lang).toBe('es');
+  });
 });

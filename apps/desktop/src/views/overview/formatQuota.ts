@@ -1,5 +1,5 @@
 import type { PlanId, ProviderId, QuotaSnapshotValue, QuotaState, QuotaWindow } from '@hs/protocol';
-import type { Locale } from '../../lib/i18n';
+import { createFormatters, type Locale, type MessageKey, translate } from '../../i18n';
 
 export type QuotaTone = 'ok' | 'warn' | 'crit' | 'muted';
 
@@ -20,37 +20,6 @@ export interface FormattedQuota {
   resetLabel: string | null;
   rawRef: string | null;
 }
-
-const REASON_LABELS: Record<Locale, Readonly<Record<string, string>>> = {
-  'pt-BR': {
-    cli_missing: 'CLI não encontrada',
-    command_not_found: 'CLI não encontrada',
-    cli_error: 'Erro na CLI',
-    schema_drift: 'Formato inesperado (schema drift)',
-    field_missing: 'Campo ausente na resposta',
-    auth_required: 'Autenticação necessária',
-    timeout: 'Tempo limite excedido',
-    parse_error: 'Erro ao interpretar resposta',
-    inbox_empty: 'Nenhuma leitura no inbox',
-    rate_limited: 'Limite de requisições atingido',
-    plan_window_not_applicable: 'Janela não se aplica a este plano',
-    unknown: 'Motivo desconhecido',
-  },
-  en: {
-    cli_missing: 'CLI not found',
-    command_not_found: 'CLI not found',
-    cli_error: 'CLI error',
-    schema_drift: 'Unexpected format (schema drift)',
-    field_missing: 'Missing field in response',
-    auth_required: 'Authentication required',
-    timeout: 'Request timed out',
-    parse_error: 'Failed to parse response',
-    inbox_empty: 'No reading in inbox',
-    rate_limited: 'Rate limited',
-    plan_window_not_applicable: 'Window does not apply to this plan',
-    unknown: 'Unknown reason',
-  },
-};
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -89,41 +58,58 @@ function resolveSnapshotUsedPct(snapshot: QuotaSnapshotValue): number | null {
   return null;
 }
 
-function formatPercentNumber(value: number): string {
+function formatPercentNumber(value: number, locale: Locale): string {
   const rounded = Math.round(clamp(value, 0, 100) * 10) / 10;
-  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
+  return `${createFormatters(locale).number(rounded, { maximumFractionDigits: 1 })}%`;
 }
+
+const KNOWN_REASONS = new Set([
+  'cli_missing',
+  'command_not_found',
+  'cli_error',
+  'schema_drift',
+  'field_missing',
+  'auth_required',
+  'timeout',
+  'parse_error',
+  'inbox_empty',
+  'rate_limited',
+  'plan_window_not_applicable',
+  'unknown',
+]);
 
 function formatReasonLabel(reason: string | null, locale: Locale): string | null {
   if (reason === null || reason.trim().length === 0) {
     return null;
   }
   const normalized = reason.trim();
-  const mapped = REASON_LABELS[locale][normalized];
-  return mapped ?? normalized;
+  if (KNOWN_REASONS.has(normalized)) {
+    return translate(locale, `quota.reason.${normalized}` as MessageKey);
+  }
+  return normalized;
 }
 
 function formatAgeDuration(ageMs: number, locale: Locale): string {
   const safeMs = Math.max(0, ageMs);
   const totalMinutes = Math.floor(safeMs / 60_000);
   if (totalMinutes < 1) {
-    return locale === 'pt-BR' ? 'há <1 min' : '<1 min ago';
+    return translate(locale, 'quota.age.lessThanMinute');
   }
   if (totalMinutes < 60) {
-    return locale === 'pt-BR' ? `há ${totalMinutes} min` : `${totalMinutes} min ago`;
+    return translate(locale, 'quota.age.minutes', { minutes: totalMinutes });
   }
   const totalHours = Math.floor(totalMinutes / 60);
   const remMinutes = totalMinutes % 60;
   if (totalHours < 24) {
     if (remMinutes === 0) {
-      return locale === 'pt-BR' ? `há ${totalHours}h` : `${totalHours}h ago`;
+      return translate(locale, 'quota.age.hours', { hours: totalHours });
     }
-    return locale === 'pt-BR'
-      ? `há ${totalHours}h ${remMinutes}min`
-      : `${totalHours}h ${remMinutes}m ago`;
+    return translate(locale, 'quota.age.hoursMinutes', {
+      hours: totalHours,
+      minutes: remMinutes,
+    });
   }
-  const days = Math.floor(totalHours / 24);
-  return locale === 'pt-BR' ? `há ${days}d` : `${days}d ago`;
+  return translate(locale, 'quota.age.days', { days: Math.floor(totalHours / 24) });
 }
 
 function formatResetCountdown(
@@ -137,33 +123,32 @@ function formatResetCountdown(
   }
   const diffMs = resetMs - nowMs;
   if (diffMs <= 0) {
-    return locale === 'pt-BR' ? 'reiniciando agora' : 'resetting now';
+    return translate(locale, 'quota.reset.now');
   }
   const totalMinutes = Math.ceil(diffMs / 60_000);
   if (totalMinutes < 1) {
-    return locale === 'pt-BR' ? 'reinicia em <1 min' : 'resets in <1 min';
+    return translate(locale, 'quota.reset.lessThanMinute');
   }
   if (totalMinutes < 60) {
-    return locale === 'pt-BR' ? `reinicia em ${totalMinutes} min` : `resets in ${totalMinutes} min`;
+    return translate(locale, 'quota.reset.minutes', { minutes: totalMinutes });
   }
   const totalHours = Math.floor(totalMinutes / 60);
   const remMinutes = totalMinutes % 60;
   if (totalHours < 24) {
     if (remMinutes === 0) {
-      return locale === 'pt-BR' ? `reinicia em ${totalHours}h` : `resets in ${totalHours}h`;
+      return translate(locale, 'quota.reset.hours', { hours: totalHours });
     }
-    return locale === 'pt-BR'
-      ? `reinicia em ${totalHours}h ${remMinutes}min`
-      : `resets in ${totalHours}h ${remMinutes}m`;
+    return translate(locale, 'quota.reset.hoursMinutes', {
+      hours: totalHours,
+      minutes: remMinutes,
+    });
   }
   const days = Math.floor(totalHours / 24);
   const remHours = totalHours % 24;
   if (remHours === 0) {
-    return locale === 'pt-BR' ? `reinicia em ${days}d` : `resets in ${days}d`;
+    return translate(locale, 'quota.reset.days', { days });
   }
-  return locale === 'pt-BR'
-    ? `reinicia em ${days}d ${remHours}h`
-    : `resets in ${days}d ${remHours}h`;
+  return translate(locale, 'quota.reset.daysHours', { days, hours: remHours });
 }
 
 function formatLastValidLabel(
@@ -178,13 +163,13 @@ function formatLastValidLabel(
   if (pct === null) {
     return null;
   }
-  const prefix = locale === 'pt-BR' ? 'última leitura' : 'last reading';
+  const pctLabel = formatPercentNumber(pct, locale);
   const readAtMs = resolveTimestampMs(lastValid.readAt);
   if (readAtMs === null) {
-    return `${prefix}: ${formatPercentNumber(pct)}`;
+    return translate(locale, 'quota.lastReading', { pct: pctLabel });
   }
   const age = formatAgeDuration(nowMs - readAtMs, locale);
-  return `${prefix}: ${formatPercentNumber(pct)} ${age}`;
+  return translate(locale, 'quota.lastReadingAged', { pct: pctLabel, age });
 }
 
 /**
@@ -200,7 +185,7 @@ export function formatQuota(window: QuotaWindow, options: FormatQuotaOptions = {
   if (window.state === 'not_applicable') {
     return {
       state: 'not_applicable',
-      label: locale === 'pt-BR' ? 'Não aplicável' : 'Not applicable',
+      label: translate(locale, 'quota.notApplicable'),
       tone: 'muted',
       progressPct: null,
       usedPct: null,
@@ -217,7 +202,7 @@ export function formatQuota(window: QuotaWindow, options: FormatQuotaOptions = {
       window.reason && window.reason.trim().length > 0 ? window.reason.trim() : 'unknown';
     return {
       state: 'unavailable',
-      label: locale === 'pt-BR' ? 'Indisponível' : 'Unavailable',
+      label: translate(locale, 'quota.unavailable'),
       tone: 'muted',
       progressPct: null,
       usedPct: null,
@@ -234,7 +219,7 @@ export function formatQuota(window: QuotaWindow, options: FormatQuotaOptions = {
     // Defensive degradation: never fabricate 0% when numeric data is absent.
     return {
       state: 'unavailable',
-      label: locale === 'pt-BR' ? 'Indisponível' : 'Unavailable',
+      label: translate(locale, 'quota.unavailable'),
       tone: 'muted',
       progressPct: null,
       usedPct: null,
@@ -247,11 +232,11 @@ export function formatQuota(window: QuotaWindow, options: FormatQuotaOptions = {
   }
 
   const tone: QuotaTone = usedPct >= 90 ? 'crit' : usedPct >= 75 ? 'warn' : 'ok';
-  const pctStr = formatPercentNumber(usedPct);
+  const pctStr = formatPercentNumber(usedPct, locale);
 
   return {
     state: 'observed',
-    label: locale === 'pt-BR' ? `${pctStr} usado` : `${pctStr} used`,
+    label: translate(locale, 'quota.used', { pct: pctStr }),
     tone,
     progressPct: usedPct,
     usedPct,
@@ -278,10 +263,10 @@ export function formatProviderName(providerId: ProviderId): string {
 export function formatWindowLabel(window: string, locale: Locale = 'pt-BR'): string {
   const lowered = window.trim().toLowerCase();
   if (lowered === '5h') {
-    return locale === 'pt-BR' ? 'Janela 5h' : '5h window';
+    return translate(locale, 'quota.window.5h');
   }
   if (lowered === '7d') {
-    return locale === 'pt-BR' ? 'Janela 7d' : '7d window';
+    return translate(locale, 'quota.window.7d');
   }
   return window;
 }
@@ -295,10 +280,10 @@ export function formatBucketLabel(
   const lowered = trimmed.toLowerCase();
   if (providerId === 'antigravity') {
     if (lowered === 'gemini' || lowered.startsWith('gemini-')) {
-      return locale === 'pt-BR' ? 'Pool Gemini' : 'Gemini Pool';
+      return translate(locale, 'quota.bucket.geminiPool');
     }
     if (lowered === '3p' || lowered.startsWith('3p-')) {
-      return locale === 'pt-BR' ? 'Pool 3P' : '3P Pool';
+      return translate(locale, 'quota.bucket.pool3p');
     }
   }
   return trimmed;
@@ -306,7 +291,7 @@ export function formatBucketLabel(
 
 export function formatPlanLabel(plan: PlanId, locale: Locale = 'pt-BR'): string {
   if (plan === 'unknown') {
-    return locale === 'pt-BR' ? 'Plano não detectado' : 'Unknown plan';
+    return translate(locale, 'quota.plan.unknown');
   }
   const tier = plan.split(':')[1] ?? plan;
   return tier.charAt(0).toUpperCase() + tier.slice(1);

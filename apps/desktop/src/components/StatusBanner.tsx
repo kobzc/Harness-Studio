@@ -1,11 +1,10 @@
 import { AlertTriangle, Loader2, XCircle } from 'lucide-react';
-import { translate } from '../lib/i18n';
+import { useT } from '../i18n';
 import { useUiStore } from '../store/ui';
 
 export function StatusBanner() {
   const coreStatus = useUiStore((s) => s.coreStatus);
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   if (coreStatus.state === 'ready') {
     return null;

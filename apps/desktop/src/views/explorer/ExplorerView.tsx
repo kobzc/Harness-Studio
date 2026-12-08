@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useT } from '../../i18n';
 import { coreCall } from '../../lib/core';
 import {
   type FileEntry,
@@ -22,7 +23,6 @@ import {
   type SearchHit,
   subscribeFsChanged,
 } from '../../lib/fs';
-import { translate } from '../../lib/i18n';
 import { useUiStore } from '../../store/ui';
 import { ChangesMode } from './ChangesMode';
 import { DiffViewer } from './DiffViewer';
@@ -39,10 +39,9 @@ export interface ExplorerViewProps {
 
 export function ExplorerView({ projects: providedProjects }: ExplorerViewProps) {
   const queryClient = useQueryClient();
-  const locale = useUiStore((s) => s.locale);
   const coreStatus = useUiStore((s) => s.coreStatus);
   const activeProjectId = useUiStore((s) => s.activeProjectId);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const isCoreReady = coreStatus.state === 'ready';
 

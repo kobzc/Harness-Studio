@@ -14,7 +14,7 @@ import {
   TerminalSquare,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
-import { translate } from '../lib/i18n';
+import { useT } from '../i18n';
 import { useUiStore, VIEW_IDS, type ViewId } from '../store/ui';
 
 export interface SidebarProps {
@@ -42,12 +42,11 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
-  const locale = useUiStore((s) => s.locale);
   const activeProjectId = useUiStore((s) => s.activeProjectId);
   const setActiveProjectId = useUiStore((s) => s.setActiveProjectId);
   const coreStatus = useUiStore((s) => s.coreStatus);
 
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const handleProjectChange = (projectId: string) => {
     setActiveProjectId(projectId || null);
@@ -160,7 +159,10 @@ export function Sidebar({ projects = [], onSelectProject }: SidebarProps) {
       </div>
 
       {/* 7 views navigation */}
-      <nav aria-label="Main navigation" className="flex-1 space-y-0.5 overflow-y-auto px-2 py-1">
+      <nav
+        aria-label={t('sidebar.navLabel')}
+        className="flex-1 space-y-0.5 overflow-y-auto px-2 py-1"
+      >
         {VIEW_IDS.map((viewId) => {
           const Icon = VIEW_ICONS[viewId];
           const label = t(`nav.${viewId}`);

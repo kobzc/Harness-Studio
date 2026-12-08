@@ -1,9 +1,7 @@
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
+import { useT } from '../../i18n';
 
 export function SessionsView() {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   return (
     <div className="space-y-2 p-6">

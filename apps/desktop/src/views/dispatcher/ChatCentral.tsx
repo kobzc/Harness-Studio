@@ -1,8 +1,8 @@
 import type { ChatAnswer } from '@hs/protocol';
 import { MessageSquare, Send, ShieldCheck, Trash2 } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { useT } from '../../i18n';
 import { coreCall } from '../../lib/core';
-import { translate } from '../../lib/i18n';
 import { useUiStore } from '../../store/ui';
 import { AnswerCard } from './AnswerCard';
 import { QuickChips } from './QuickChips';
@@ -22,9 +22,8 @@ function nextTurnId(): string {
 }
 
 export function ChatCentral() {
-  const locale = useUiStore((s) => s.locale);
   const activeProjectId = useUiStore((s) => s.activeProjectId);
-  const t = (key: string) => translate(locale, key);
+  const { t, locale } = useT();
 
   const [input, setInput] = useState('');
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -62,6 +61,7 @@ export function ChatCentral() {
       const answer = await coreCall('chat.ask', {
         projectId: activeProjectId,
         text,
+        locale,
       });
       if (gen !== requestGenRef.current) {
         return;
@@ -135,7 +135,7 @@ export function ChatCentral() {
         </div>
       ) : (
         <>
-          <QuickChips locale={locale} disabled={isSubmitting} onSelect={handleChipSelect} />
+          <QuickChips disabled={isSubmitting} onSelect={handleChipSelect} />
 
           <div className="flex-1 space-y-4 overflow-y-auto pr-1">
             {turns.length === 0 ? (
@@ -165,7 +165,6 @@ export function ChatCentral() {
                   ) : turn.answer ? (
                     <AnswerCard
                       answer={turn.answer}
-                      locale={locale}
                       disabled={isSubmitting}
                       onAskSuggestion={handleChipSelect}
                     />

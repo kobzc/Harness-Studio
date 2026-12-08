@@ -8,8 +8,7 @@ import {
   type RoutingPolicy,
 } from '@hs/protocol';
 import { AlertTriangle, ShieldAlert } from 'lucide-react';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
+import { type MessageKey, useT } from '../../i18n';
 import {
   evaluateCellCoverage,
   isSplitTarget,
@@ -54,7 +53,7 @@ interface TargetCellEditorProps {
   target: RouteTarget;
   labelPrefix?: string;
   disabled?: boolean;
-  t: (key: string) => string;
+  t: (key: MessageKey) => string;
   onUpdate: (next: RouteTarget) => void;
 }
 
@@ -151,8 +150,7 @@ function TargetCellEditor({
 }
 
 export function MatrixEditor({ policy, onChange, disabled }: MatrixEditorProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const toggleAllowedProvider = (provider: ProviderId) => {
     const exists = policy.allowed_providers.includes(provider);

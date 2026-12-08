@@ -8,8 +8,7 @@ import {
   SkipForward,
   XCircle,
 } from 'lucide-react';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
+import { useT } from '../../i18n';
 import { ReportView } from './ReportView';
 
 export interface VerifyProgressStep {
@@ -51,8 +50,7 @@ export function VerifyProgressPanel({
   verifyResult: VerifyResult | null;
   verifyError: string | null;
 }) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   if (verifySteps.length === 0 && !verifyResult && !verifyError) {
     return null;
@@ -134,8 +132,7 @@ export function TaskDetail({
   verifyError,
   onRunVerify,
 }: TaskDetailProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   return (
     <div data-testid="task-detail" className="space-y-4">

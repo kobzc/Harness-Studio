@@ -1,9 +1,8 @@
 import { useMutation } from '@tanstack/react-query';
 import { AlertTriangle, Check, Copy, FileText, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useT } from '../../i18n';
 import { coreCall } from '../../lib/core';
-import { translate } from '../../lib/i18n';
-import { useUiStore } from '../../store/ui';
 import { MarkdownView } from '../explorer/MarkdownView';
 
 export interface ReportViewProps {
@@ -23,8 +22,7 @@ function countSummaryTokens(text: string): number {
 }
 
 export function ReportView({ projectId, taskId = null, baseRef = null }: ReportViewProps) {
-  const locale = useUiStore((s) => s.locale);
-  const t = (key: string) => translate(locale, key);
+  const { t } = useT();
 
   const [summary, setSummary] = useState('');
   const [base, setBase] = useState(baseRef ?? '');
