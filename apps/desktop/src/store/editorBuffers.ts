@@ -42,10 +42,20 @@ export interface PendingClose {
   key: string;
 }
 
+/** The app window asked to close while buffers were dirty (I1). */
+export interface PendingAppClose {
+  /** "Salvar" was tried and at least one file did not save: the app stays open. */
+  saveFailed: boolean;
+  /** A save-all is running. */
+  saving: boolean;
+}
+
 interface EditorBuffersState {
   buffers: Record<string, FileBuffer>;
   pendingClose: PendingClose | null;
   setPendingClose: (pending: PendingClose | null) => void;
+  appClose: PendingAppClose | null;
+  setAppClose: (appClose: PendingAppClose | null) => void;
   reset: () => void;
 }
 
@@ -53,7 +63,9 @@ export const useEditorBuffers = create<EditorBuffersState>((set) => ({
   buffers: {},
   pendingClose: null,
   setPendingClose: (pendingClose) => set({ pendingClose }),
-  reset: () => set({ buffers: {}, pendingClose: null }),
+  appClose: null,
+  setAppClose: (appClose) => set({ appClose }),
+  reset: () => set({ buffers: {}, pendingClose: null, appClose: null }),
 }));
 
 export function bufferKey(rootPath: string, relPath: string): string {

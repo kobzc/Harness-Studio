@@ -623,8 +623,11 @@ export interface LayoutPersistenceIo {
 export interface LayoutPersistence {
   /** Saves the current project's layout, then loads and applies the given project's layout. */
   activate: (projectId: string | null) => Promise<void>;
-  /** Writes any pending change now. */
-  flush: () => void;
+  /**
+   * Writes any pending change now. Resolves once that write settled (never rejects), so the
+   * app close can wait for the last layout change before the core is stopped (I1).
+   */
+  flush: () => Promise<void>;
   dispose: () => void;
 }
 
@@ -646,21 +649,21 @@ export function createLayoutPersistence(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let loadSeq = 0;
 
-  const flush = () => {
+  const flush = (): Promise<void> => {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
     if (currentKey === null) {
-      return;
+      return Promise.resolve();
     }
     const key = currentKey;
     const layout = pickPersistedLayout(useLayoutStore.getState());
     const json = JSON.stringify(layout);
     if (json === lastSaved) {
-      return;
+      return Promise.resolve();
     }
-    io.save(key, layout).then(
+    return io.save(key, layout).then(
       () => {
         if (currentKey === key) {
           lastSaved = json;
@@ -681,7 +684,7 @@ export function createLayoutPersistence(
     if (timer !== null) {
       clearTimeout(timer);
     }
-    timer = setTimeout(flush, delayMs);
+    timer = setTimeout(() => void flush(), delayMs);
   });
 
   return {
@@ -689,10 +692,10 @@ export function createLayoutPersistence(
       const key = layoutKeyFor(projectId);
       if (key === currentKey) {
         // Same project (e.g. core back to ready): retry a save that may have failed.
-        flush();
+        void flush();
         return;
       }
-      flush();
+      void flush();
       currentKey = null;
       lastSaved = null;
       loadSeq += 1;
@@ -712,7 +715,7 @@ export function createLayoutPersistence(
     },
     flush,
     dispose: () => {
-      flush();
+      void flush();
       unsubscribe();
       loadSeq += 1;
       currentKey = null;

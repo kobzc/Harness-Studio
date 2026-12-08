@@ -248,6 +248,12 @@ export const ptBR: Record<MessageKey, string> = {
   'editor.close.body': 'Suas alterações serão perdidas se você não salvar.',
   'editor.close.save': 'Salvar',
   'editor.close.discard': 'Descartar',
+  'editor.appClose.title.one': 'Fechar com {count} arquivo não salvo?',
+  'editor.appClose.title.other': 'Fechar com {count} arquivos não salvos?',
+  'editor.appClose.body': '{files}. As alterações serão perdidas se você descartar.',
+  'editor.appClose.moreFiles': '{files} e mais {count}',
+  'editor.appClose.saveFailed':
+    'Nem todos os arquivos foram salvos; o Harness Studio continua aberto.',
   'editor.saveFailed': 'Não foi possível salvar. {reason}',
   'fsErrors.E_PATH_ESCAPES': 'O caminho {path} fica fora do projeto.',
   'fsErrors.E_NOT_REGISTERED': 'Esta pasta não é um projeto cadastrado.',

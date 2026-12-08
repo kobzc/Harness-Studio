@@ -10,12 +10,14 @@ import {
 import { useTheme } from '../theme/theme';
 import { ActivityBar } from './ActivityBar';
 import { AgentDockRegion } from './AgentDockRegion';
+import { CloseAppDialog } from './CloseAppDialog';
 import { DispatcherHost } from './DispatcherHost';
 import { EditorArea } from './EditorArea';
 import { SideBar } from './SideBar';
 import { Splitter } from './Splitter';
 import { StatusBar } from './StatusBar';
 import { TopBar } from './TopBar';
+import { useAppCloseGuard } from './useAppCloseGuard';
 import { useCoreBootstrap } from './useCoreBootstrap';
 import { useLayoutPersistence } from './useLayoutPersistence';
 import { useProjectWatcher } from './useProjectWatcher';
@@ -31,6 +33,7 @@ export function WorkspaceShell() {
   const hydrated = useCoreBootstrap();
   useLayoutPersistence(hydrated);
   useWorkspaceShortcuts();
+  useAppCloseGuard();
   useProjectWatcher();
   useTheme();
 
@@ -79,6 +82,7 @@ export function WorkspaceShell() {
       <StatusBar />
       <DispatcherHost />
       <CommandPalette />
+      <CloseAppDialog />
     </div>
   );
 }

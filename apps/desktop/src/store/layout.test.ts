@@ -295,6 +295,36 @@ describe('layout persistence', () => {
     persistence.dispose();
   });
 
+  it('flush resolves only after a change made within the debounce window is stored (I1 exit)', async () => {
+    const persistence = createLayoutPersistence(io);
+    await persistence.activate('p1');
+    let release: () => void = () => {};
+    io.save.mockImplementationOnce(
+      (key: string, value: unknown) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            saved.set(key, value);
+            resolve();
+          };
+        }),
+    );
+    store().setSidebarWidth(333);
+    let flushed = false;
+    const done = persistence.flush().then(() => {
+      flushed = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(io.save).toHaveBeenCalledTimes(1);
+    expect(flushed).toBe(false);
+    release();
+    await done;
+    expect((saved.get('layout:p1') as ProjectLayout).sidebar.width).toBe(333);
+    // Nothing pending: resolves at once without writing.
+    await persistence.flush();
+    expect(io.save).toHaveBeenCalledTimes(1);
+    persistence.dispose();
+  });
+
   it('retries a failed save on the next flush instead of dropping the change', async () => {
     const persistence = createLayoutPersistence(io);
     await persistence.activate('p1');

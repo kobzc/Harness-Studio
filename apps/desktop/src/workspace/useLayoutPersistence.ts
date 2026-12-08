@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { coreCall } from '../lib/core';
 import { createLayoutPersistence, type LayoutPersistence, useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
+import { registerExitFlush } from './appClose';
 
 /**
  * Loads `layout:<activeProjectId>` (or `layout:_none`) whenever the active project changes
@@ -19,9 +20,12 @@ export function useLayoutPersistence(enabled: boolean): void {
       save: (key, value) => coreCall('settings.set', { key, value }),
     });
     persistence.current = instance;
-    const flush = () => instance.flush();
+    const flush = () => void instance.flush();
     window.addEventListener('beforeunload', flush);
+    // The window close awaits this save before the core is stopped (I1, reviewer Minor 7).
+    const unregisterExitFlush = registerExitFlush(() => instance.flush());
     return () => {
+      unregisterExitFlush();
       window.removeEventListener('beforeunload', flush);
       instance.dispose();
       persistence.current = null;
