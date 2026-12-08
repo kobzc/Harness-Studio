@@ -221,6 +221,7 @@ export const es: Record<MessageKey, string> = {
   'explorer.quickSearchPlaceholder': 'Buscar archivo…',
   'explorer.filesFailed': 'No se pudieron listar los archivos. {reason}',
   'explorer.changesFailed': 'No se pudieron leer los cambios de Git.',
+  'explorer.notGitRepo': 'Esta carpeta no es un repositorio Git.',
   'explorer.retry': 'Reintentar',
   'explorer.revealInFolder': 'Mostrar en la carpeta',
   'explorer.vscodeFailed': 'No se pudo abrir VS Code.',

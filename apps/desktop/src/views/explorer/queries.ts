@@ -1,6 +1,6 @@
 import type { FileChange, Project } from '@hs/protocol';
 import { useQuery } from '@tanstack/react-query';
-import { coreCall } from '../../lib/core';
+import { coreCall, coreErrorInfo } from '../../lib/core';
 import { type FileEntry, fsListFiles } from '../../lib/fs';
 import { useUiStore } from '../../store/ui';
 
@@ -24,12 +24,26 @@ export function useProjectFiles(project: Project | null) {
   });
 }
 
+/**
+ * `git.status` of the active project. `null` = the folder is not a Git repository
+ * (E_NOT_A_GIT_REPO): a stable answer for a plain folder (D-02), not a failure, so it is neither
+ * retried nor shown as an error (M4).
+ */
 export function useGitChanges(project: Project | null) {
   const isCoreReady = useUiStore((s) => s.coreStatus.state === 'ready');
   const projectId = project?.id ?? '';
-  return useQuery<FileChange[]>({
+  return useQuery<FileChange[] | null>({
     queryKey: gitStatusKey(projectId),
-    queryFn: () => coreCall('git.status', { projectId }),
+    queryFn: async () => {
+      try {
+        return await coreCall('git.status', { projectId });
+      } catch (error) {
+        if (coreErrorInfo(error).code === 'E_NOT_A_GIT_REPO') {
+          return null;
+        }
+        throw error;
+      }
+    },
     enabled: isCoreReady && projectId.length > 0,
   });
 }

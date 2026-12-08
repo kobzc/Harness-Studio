@@ -65,13 +65,16 @@ export function ExplorerView() {
   const { t } = useT();
   const project = useActiveProject();
   const { openFolder } = useProjectActions();
-  const [mode, setMode] = useState<ExplorerMode>('changes');
+  // `null` = the user has not picked a mode yet: Alterações, or Árvore for a non-Git folder (M4).
+  const [pickedMode, setMode] = useState<ExplorerMode | null>(null);
   const [query, setQuery] = useState('');
 
   const filesQuery = useProjectFiles(project);
   const changesQuery = useGitChanges(project);
   const files = filesQuery.data ?? [];
   const changes = changesQuery.data ?? [];
+  const notGitRepo = changesQuery.data === null;
+  const mode: ExplorerMode = pickedMode ?? (notGitRepo ? 'tree' : 'changes');
 
   const activePath = useLayoutStore((s) => {
     const active = s.editor.tabs.find((tab) => tab.id === s.editor.activeTabId);
@@ -155,7 +158,9 @@ export function ExplorerView() {
         </ul>
       ));
   } else if (mode === 'changes') {
-    body = changesQuery.isError ? (
+    body = notGitRepo ? (
+      <StatePanel testId="explorer-not-git" text={t('explorer.notGitRepo')} />
+    ) : changesQuery.isError ? (
       <StatePanel
         testId="explorer-changes-error"
         tone="error"

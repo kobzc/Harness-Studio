@@ -218,6 +218,7 @@ export const ptBR: Record<MessageKey, string> = {
   'explorer.quickSearchPlaceholder': 'Buscar arquivo…',
   'explorer.filesFailed': 'Não foi possível listar os arquivos. {reason}',
   'explorer.changesFailed': 'Não foi possível ler as alterações Git.',
+  'explorer.notGitRepo': 'Esta pasta não é um repositório Git.',
   'explorer.retry': 'Tentar de novo',
   'explorer.revealInFolder': 'Revelar na pasta',
   'explorer.vscodeFailed': 'Não foi possível abrir o VS Code.',

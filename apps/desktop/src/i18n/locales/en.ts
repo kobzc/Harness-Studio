@@ -216,6 +216,7 @@ export const en = {
   'explorer.quickSearchPlaceholder': 'Find a file…',
   'explorer.filesFailed': 'Could not list the files. {reason}',
   'explorer.changesFailed': 'Could not read the Git changes.',
+  'explorer.notGitRepo': 'This folder is not a Git repository.',
   'explorer.retry': 'Try again',
   'explorer.revealInFolder': 'Reveal in folder',
   'explorer.vscodeFailed': 'Could not open VS Code.',

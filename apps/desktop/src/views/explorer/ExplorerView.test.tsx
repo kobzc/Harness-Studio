@@ -94,4 +94,31 @@ describe('ExplorerView (side bar)', () => {
     expect(error).toHaveTextContent('Não foi possível ler as alterações Git.');
     expect(within(error).getByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument();
   });
+
+  it('a folder that is not a Git repository opens on Árvore and shows a neutral note, not an error (M4)', async () => {
+    installFakeFs(PROJECT_A.rootPath, FILES);
+    installFakeCore({
+      handlers: {
+        'git.status': () => {
+          throw rpcError('E_NOT_A_GIT_REPO', 'E_NOT_A_GIT_REPO: not a git repository');
+        },
+      },
+    });
+    const user = userEvent.setup();
+    renderWithQuery(<ExplorerView />);
+
+    expect(await screen.findByTestId('tree-mode')).toHaveTextContent('package.json');
+    const modes = screen.getByRole('tablist', { name: 'Modo do explorador' });
+    expect(within(modes).getByRole('tab', { name: /árvore/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    await user.click(within(modes).getByRole('tab', { name: /alterações/i }));
+    const note = await screen.findByTestId('explorer-not-git');
+    expect(note).toHaveTextContent('Esta pasta não é um repositório Git.');
+    expect(note).not.toHaveAttribute('role', 'alert');
+    expect(screen.queryByTestId('explorer-changes-error')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });
