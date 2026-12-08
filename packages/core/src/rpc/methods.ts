@@ -27,6 +27,16 @@ import { getFileVersions } from '../git/diff.js';
 import { canonicalizeRepoPath, GitError, sameFilesystemPath } from '../git/git.js';
 import { getGitStatus } from '../git/status.js';
 import { listWorktrees } from '../git/worktrees.js';
+import {
+  buildCache,
+  buildLastTask,
+  buildModels,
+  buildOperations,
+  buildPerfSnapshot,
+  buildRoutingComparison,
+  buildSpendByDay,
+  buildSummary,
+} from '../insights/index.js';
 import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
 import { ProjectConfigError } from '../project/config.js';
 import { ProjectServiceError, type ProjectsService } from '../projects/service.js';
@@ -469,10 +479,15 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     },
   });
 
+  let firstUsefulDataMs: number | null = null;
+
   registry.register('perf.mark', {
     paramsSchema: PerfMarkParamsSchema,
     handler: (rawParams) => {
       const mark = rawParams as z.infer<typeof PerfMarkParamsSchema>;
+      if (mark.name === 'first-useful-data' && firstUsefulDataMs === null) {
+        firstUsefulDataMs = mark.ms;
+      }
       if (deps.logsDir) {
         try {
           mkdirSync(deps.logsDir, { recursive: true });
@@ -489,6 +504,49 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       deps.onPerfMark?.(mark);
       return {};
     },
+  });
+
+  // Insights and Warm Chats contracts (ADR-0023, ADR-0021): read-only and local.
+  registry.register('insights.summary', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => buildSummary(deps.repos),
+  });
+  registry.register('insights.spendByDay', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => buildSpendByDay(),
+  });
+  registry.register('insights.lastTask', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => buildLastTask(),
+  });
+  registry.register('insights.routingComparison', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => buildRoutingComparison(),
+  });
+  registry.register('insights.cache', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => buildCache(),
+  });
+  registry.register('insights.operations', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => buildOperations(deps.repos),
+  });
+  registry.register('insights.models', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => buildModels(),
+  });
+  registry.register('perf.snapshot', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => buildPerfSnapshot(firstUsefulDataMs),
+  });
+  // Real sessions arrive in v0.2 (ADR-0018): empty lists, never invented sessions.
+  registry.register('sessions.list', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => [],
+  });
+  registry.register('sessions.resumeCandidates', {
+    paramsSchema: z.object({ provider: ProviderIdSchema }).strict(),
+    handler: () => [],
   });
 
   const requireProject = (projectId: string) => {

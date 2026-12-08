@@ -1,8 +1,19 @@
 import type { Capability, CapabilityKey } from './capability.js';
 import type { HarnessEvent } from './events.js';
 import type { ProviderId, RuntimeId, TaskClass } from './ids.js';
+import type {
+  InsightsCache,
+  InsightsLastTask,
+  InsightsModels,
+  InsightsOperations,
+  InsightsRoutingComparison,
+  InsightsSpendByDay,
+  InsightsSummary,
+  PerfSnapshot,
+} from './insights.js';
 import type { QuotaWindow } from './quota.js';
 import type { RoutingPolicy } from './routing.js';
+import type { SessionSummary } from './sessions.js';
 import type { AppLocale } from './settings.js';
 
 export interface Project {
@@ -297,6 +308,24 @@ export interface RpcMethods {
   'perf.mark': {
     params: { name: 'first-useful-data'; ms: number };
     result: Record<string, never>;
+  };
+  /** Read-only, local. Quota comes from the quota repo; the rest is `unavailable` until v0.2. */
+  'insights.summary': { params: Record<string, never>; result: InsightsSummary };
+  'insights.spendByDay': { params: Record<string, never>; result: InsightsSpendByDay };
+  'insights.lastTask': { params: Record<string, never>; result: InsightsLastTask };
+  'insights.routingComparison': {
+    params: Record<string, never>;
+    result: InsightsRoutingComparison;
+  };
+  'insights.cache': { params: Record<string, never>; result: InsightsCache };
+  'insights.operations': { params: Record<string, never>; result: InsightsOperations };
+  'insights.models': { params: Record<string, never>; result: InsightsModels };
+  'perf.snapshot': { params: Record<string, never>; result: PerfSnapshot };
+  /** Real sessions arrive in v0.2 (ADR-0018); until then both answer an empty list. */
+  'sessions.list': { params: Record<string, never>; result: SessionSummary[] };
+  'sessions.resumeCandidates': {
+    params: { provider: ProviderId };
+    result: SessionSummary[];
   };
 }
 

@@ -162,6 +162,17 @@ export class ScriptsRepo {
     return rows.map(mapScriptRunRow);
   }
 
+  /** Total recorded runs and the instant of the latest one (`null` when none were recorded). */
+  countRuns(): { total: number; lastStartedAt: string | null } {
+    const row = this.handle.db
+      .prepare('SELECT COUNT(*) AS total, MAX(started_at) AS last_started_at FROM script_runs')
+      .get() as DbRow;
+    return {
+      total: asNumber(row.total, 'total'),
+      lastStartedAt: asNullableString(row.last_started_at, 'last_started_at'),
+    };
+  }
+
   isQuarantined(scriptId: string): boolean {
     const row = this.handle.db
       .prepare('SELECT 1 AS found FROM script_runs WHERE script_id = ? AND quarantined = 1 LIMIT 1')
