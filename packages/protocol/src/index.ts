@@ -6,4 +6,5 @@ export * from './quota.js';
 export * from './routing.js';
 export * from './rpc.js';
 export * from './settings.js';
+export * from './thresholds.js';
 export * from './usage.js';

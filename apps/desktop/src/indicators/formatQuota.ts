@@ -1,4 +1,11 @@
-import type { PlanId, ProviderId, QuotaSnapshotValue, QuotaState, QuotaWindow } from '@hs/protocol';
+import {
+  type PlanId,
+  type ProviderId,
+  type QuotaSnapshotValue,
+  type QuotaState,
+  type QuotaWindow,
+  quotaLevel,
+} from '@hs/protocol';
 import { createFormatters, type Locale, type MessageKey, translate } from '../i18n';
 
 export type QuotaTone = 'ok' | 'warn' | 'crit' | 'muted';
@@ -58,6 +65,48 @@ function resolveSnapshotUsedPct(snapshot: QuotaSnapshotValue): number | null {
   return null;
 }
 
+/**
+ * Remaining availability (0..1) of a snapshot, or `null` when the data carries neither field.
+ * Never `0` for missing data (Global Constraint 3).
+ */
+export function resolveRemainingFraction(snapshot: QuotaSnapshotValue): number | null {
+  if (
+    typeof snapshot.remainingFraction === 'number' &&
+    Number.isFinite(snapshot.remainingFraction)
+  ) {
+    return clamp(snapshot.remainingFraction, 0, 1);
+  }
+  if (typeof snapshot.usedPct === 'number' && Number.isFinite(snapshot.usedPct)) {
+    return (100 - clamp(snapshot.usedPct, 0, 100)) / 100;
+  }
+  return null;
+}
+
+/** `Intl` relative time ("in 2 hours", "5 minutes ago") of an ISO instant; `null` if unparsable. */
+export function formatRelativeInstant(
+  value: string | null,
+  now: Date | number | string | undefined,
+  locale: Locale,
+): string | null {
+  const target = resolveTimestampMs(value);
+  if (target === null) {
+    return null;
+  }
+  const diffMs = target - resolveNowMs(now);
+  const abs = Math.abs(diffMs);
+  const { relative } = createFormatters(locale);
+  if (abs < 60_000) {
+    return relative(0, 'minute');
+  }
+  if (abs < 3_600_000) {
+    return relative(Math.round(diffMs / 60_000), 'minute');
+  }
+  if (abs < 86_400_000) {
+    return relative(Math.round(diffMs / 3_600_000), 'hour');
+  }
+  return relative(Math.round(diffMs / 86_400_000), 'day');
+}
+
 function formatPercentNumber(value: number, locale: Locale): string {
   const rounded = Math.round(clamp(value, 0, 100) * 10) / 10;
   return `${createFormatters(locale).number(rounded, { maximumFractionDigits: 1 })}%`;
@@ -77,6 +126,11 @@ const KNOWN_REASONS = new Set([
   'plan_window_not_applicable',
   'unknown',
 ]);
+
+/** True when `reason` is a code with a catalog translation; anything else is raw detail text. */
+export function isKnownQuotaReason(reason: string | null): boolean {
+  return reason !== null && KNOWN_REASONS.has(reason.trim());
+}
 
 function formatReasonLabel(reason: string | null, locale: Locale): string | null {
   if (reason === null || reason.trim().length === 0) {
@@ -231,7 +285,8 @@ export function formatQuota(window: QuotaWindow, options: FormatQuotaOptions = {
     };
   }
 
-  const tone: QuotaTone = usedPct >= 90 ? 'crit' : usedPct >= 75 ? 'warn' : 'ok';
+  const level = quotaLevel((100 - usedPct) / 100);
+  const tone: QuotaTone = level === 'critical' ? 'crit' : level === 'attention' ? 'warn' : 'ok';
   const pctStr = formatPercentNumber(usedPct, locale);
 
   return {

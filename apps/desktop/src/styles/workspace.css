@@ -65,4 +65,104 @@
   .hs-brand:focus-visible .hs-brand-mark {
     transform: rotate(-8deg) scale(1.06);
   }
+
+  /* Quota orbs and context ring (prototype Indicators.tsx / styles.css `.hs-orb*`, `.hs-ctx*`). */
+  .hs-orbs {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 3px 4px 3px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--surface) 55%, transparent);
+  }
+
+  .hs-orb {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: 999px;
+    color: var(--fg);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    padding: 1px;
+    transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .hs-orb:hover,
+  .hs-orb:focus-visible {
+    transform: scale(1.12);
+  }
+
+  .hs-orb-percent {
+    padding-right: 4px;
+  }
+
+  .hs-orb svg {
+    display: block;
+    overflow: visible;
+  }
+
+  .hs-orb-ghost {
+    color: var(--subtle);
+  }
+
+  /* Below 20% remaining the circle pulses; reduced motion turns the pulse off entirely. */
+  .hs-orb-low svg .hs-orb-core {
+    animation: hs-breathe 2.4s ease-in-out infinite;
+  }
+
+  .hs-orbs-toggle {
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    color: var(--chrome-fg);
+    opacity: 0;
+    transition: opacity 140ms ease-out;
+  }
+
+  .hs-orbs-toggle:hover {
+    background: var(--hover);
+    color: var(--fg);
+  }
+
+  .hs-orbs:hover .hs-orbs-toggle,
+  .hs-orbs:focus-within .hs-orbs-toggle {
+    opacity: 1;
+  }
+
+  .hs-ctx {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    padding: 2px 6px 2px 2px;
+  }
+
+  .hs-ctx-critical svg .hs-ctx-arc {
+    animation: hs-breathe 1.4s ease-in-out infinite;
+  }
+
+  @keyframes hs-breathe {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.55;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hs-orb-low svg .hs-orb-core,
+    .hs-ctx-critical svg .hs-ctx-arc {
+      animation: none;
+    }
+  }
 }

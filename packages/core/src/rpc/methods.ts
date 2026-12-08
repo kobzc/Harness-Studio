@@ -240,6 +240,7 @@ const GeminiDockSettingsPatchSchema = z
 const KNOWN_SETTING_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   theme: z.enum(['dark', 'light', 'system']),
   theme_name: z.enum(['midnight', 'violet', 'neon']),
+  quota_orb_mode: z.enum(['compact', 'percent']),
   locale: AppLocaleSchema,
   allow_additional_billing: z.boolean(),
   active_project_id: z.string().min(1).nullable(),

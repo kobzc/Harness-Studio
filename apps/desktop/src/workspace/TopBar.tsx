@@ -1,43 +1,9 @@
-import { PROVIDER_IDS, type ProviderId } from '@hs/protocol';
 import { PanelLeft, PanelRight, Search } from 'lucide-react';
 import { useT } from '../i18n';
+import { QuotaOrbs } from '../indicators/QuotaOrbs';
 import { useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
 import { Brand } from './Brand';
-
-// Harness names are never translated (ADR-0022).
-const HARNESS_NAMES: Record<ProviderId, string> = {
-  codex: 'Codex',
-  antigravity: 'Antigravity',
-  claude: 'Claude',
-};
-
-const ORB_RING: Record<ProviderId, string> = {
-  codex: 'border-codex',
-  antigravity: 'border-antigravity',
-  claude: 'border-claude',
-};
-
-/** Reserved quota-orb slots, one hollow ring per harness; Task 8 replaces them with real orbs. */
-function QuotaOrbSlots() {
-  const { t } = useT();
-  return (
-    <fieldset
-      aria-label={t('workspace.orbs.label')}
-      className="m-0 flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-surface/55 px-2 py-1"
-    >
-      {PROVIDER_IDS.map((provider) => (
-        <span
-          key={provider}
-          role="img"
-          aria-label={t('workspace.orbs.slot', { harness: HARNESS_NAMES[provider] })}
-          title={t('workspace.orbs.slot', { harness: HARNESS_NAMES[provider] })}
-          className={`block size-3 rounded-full border-2 ${ORB_RING[provider]}`}
-        />
-      ))}
-    </fieldset>
-  );
-}
 
 const ICON_BUTTON =
   'grid size-6 place-items-center rounded text-chrome-fg transition-colors hover:bg-hover hover:text-fg aria-pressed:bg-accent-soft aria-pressed:text-fg';
@@ -57,7 +23,7 @@ export function TopBar() {
       className="flex h-[38px] shrink-0 items-center gap-3 border-b border-line bg-chrome pr-2 pl-2 text-chrome-fg"
     >
       <Brand />
-      <QuotaOrbSlots />
+      <QuotaOrbs />
       <span className="flex-1" />
       <button
         type="button"

@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, waitFor } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { expect, vi } from 'vitest';
-import { type CoreStatus, setCoreTransport } from '../lib/core';
+import { type CoreNotificationPayload, type CoreStatus, setCoreTransport } from '../lib/core';
 import { type FileEntry, type FsChangeEvent, type ReadFileResult, setFsTransport } from '../lib/fs';
 import { type NativeTransport, setNativeTransport } from '../lib/native';
 
@@ -64,12 +64,14 @@ export interface FakeCore {
   invoke: ReturnType<typeof vi.fn>;
   settings: Map<string, unknown>;
   emitStatus: (status: CoreStatus) => void;
+  emitNotification: (notification: CoreNotificationPayload) => void;
   calls: (method: string) => Array<Record<string, unknown>>;
 }
 
 export function installFakeCore(options: FakeCoreOptions = {}): FakeCore {
   const settings = new Map<string, unknown>(Object.entries(options.settings ?? {}));
   const statusListeners = new Set<(status: CoreStatus) => void>();
+  const notificationListeners = new Set<(notification: CoreNotificationPayload) => void>();
   const handlers: Record<string, RpcHandler> = {
     'settings.get': (params) => {
       const key = String(params.key);
@@ -91,6 +93,7 @@ export function installFakeCore(options: FakeCoreOptions = {}): FakeCore {
     'attestations.list': () => [],
     'attestations.set': () => ({}),
     'routing.get': () => null,
+    'quota.list': () => [],
     ...options.handlers,
   };
 
@@ -122,6 +125,13 @@ export function installFakeCore(options: FakeCoreOptions = {}): FakeCore {
           statusListeners.delete(listener);
         };
       }
+      if (event === 'core://notification') {
+        const listener = handler as unknown as (notification: CoreNotificationPayload) => void;
+        notificationListeners.add(listener);
+        return () => {
+          notificationListeners.delete(listener);
+        };
+      }
       return () => {};
     },
   });
@@ -129,6 +139,11 @@ export function installFakeCore(options: FakeCoreOptions = {}): FakeCore {
   return {
     invoke,
     settings,
+    emitNotification: (notification) => {
+      for (const listener of notificationListeners) {
+        listener(notification);
+      }
+    },
     emitStatus: (status) => {
       for (const listener of statusListeners) {
         listener(status);

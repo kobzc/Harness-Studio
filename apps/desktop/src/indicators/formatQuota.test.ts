@@ -5,7 +5,9 @@ import {
   formatPlanLabel,
   formatProviderName,
   formatQuota,
+  formatRelativeInstant,
   formatWindowLabel,
+  resolveRemainingFraction,
 } from './formatQuota';
 
 const NOW = '2026-12-05T12:00:00.000Z';
@@ -30,13 +32,13 @@ function makeWindow(overrides: Partial<QuotaWindow>): QuotaWindow {
 }
 
 describe('formatQuota', () => {
-  it('formats observed quota at 62% with ok tone and reset countdown in pt-BR and en', () => {
+  it('formats observed quota at 62% (38% remaining, attention) with warn tone and reset countdown in pt-BR and en', () => {
     const win = makeWindow({ usedPct: 62, remainingFraction: 0.38 });
 
     const pt = formatQuota(win, { now: NOW, locale: 'pt-BR' });
     expect(pt.state).toBe('observed');
     expect(pt.label).toBe('62% usado');
-    expect(pt.tone).toBe('ok');
+    expect(pt.tone).toBe('warn');
     expect(pt.progressPct).toBe(62);
     expect(pt.usedPct).toBe(62);
     expect(pt.resetLabel).toContain('2h 30min');
@@ -45,15 +47,16 @@ describe('formatQuota', () => {
 
     const en = formatQuota(win, { now: NOW, locale: 'en' });
     expect(en.label).toBe('62% used');
-    expect(en.tone).toBe('ok');
+    expect(en.tone).toBe('warn');
     expect(en.resetLabel).toContain('2h 30m');
   });
 
-  it('assigns warn tone at [75, 90) and crit tone at >= 90', () => {
-    expect(formatQuota(makeWindow({ usedPct: 74.9 }), { now: NOW }).tone).toBe('ok');
-    expect(formatQuota(makeWindow({ usedPct: 75 }), { now: NOW }).tone).toBe('warn');
-    expect(formatQuota(makeWindow({ usedPct: 89.9 }), { now: NOW }).tone).toBe('warn');
-    expect(formatQuota(makeWindow({ usedPct: 90 }), { now: NOW }).tone).toBe('crit');
+  it('assigns the tone from remaining availability: ok >= 40%, warn [20, 40)%, crit < 20%', () => {
+    expect(formatQuota(makeWindow({ usedPct: 59.9 }), { now: NOW }).tone).toBe('ok');
+    expect(formatQuota(makeWindow({ usedPct: 60 }), { now: NOW }).tone).toBe('ok');
+    expect(formatQuota(makeWindow({ usedPct: 60.1 }), { now: NOW }).tone).toBe('warn');
+    expect(formatQuota(makeWindow({ usedPct: 80 }), { now: NOW }).tone).toBe('warn');
+    expect(formatQuota(makeWindow({ usedPct: 80.1 }), { now: NOW }).tone).toBe('crit');
     expect(formatQuota(makeWindow({ usedPct: 97.5 }), { now: NOW }).tone).toBe('crit');
     expect(formatQuota(makeWindow({ usedPct: 97.5 }), { now: NOW, locale: 'pt-BR' }).label).toBe(
       '97,5% usado',
@@ -251,5 +254,31 @@ describe('formatQuota', () => {
       { now: NOW, locale: 'en' },
     );
     expect(noReadAt.lastValidLabel).toBe('last reading: 28%');
+  });
+});
+
+describe('resolveRemainingFraction and formatRelativeInstant', () => {
+  const NOW_ISO = '2026-12-05T12:00:00.000Z';
+  const snapshot = (usedPct: number | null, remainingFraction: number | null) => ({
+    usedPct,
+    remainingFraction,
+    resetsAt: null,
+    readAt: null,
+  });
+
+  it('prefers remainingFraction, derives from usedPct, and never turns absence into 0', () => {
+    expect(resolveRemainingFraction(snapshot(30, 0.6))).toBe(0.6);
+    expect(resolveRemainingFraction(snapshot(60, null))).toBe(0.4);
+    expect(resolveRemainingFraction(snapshot(80, null))).toBe(0.2);
+    expect(resolveRemainingFraction(snapshot(null, null))).toBeNull();
+  });
+
+  it('formats future and past instants through Intl.RelativeTimeFormat', () => {
+    expect(formatRelativeInstant('2026-12-05T14:00:00.000Z', NOW_ISO, 'en')).toBe('in 2 hours');
+    expect(formatRelativeInstant('2026-12-05T11:55:00.000Z', NOW_ISO, 'en')).toBe('5 minutes ago');
+    expect(formatRelativeInstant('2026-12-08T12:00:00.000Z', NOW_ISO, 'en')).toBe('in 3 days');
+    expect(formatRelativeInstant('2026-12-05T12:00:20.000Z', NOW_ISO, 'en')).toBe('this minute');
+    expect(formatRelativeInstant(null, NOW_ISO, 'en')).toBeNull();
+    expect(formatRelativeInstant('not a date', NOW_ISO, 'en')).toBeNull();
   });
 });

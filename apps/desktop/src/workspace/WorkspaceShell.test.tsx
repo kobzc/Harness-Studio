@@ -38,12 +38,12 @@ describe('WorkspaceShell', () => {
     const orbs = within(top).getByRole('group', { name: 'Indicadores de cota' });
     expect(
       within(orbs)
-        .getAllByRole('img')
+        .getAllByTestId(/^quota-orb-/)
         .map((orb) => orb.getAttribute('aria-label')),
     ).toEqual([
-      'Indicador de cota do Codex · em preparação',
-      'Indicador de cota do Antigravity · em preparação',
-      'Indicador de cota do Claude · em preparação',
+      'Codex CLI: sem leitura de cota',
+      'Antigravity: sem leitura de cota',
+      'Claude Code: sem leitura de cota',
     ]);
     expect(within(top).getByRole('button', { name: /buscar arquivos/i })).toBeInTheDocument();
     // Top bar carries no operational state.

@@ -2,13 +2,14 @@ import { GeminiDockSettingsSchema } from '@hs/protocol';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { isLocale } from '../i18n';
+import { applyQuotaUpdate } from '../indicators/useQuota';
 import {
   coreCall,
   getCoreStatus,
   subscribeCoreNotification,
   subscribeCoreStatus,
 } from '../lib/core';
-import { useUiStore } from '../store/ui';
+import { isQuotaOrbMode, useUiStore } from '../store/ui';
 import { isThemeMode, isThemeName } from '../theme/theme';
 
 /**
@@ -53,7 +54,7 @@ export function useCoreBootstrap(): boolean {
         return;
       }
       if (notification.method === 'quota.updated') {
-        void qc.invalidateQueries({ queryKey: ['quota'] });
+        applyQuotaUpdate(qc, notification.params);
       } else if (notification.method === 'policy.updated') {
         void qc.invalidateQueries({ queryKey: ['routing'] });
       } else if (notification.method === 'core.status') {
@@ -85,7 +86,8 @@ export function useCoreBootstrap(): boolean {
       coreCall('settings.get', { key: 'locale' }),
       coreCall('settings.get', { key: 'active_project_id' }),
       coreCall('settings.get', { key: 'gemini_dock' }),
-    ]).then(async ([themeRes, themeNameRes, localeRes, projectRes, dockRes]) => {
+      coreCall('settings.get', { key: 'quota_orb_mode' }),
+    ]).then(async ([themeRes, themeNameRes, localeRes, projectRes, dockRes, orbModeRes]) => {
       const savedProjectId =
         projectRes.status === 'fulfilled' && typeof projectRes.value === 'string'
           ? projectRes.value
@@ -127,6 +129,9 @@ export function useCoreBootstrap(): boolean {
         if (parsed.success) {
           ui.setGeminiDock(parsed.data);
         }
+      }
+      if (orbModeRes.status === 'fulfilled' && isQuotaOrbMode(orbModeRes.value)) {
+        ui.setQuotaOrbMode(orbModeRes.value);
       }
       setHydrated(true);
     });
