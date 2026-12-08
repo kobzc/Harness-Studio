@@ -35,20 +35,29 @@ jobs:
         with:
           components: clippy
 
-      - name: Enable Corepack & install dependencies
-        run: |
-          corepack enable
-          pnpm install --frozen-lockfile
+      - name: Enable Corepack
+        run: corepack enable
 
-      - name: Run lint, typecheck, JS tests, Rust tests & clippy
-        run: |
-          pnpm biome ci .
-          pnpm -r typecheck
-          pnpm vitest run --maxWorkers=4
-          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
-          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: JS tests
+        run: pnpm test
+
+      - name: Rust tests
+        run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+      - name: Rust Clippy
+        run: cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Build @hs/core and Windows NSIS installer
+        if: success()
         run: pnpm --filter desktop tauri build
 
       - name: Collect release artifacts & compute SHA-256 checksums
@@ -84,7 +93,7 @@ jobs:
           if-no-files-found: error
 
       - name: Create Draft GitHub Release
-        if: github.ref_type == 'tag' || inputs.tag != ''
+        if: success() && (github.ref_type == 'tag' || inputs.tag != '')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REF_TYPE: ${{ github.ref_type }}
