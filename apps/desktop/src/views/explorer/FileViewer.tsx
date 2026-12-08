@@ -5,7 +5,7 @@ import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { rust } from '@codemirror/lang-rust';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, type Extension, Transaction } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { Code2, Eye, FileWarning, Lock } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -89,6 +89,7 @@ export function FileViewer({ path, rootPath, buffer, onChange }: FileViewerProps
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const readOnlyCompartment = useRef(new Compartment());
+  const historyCompartment = useRef(new Compartment());
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const bufferRef = useRef(buffer);
@@ -112,7 +113,7 @@ export function FileViewer({ path, rootPath, buffer, onChange }: FileViewerProps
         doc: current?.content ?? '',
         extensions: [
           lineNumbers(),
-          history(),
+          historyCompartment.current.of(history()),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           hsEditorTheme,
           readOnlyCompartment.current.of(editableExtensions(current?.readOnly !== null)),
@@ -138,7 +139,14 @@ export function FileViewer({ path, rootPath, buffer, onChange }: FileViewerProps
     const view = viewRef.current;
     const content = bufferRef.current?.content;
     if (view && content !== undefined && view.state.doc.toString() !== content) {
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content } });
+      // Not undoable, and older edits are dropped: Ctrl+Z must never bring stale text back
+      // over the disk version, since the buffer already holds the new disk hash.
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: content },
+        annotations: Transaction.addToHistory.of(false),
+        effects: historyCompartment.current.reconfigure([]),
+      });
+      view.dispatch({ effects: historyCompartment.current.reconfigure(history()) });
     }
   }, [revision]);
 

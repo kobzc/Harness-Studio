@@ -1,3 +1,4 @@
+import { undo, undoDepth } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -112,6 +113,43 @@ describe('FileViewer', () => {
     );
     expect(EditorView.findFromDOM(await editorNode(container))).toBe(view);
     expect(view.state.doc.toString()).toBe('reloaded\n');
+  });
+
+  it('a disk reload cannot be undone: Ctrl+Z never brings stale text back over it', async () => {
+    const { container, rerender } = render(
+      <FileViewer path="src/main.ts" rootPath={ROOT} buffer={buffer()} onChange={() => {}} />,
+    );
+    const view = EditorView.findFromDOM(await editorNode(container)) as EditorView;
+    // An edit made (and saved) before the file changed on disk.
+    act(() => view.dispatch({ changes: { from: 0, insert: '// ' } }));
+    expect(undoDepth(view.state)).toBe(1);
+
+    rerender(
+      <FileViewer
+        path="src/main.ts"
+        rootPath={ROOT}
+        buffer={buffer({ content: 'from disk\n', base: 'from disk\n', hash: 'h2', revision: 2 })}
+        onChange={() => {}}
+      />,
+    );
+    await waitFor(() => expect(view.state.doc.toString()).toBe('from disk\n'));
+
+    expect(undoDepth(view.state)).toBe(0);
+    act(() => {
+      undo(view);
+    });
+    expect(view.state.doc.toString()).toBe('from disk\n');
+
+    // Edits after the reload are undoable as usual, back to the disk text and no further.
+    act(() => view.dispatch({ changes: { from: 0, insert: 'x' } }));
+    act(() => {
+      undo(view);
+    });
+    expect(view.state.doc.toString()).toBe('from disk\n');
+    act(() => {
+      undo(view);
+    });
+    expect(view.state.doc.toString()).toBe('from disk\n');
   });
 
   it('opens binary, too-large and non-UTF-8 files read-only with a notice', async () => {
