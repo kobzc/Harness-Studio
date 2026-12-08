@@ -1,8 +1,12 @@
 use crate::fs::read::resolve_within_root;
 use crate::fs::{sha256_hex, FsError, WriteFileResult, MAX_READ_BYTES_CEILING};
-use std::io::Write;
+use std::collections::hash_map::DefaultHasher;
+use std::fs::File;
+use std::hash::{Hash, Hasher};
+use std::io::{Read, Write};
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Largest file the editor may save (ADR-0017 §3).
@@ -17,7 +21,8 @@ pub const MAX_WRITE_BYTES: usize = 2 * 1024 * 1024;
 ///   `None` means "create a new file only": an existing file is `Exists`, also when it appears
 ///   while the save runs.
 /// - A file that used CRLF line endings keeps them (the editor hands back LF text).
-/// - Atomic: temp file in the same directory, `sync_all`, then moved over the target.
+/// - Syncs a sibling temp file and rechecks identity and hash before replacement. On Windows
+///   a late competing version is retained as a recovery file and reported to the editor.
 pub fn write_scoped_file(
     root: &Path,
     rel_path: &str,
@@ -37,6 +42,14 @@ pub fn write_scoped_file(
         .unwrap_or_else(|| scoped.parent.join(&scoped.file_name));
     ensure_editable_location(&scoped.root, &target, &scoped.rel)?;
 
+    // Canonical destinations use the same lock, including when reached through a link.
+    static WRITERS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+    let mut key = DefaultHasher::new();
+    target.hash(&mut key);
+    let _writer = WRITERS[key.finish() as usize % WRITERS.len()]
+        .lock()
+        .map_err(|_| std::io::Error::other("file writer lock poisoned"))?;
+
     let too_large = || FsError::TooLarge {
         path: scoped.rel.clone(),
         limit: MAX_WRITE_BYTES,
@@ -54,15 +67,13 @@ pub fn write_scoped_file(
         (None, Some(_)) => return Err(FsError::Conflict(scoped.rel.clone())),
         (None, None) => (content.as_bytes().to_vec(), Move::CreateNew),
         (Some(existing), Some(expected)) => {
-            // The editor never holds a hash for files above the read ceiling.
-            if std::fs::metadata(existing)?.len() > MAX_READ_BYTES_CEILING as u64 {
-                return Err(FsError::Conflict(scoped.rel.clone()));
-            }
-            let current = std::fs::read(existing)?;
-            if !sha256_hex(&current).eq_ignore_ascii_case(expected.trim()) {
-                return Err(FsError::Conflict(scoped.rel.clone()));
-            }
-            (with_line_endings_of(&current, content), Move::Replace)
+            let file = open_for_validation(existing, &scoped.rel, false)?;
+            let identity = file_identity(&file)?;
+            let current = checked_contents(&file, expected, &scoped.rel)?;
+            (
+                with_line_endings_of(&current, content),
+                Move::Replace { identity, expected },
+            )
         }
     };
 
@@ -125,9 +136,12 @@ fn temp_suffix() -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Move {
-    /// Rename over the existing target.
-    Replace,
+enum Move<'a> {
+    /// The target must still be the file and version that we read.
+    Replace {
+        identity: FileIdentity,
+        expected: &'a str,
+    },
     /// Never replace: a target that exists by the time of the move is `Exists`.
     CreateNew,
 }
@@ -141,7 +155,7 @@ fn write_atomically(
     rel: &str,
     target: &Path,
     bytes: &[u8],
-    mode: Move,
+    mode: Move<'_>,
 ) -> Result<(), FsError> {
     let dir = target
         .parent()
@@ -167,8 +181,20 @@ fn write_atomically(
         fail_point_after_temp_file()?;
         let dir_now = std::fs::canonicalize(dir)?;
         ensure_editable_location(root, &dir_now.join(file_name), rel)?;
+        if dir_now != dir {
+            return Err(FsError::Conflict(rel.to_string()));
+        }
         match mode {
-            Move::Replace => std::fs::rename(&temp, target)?,
+            Move::Replace { identity, expected } => {
+                let reopened = resolve_within_root(root, rel)?;
+                if reopened.existing.as_deref() != Some(target) {
+                    return Err(FsError::Conflict(rel.to_string()));
+                }
+                let file = open_for_validation(target, rel, true)?;
+                verify_snapshot(&file, identity, expected, rel)?;
+                replace_checked(&temp, target, identity, expected, rel)?;
+                drop(file);
+            }
             Move::CreateNew => create_new_from(&temp, target, bytes).map_err(|err| {
                 if err.kind() == std::io::ErrorKind::AlreadyExists {
                     FsError::Exists(rel.to_string())
@@ -184,6 +210,148 @@ fn write_atomically(
         let _ = std::fs::remove_file(&temp);
     }
     result
+}
+
+type FileIdentity = (u64, u64);
+
+#[cfg(windows)]
+fn file_identity(file: &File) -> std::io::Result<FileIdentity> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // A live File owns this handle and the API fills the supplied structure synchronously.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((
+        u64::from(info.dwVolumeSerialNumber),
+        u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+    ))
+}
+
+#[cfg(unix)]
+fn file_identity(file: &File) -> std::io::Result<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+fn open_for_validation(path: &Path, rel: &str, deny_writers: bool) -> Result<File, FsError> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    if deny_writers {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+        // Keep the target open until the replacement returns. Delete sharing is needed
+        // by ReplaceFileW; its backup preserves any late name substitution.
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+    }
+    #[cfg(not(windows))]
+    let _ = deny_writers;
+
+    options.open(path).map_err(|error| {
+        #[cfg(windows)]
+        if error.raw_os_error()
+            == Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32)
+        {
+            return FsError::Conflict(rel.to_string());
+        }
+        if error.kind() == std::io::ErrorKind::NotFound {
+            FsError::Conflict(rel.to_string())
+        } else {
+            FsError::Io(error)
+        }
+    })
+}
+
+fn checked_contents(file: &File, expected: &str, rel: &str) -> Result<Vec<u8>, FsError> {
+    let mut bytes = Vec::new();
+    file.take(MAX_READ_BYTES_CEILING as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_READ_BYTES_CEILING
+        || !sha256_hex(&bytes).eq_ignore_ascii_case(expected.trim())
+    {
+        return Err(FsError::Conflict(rel.to_string()));
+    }
+    Ok(bytes)
+}
+
+fn verify_snapshot(
+    file: &File,
+    identity: FileIdentity,
+    expected: &str,
+    rel: &str,
+) -> Result<(), FsError> {
+    if file_identity(file)? != identity {
+        return Err(FsError::Conflict(rel.to_string()));
+    }
+    checked_contents(file, expected, rel)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn replace_checked(
+    temp: &Path,
+    target: &Path,
+    identity: FileIdentity,
+    expected: &str,
+    rel: &str,
+) -> Result<(), FsError> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null;
+    use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
+
+    let as_wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect::<Vec<_>>()
+    };
+    let backup = target.with_file_name(format!(".hs-recovery-{}.bak", temp_suffix()));
+    let target = as_wide(target);
+    let temp = as_wide(temp);
+    let backup_wide = as_wide(&backup);
+    #[cfg(test)]
+    BEFORE_REPLACE.with(|slot| slot.borrow_mut().take().map_or(Ok(()), |hook| hook()))?;
+    // All three pointers reference live, NUL-terminated paths in the same directory.
+    let replaced = unsafe {
+        ReplaceFileW(
+            target.as_ptr(),
+            temp.as_ptr(),
+            backup_wide.as_ptr(),
+            0,
+            null(),
+            null(),
+        )
+    };
+    let recovery = || FsError::WriteRecovery(backup.display().to_string());
+    if replaced == 0 {
+        let error = std::io::Error::last_os_error();
+        if backup.exists() {
+            return Err(recovery());
+        }
+        return Err(FsError::Io(error));
+    }
+
+    let displaced = open_for_validation(&backup, rel, true).map_err(|_| recovery())?;
+    verify_snapshot(&displaced, identity, expected, rel).map_err(|_| recovery())?;
+    std::fs::remove_file(&backup).map_err(|_| recovery())?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn replace_checked(
+    temp: &Path,
+    target: &Path,
+    _identity: FileIdentity,
+    _expected: &str,
+    _rel: &str,
+) -> Result<(), FsError> {
+    Ok(std::fs::rename(temp, target)?)
 }
 
 /// Puts the synced `temp` at `target` only if nothing is there (`AlreadyExists` otherwise).
@@ -216,6 +384,12 @@ type AfterTempFileHook = Box<dyn FnOnce() -> std::io::Result<()>>;
 #[cfg(test)]
 thread_local! {
     static AFTER_TEMP_FILE: std::cell::RefCell<Option<AfterTempFileHook>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(test, windows))]
+thread_local! {
+    static BEFORE_REPLACE: std::cell::RefCell<Option<AfterTempFileHook>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -299,6 +473,99 @@ mod tests {
         let err = write_scoped_file(dir.path(), "a.txt", "mine", Some(&stale)).unwrap_err();
         assert!(matches!(err, FsError::Conflict(_)), "got {err:?}");
         assert!(!dir.path().join("a.txt").exists());
+    }
+
+    #[test]
+    fn concurrent_editor_writes_from_the_same_hash_have_one_winner() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("race.md");
+        fs::write(&path, b"original").unwrap();
+        let start = std::sync::Barrier::new(2);
+        let writes = std::thread::scope(|threads| {
+            let save = |text| {
+                start.wait();
+                write_scoped_file(dir.path(), "race.md", text, Some(&sha256_hex(b"original")))
+            };
+            let first = threads.spawn(move || save("first"));
+            let second = threads.spawn(move || save("second"));
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        assert_eq!(writes.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            writes
+                .iter()
+                .filter(|result| matches!(result, Err(FsError::Conflict(_))))
+                .count(),
+            1
+        );
+        let winning_hash = writes.into_iter().find_map(Result::ok).unwrap().hash;
+        assert_eq!(sha256_hex(&fs::read(path).unwrap()), winning_hash);
+        assert!(temp_leftovers(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn detects_an_external_write_after_the_temporary_file_is_synced() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("race.md");
+        fs::write(&path, b"original").unwrap();
+        let external = path.clone();
+        after_temp_file_for_this_thread(move || fs::write(external, b"external"));
+        let result = write_scoped_file(
+            dir.path(),
+            "race.md",
+            "editor",
+            Some(&sha256_hex(b"original")),
+        );
+        assert!(matches!(result, Err(FsError::Conflict(_))), "{result:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"external");
+        assert!(temp_leftovers(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn detects_a_replacement_with_the_same_bytes_after_sync() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("race.md");
+        fs::write(&path, b"original").unwrap();
+        let external = path.clone();
+        after_temp_file_for_this_thread(move || {
+            fs::rename(&external, external.with_extension("old"))?;
+            fs::write(external, b"original")
+        });
+        let result = write_scoped_file(
+            dir.path(),
+            "race.md",
+            "editor",
+            Some(&sha256_hex(b"original")),
+        );
+        assert!(matches!(result, Err(FsError::Conflict(_))), "{result:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preserves_a_late_replacement_under_a_recovery_name() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("race.md");
+        fs::write(&path, b"original").unwrap();
+        let external = path.clone();
+        BEFORE_REPLACE.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                fs::rename(&external, external.with_extension("old"))?;
+                fs::write(external, b"external")
+            }));
+        });
+        let result = write_scoped_file(
+            dir.path(),
+            "race.md",
+            "editor",
+            Some(&sha256_hex(b"original")),
+        );
+        let Err(FsError::WriteRecovery(recovery)) = result else {
+            panic!("expected a recovery file, got {result:?}");
+        };
+        assert_eq!(fs::read(recovery).unwrap(), b"external");
+        assert_eq!(fs::read(path).unwrap(), b"editor");
+        assert!(temp_leftovers(dir.path()).is_empty());
     }
 
     #[test]

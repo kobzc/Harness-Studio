@@ -271,6 +271,8 @@ export const ptBR: Record<MessageKey, string> = {
   'fsErrors.E_INVALID_NAME': 'O nome {path} não é válido no Windows.',
   'fsErrors.E_TOO_LARGE': '{path} passa do limite de edição de 2 MiB.',
   'fsErrors.E_CONFLICT': '{path} mudou no disco desde que foi aberto.',
+  'fsErrors.E_WRITE_RECOVERY':
+    'O arquivo mudou durante o salvamento. A versão substituída foi preservada em {path}.',
   'fsErrors.E_EXISTS': '{path} já existe.',
   'fsErrors.E_NOT_FOUND': '{path} não foi encontrado.',
   'fsErrors.E_IS_DIRECTORY': '{path} é uma pasta.',

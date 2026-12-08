@@ -19,6 +19,14 @@ O PO pediu edição real no editor com abas: alterações não salvas, salvament
 7. **UI:** o estado sujo é guardado por aba (conteúdo + hash base). Fechar uma aba ou o app com alterações pede confirmação. A faixa de conflito oferece Comparar (abre o diff), Recarregar do disco e Manter a minha (grava com o hash novo, depois de confirmar).
 8. **Watcher:** alteração externa numa aba limpa recarrega sozinha. Numa aba suja, mostra a faixa de conflito.
 
+## Concorrência de gravação na Fase R
+
+O shell serializa gravações internas pelo destino canônico. Depois de sincronizar o temporário, verifica novamente o caminho, a identidade do arquivo (volume e identificador) e seu SHA-256. Uma divergência nessa etapa devolve conflito e preserva o arquivo no destino.
+
+No Windows, a validação final mantém o arquivo aberto sem compartilhamento de escrita. O compartilhamento de exclusão permite a substituição nativa e ainda permite que outro programa mova o nome. O shell usa [ReplaceFileW com backup](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-replacefilew) e confere o arquivo deslocado. Se ele diferir ou não puder ser confirmado, o shell devolve `E_WRITE_RECOVERY` com o caminho da cópia preservada e mantém o buffer no editor. Nesse caso, o destino já pode conter a versão do editor. A cópia permite reconciliar as versões sem uma restauração automática que também concorreria pela gravação.
+
+Em Unix, a troca por `rename` preserva a atomicidade e reaplica a checagem final. Uma alteração externa entre essa checagem e o `rename` ainda pode ser substituída. O contrato de recuperação de substituição tardia descrito acima é específico do Windows. A validação de caminhos continua sujeita a alterações externas no namespace durante a chamada nativa.
+
 ## Consequências
 
 - **Positivas:** o usuário edita sem sair do app, e a regra "agentes não escrevem antes da v0.3" continua verificável.

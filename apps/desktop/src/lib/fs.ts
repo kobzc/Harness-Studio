@@ -43,6 +43,7 @@ export const FS_ERROR_CODES = [
   'E_INVALID_NAME',
   'E_TOO_LARGE',
   'E_CONFLICT',
+  'E_WRITE_RECOVERY',
   'E_EXISTS',
   'E_NOT_FOUND',
   'E_IS_DIRECTORY',

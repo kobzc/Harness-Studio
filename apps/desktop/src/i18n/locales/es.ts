@@ -273,6 +273,8 @@ export const es: Record<MessageKey, string> = {
   'fsErrors.E_INVALID_NAME': 'El nombre {path} no es válido en Windows.',
   'fsErrors.E_TOO_LARGE': '{path} supera el límite de edición de 2 MiB.',
   'fsErrors.E_CONFLICT': '{path} cambió en el disco desde que se abrió.',
+  'fsErrors.E_WRITE_RECOVERY':
+    'El archivo cambió durante el guardado. La versión sustituida se conservó en {path}.',
   'fsErrors.E_EXISTS': '{path} ya existe.',
   'fsErrors.E_NOT_FOUND': 'No se encontró {path}.',
   'fsErrors.E_IS_DIRECTORY': '{path} es una carpeta.',

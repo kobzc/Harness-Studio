@@ -268,6 +268,8 @@ export const en = {
   'fsErrors.E_INVALID_NAME': 'The name {path} is not valid on Windows.',
   'fsErrors.E_TOO_LARGE': '{path} is above the 2 MiB editing limit.',
   'fsErrors.E_CONFLICT': '{path} changed on disk since it was opened.',
+  'fsErrors.E_WRITE_RECOVERY':
+    'The file changed during the save. The displaced version is available at {path}.',
   'fsErrors.E_EXISTS': '{path} already exists.',
   'fsErrors.E_NOT_FOUND': '{path} was not found.',
   'fsErrors.E_IS_DIRECTORY': '{path} is a folder.',

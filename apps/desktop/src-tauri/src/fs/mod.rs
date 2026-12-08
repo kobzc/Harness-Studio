@@ -81,6 +81,9 @@ pub enum FsError {
     TooLarge { path: String, limit: usize },
     #[error("file changed on disk since it was read: {0}")]
     Conflict(String),
+    #[error("replaced data preserved for recovery: {0}")]
+    #[cfg(windows)]
+    WriteRecovery(String),
     #[error("file already exists: {0}")]
     Exists(String),
     #[error("path not found: {0}")]
@@ -126,6 +129,8 @@ impl From<FsError> for FsCommandError {
             FsError::InvalidName(path) => ("E_INVALID_NAME", Some(path)),
             FsError::TooLarge { path, .. } => ("E_TOO_LARGE", Some(path)),
             FsError::Conflict(path) => ("E_CONFLICT", Some(path)),
+            #[cfg(windows)]
+            FsError::WriteRecovery(path) => ("E_WRITE_RECOVERY", Some(path)),
             FsError::Exists(path) => ("E_EXISTS", Some(path)),
             FsError::NotFound(path) | FsError::InvalidRoot(path) => ("E_NOT_FOUND", Some(path)),
             FsError::IsDirectory(path) => ("E_IS_DIRECTORY", Some(path)),
