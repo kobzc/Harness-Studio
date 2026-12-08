@@ -1,7 +1,7 @@
 import { type GeminiDockSettings, GeminiDockSettingsSchema } from '@hs/protocol';
 import { create } from 'zustand';
+import { applyLocale, type Locale, rememberLocale } from '../i18n/core';
 import type { CoreStatus } from '../lib/core';
-import type { Locale } from '../lib/i18n';
 import type { ThemeMode, ThemeName } from '../theme/theme';
 
 export const VIEW_IDS = [
@@ -66,9 +66,16 @@ export const useUiStore = create<UiState>((set) => ({
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setTheme: (theme) => set({ theme }),
   setThemeName: (themeName) => set({ themeName }),
-  setLocale: (locale) => set({ locale }),
+  setLocale: (locale) => {
+    applyLocale(locale);
+    rememberLocale(locale);
+    set({ locale });
+  },
   setCoreStatus: (coreStatus) => set({ coreStatus }),
   setActiveProjectId: (activeProjectId) => set({ activeProjectId }),
   setGeminiDock: (geminiDock) => set({ geminiDock }),
-  reset: () => set({ ...initialState, geminiDock: { ...DEFAULT_GEMINI_DOCK } }),
+  reset: () => {
+    applyLocale(initialState.locale);
+    set({ ...initialState, geminiDock: { ...DEFAULT_GEMINI_DOCK } });
+  },
 }));
