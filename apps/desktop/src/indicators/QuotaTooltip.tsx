@@ -21,6 +21,7 @@ export interface QuotaTooltipProps {
   fault: QuotaFault | null;
   isRefreshing: boolean;
   onRefresh: () => void;
+  onOpenInsights?: () => void;
   /** Extra line under the header (ghost marker note, "shared by the harness"). */
   note?: ReactNode;
   now?: Date | number | string;
@@ -95,6 +96,7 @@ export function QuotaTooltip({
   fault,
   isRefreshing,
   onRefresh,
+  onOpenInsights,
   note,
   now,
 }: QuotaTooltipProps) {
@@ -110,6 +112,33 @@ export function QuotaTooltip({
           {formatProviderName(provider)}
         </span>
         {plan && <span className="text-subtle">{formatPlanLabel(plan, locale)}</span>}
+      </div>
+      <div className="flex items-center justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            if (!isRefreshing) {
+              onRefresh();
+            }
+          }}
+          aria-disabled={isRefreshing}
+          className="inline-flex items-center gap-1.5 rounded border border-line-strong/80 bg-surface px-2 py-1 text-muted transition-colors hover:border-accent/50 hover:text-fg aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        >
+          <RefreshCw
+            className={`size-3 ${isRefreshing ? 'animate-spin text-accent' : ''}`}
+            aria-hidden="true"
+          />
+          {isRefreshing ? t('indicators.quota.refreshing') : t('indicators.quota.refresh')}
+        </button>
+        {onOpenInsights && (
+          <button
+            type="button"
+            onClick={onOpenInsights}
+            className="rounded border border-line-strong/80 bg-surface px-2 py-1 text-muted transition-colors hover:border-accent/50 hover:text-fg"
+          >
+            {t('indicators.quota.openInsights')}
+          </button>
+        )}
       </div>
       {note && <p className="rounded bg-hover px-2 py-1 text-muted">{note}</p>}
       {fault && (
@@ -135,20 +164,6 @@ export function QuotaTooltip({
           )}
         </ul>
       )}
-      <div className="flex justify-end pt-1">
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={isRefreshing}
-          className="inline-flex items-center gap-1.5 rounded border border-line-strong/80 bg-surface px-2 py-1 text-muted transition-colors hover:border-accent/50 hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <RefreshCw
-            className={`size-3 ${isRefreshing ? 'animate-spin text-accent' : ''}`}
-            aria-hidden="true"
-          />
-          {isRefreshing ? t('indicators.quota.refreshing') : t('indicators.quota.refresh')}
-        </button>
-      </div>
     </div>
   );
 }

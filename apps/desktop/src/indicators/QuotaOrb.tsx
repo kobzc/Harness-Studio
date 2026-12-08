@@ -1,11 +1,17 @@
 import type { ProviderId, QuotaWindow } from '@hs/protocol';
-import type { ReactNode } from 'react';
-import { type UseT, useT } from '../i18n';
+import { type ReactNode, useId } from 'react';
+import { type MessageKey, type UseT, useT } from '../i18n';
 import { singletonTab, useLayoutStore } from '../store/layout';
-import { formatProviderName, formatWindowLabel } from './formatQuota';
+import {
+  formatProviderName,
+  formatRelativeInstant,
+  formatWindowLabel,
+  isKnownQuotaReason,
+} from './formatQuota';
 import { HoverCard } from './HoverCard';
 import { deriveOrbState, type OrbState } from './orbModel';
 import { QuotaTooltip } from './QuotaTooltip';
+import type { QuotaFault } from './quotaFault';
 import { useQuota, useQuotaFault, useQuotaRefresh } from './useQuota';
 
 /** CSS color of each harness identity (tokens, theme-aware). */
@@ -126,6 +132,32 @@ function orbLabel(
   }
 }
 
+/** Short description read after the orb's name: reset time, reason or the fault. */
+function orbSummary(
+  state: OrbState,
+  fault: QuotaFault | null,
+  t: UseT['t'],
+  locale: UseT['locale'],
+): string {
+  if (state.kind === 'error' || (fault !== null && state.kind === 'no_reading')) {
+    return t('indicators.quota.errorSchedulerUnavailable');
+  }
+  if (state.kind === 'observed') {
+    const resets = formatRelativeInstant(state.window.resetsAt, undefined, locale);
+    return resets ? t('indicators.quota.resets', { when: resets }) : '';
+  }
+  if (state.kind === 'unavailable' || state.kind === 'not_applicable') {
+    const reason = state.window.reason;
+    if (reason === null) {
+      return '';
+    }
+    return isKnownQuotaReason(reason)
+      ? t(`quota.reason.${reason.trim()}` as MessageKey)
+      : t('indicators.quota.detail', { detail: reason });
+  }
+  return t('indicators.quota.noReadingBody');
+}
+
 export interface QuotaOrbProps {
   provider: ProviderId;
   size?: number;
@@ -153,11 +185,14 @@ export function QuotaOrb({
   const providerWindows = (windows ?? quota.data ?? []).filter((w) => w.providerId === provider);
   const state = deriveOrbState(providerWindows, fault);
   const label = orbLabel(provider, state, t, fmt, locale);
+  const summaryId = useId();
+  const summary = orbSummary(state, fault, t, locale);
   const critical = state.kind === 'observed' && state.level === 'critical';
 
   return (
     <HoverCard
       width={310}
+      label={t('indicators.quota.detailsLabel', { harness: formatProviderName(provider) })}
       content={
         <QuotaTooltip
           provider={provider}
@@ -165,32 +200,45 @@ export function QuotaOrb({
           fault={fault}
           isRefreshing={isRefreshing}
           onRefresh={() => void refresh(provider)}
+          onOpenInsights={() => openTab(singletonTab('insights'))}
           note={note}
         />
       }
     >
-      {({ ref, open, tooltipId, bind }) => (
-        <button
-          ref={ref}
-          type="button"
-          data-testid={`quota-orb-${provider}`}
-          data-orb-state={state.kind}
-          data-level={state.kind === 'observed' ? state.level : undefined}
-          className={`hs-orb ${showPercent ? 'hs-orb-percent' : ''} ${critical ? 'hs-orb-low' : ''}`}
-          aria-label={label}
-          aria-describedby={open ? tooltipId : undefined}
-          onClick={() => openTab(singletonTab('insights'))}
-          {...bind}
-        >
-          <Orb provider={provider} state={state} size={size} />
-          {showPercent && (
-            <span className={state.kind === 'observed' ? undefined : 'text-subtle'}>
-              {state.kind === 'observed'
-                ? fmt.percent(state.remaining, { maximumFractionDigits: 0 })
-                : '—'}
-            </span>
-          )}
-        </button>
+      {({ ref, open, tooltipId, bind, activate }) => (
+        <>
+          <button
+            ref={ref}
+            type="button"
+            data-testid={`quota-orb-${provider}`}
+            data-orb-state={state.kind}
+            data-level={state.kind === 'observed' ? state.level : undefined}
+            className={`hs-orb ${showPercent ? 'hs-orb-percent' : ''} ${critical ? 'hs-orb-low' : ''}`}
+            aria-label={label}
+            aria-expanded={open}
+            aria-controls={open ? tooltipId : undefined}
+            aria-haspopup="dialog"
+            aria-describedby={summaryId}
+            onClick={(event) => {
+              if (!activate(event)) {
+                openTab(singletonTab('insights'));
+              }
+            }}
+            {...bind}
+          >
+            <Orb provider={provider} state={state} size={size} />
+            {showPercent && (
+              <span className={state.kind === 'observed' ? undefined : 'text-subtle'}>
+                {state.kind === 'observed'
+                  ? fmt.percent(state.remaining, { maximumFractionDigits: 0 })
+                  : '—'}
+              </span>
+            )}
+          </button>
+          <span id={summaryId} className="sr-only">
+            {summary}
+          </span>
+        </>
       )}
     </HoverCard>
   );

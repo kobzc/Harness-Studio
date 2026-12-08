@@ -420,6 +420,8 @@ export const en = {
   'indicators.quota.readAt': 'read {when}',
   'indicators.quota.source': 'Source: {source}',
   'indicators.quota.detail': 'Detail: {detail}',
+  'indicators.quota.openInsights': 'Open Insights',
+  'indicators.quota.detailsLabel': '{harness} quota details',
   'indicators.quota.refresh': 'Refresh',
   'indicators.quota.refreshing': 'Refreshing…',
   'indicators.quota.errorSchedulerUnavailable':

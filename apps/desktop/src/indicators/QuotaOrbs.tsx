@@ -16,6 +16,7 @@ function GhostMarker({ provider }: { provider: ProviderId }) {
   return (
     <HoverCard
       width={250}
+      label={t('indicators.quota.detailsLabel', { harness: formatProviderName(provider) })}
       content={
         <div className="space-y-1 p-3">
           <p className="font-medium text-fg">{t('indicators.quota.ghostTooltip')}</p>
@@ -23,7 +24,7 @@ function GhostMarker({ provider }: { provider: ProviderId }) {
         </div>
       }
     >
-      {({ ref, open, tooltipId, bind }) => (
+      {({ ref, open, tooltipId, bind, activate }) => (
         <button
           ref={ref}
           type="button"
@@ -31,8 +32,14 @@ function GhostMarker({ provider }: { provider: ProviderId }) {
           data-orb-state="ghost"
           className="hs-orb hs-orb-ghost"
           aria-label={label}
-          aria-describedby={open ? tooltipId : undefined}
-          onClick={() => openTab(singletonTab('insights'))}
+          aria-expanded={open}
+          aria-controls={open ? tooltipId : undefined}
+          aria-haspopup="dialog"
+          onClick={(event) => {
+            if (!activate(event)) {
+              openTab(singletonTab('insights'));
+            }
+          }}
           {...bind}
         >
           <GhostOrb provider={provider} />

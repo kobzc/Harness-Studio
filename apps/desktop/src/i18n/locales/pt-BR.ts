@@ -422,6 +422,8 @@ export const ptBR: Record<MessageKey, string> = {
   'indicators.quota.readAt': 'lida {when}',
   'indicators.quota.source': 'Fonte: {source}',
   'indicators.quota.detail': 'Detalhe: {detail}',
+  'indicators.quota.openInsights': 'Abrir Insights',
+  'indicators.quota.detailsLabel': 'Detalhes da cota do {harness}',
   'indicators.quota.refresh': 'Atualizar',
   'indicators.quota.refreshing': 'Atualizando…',
   'indicators.quota.errorSchedulerUnavailable':

@@ -58,7 +58,7 @@ async function orb(provider: ProviderId, state?: string) {
 
 async function openTooltip(user: ReturnType<typeof userEvent.setup>, provider: ProviderId) {
   await user.hover(await orb(provider));
-  return screen.findByRole('tooltip');
+  return screen.findByRole('dialog');
 }
 
 describe('QuotaOrbs', () => {
@@ -182,17 +182,67 @@ describe('QuotaOrbs', () => {
     expect(weekly.textContent).toContain(`renova ${fmt.relative(3, 'day')}`);
   });
 
-  it('opens on keyboard focus with aria-describedby and closes on Escape', async () => {
+  it('opens on keyboard focus as a non-modal dialog and closes on Escape', async () => {
     const user = userEvent.setup();
     setup([quotaWindow()]);
     renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
     const el = await orb('codex', 'observed');
-    expect(el.hasAttribute('aria-describedby')).toBe(false);
+    expect(el.getAttribute('aria-expanded')).toBe('false');
+    expect(el.getAttribute('aria-describedby')).toBeTruthy();
     await act(async () => el.focus());
-    const tip = await screen.findByRole('tooltip');
-    expect(el.getAttribute('aria-describedby')).toBe(tip.id);
+    const card = await screen.findByRole('dialog');
+    expect(card.getAttribute('aria-modal')).toBe('false');
+    expect(card.getAttribute('aria-label')).toBe('Detalhes da cota do Codex CLI');
+    expect(el.getAttribute('aria-expanded')).toBe('true');
+    expect(el.getAttribute('aria-controls')).toBe(card.id);
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('keyboard path: Enter pins the card, Tab reaches Atualizar, Escape returns focus to the orb', async () => {
+    const user = userEvent.setup();
+    const core = setup([quotaWindow()]);
+    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    const el = await orb('codex', 'observed');
+    await act(async () => el.focus());
+    await user.keyboard('{Enter}');
+    const card = await screen.findByRole('dialog');
+    // Enter pins the card; it does not navigate to Insights.
+    expect(useLayoutStore.getState().editor.activeTabId).not.toBe('insights');
+    await user.tab();
+    const refresh = within(card).getByRole('button', { name: 'Atualizar' });
+    expect(document.activeElement).toBe(refresh);
+    await user.keyboard('{Enter}');
+    expect(core.calls('quota.refresh')).toEqual([{ provider: 'codex' }]);
+    expect(screen.getByRole('dialog')).toBe(card);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(el);
+  });
+
+  it('a pinned card closes when focus moves out of it', async () => {
+    const user = userEvent.setup();
+    setup([quotaWindow()]);
+    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    const el = await orb('codex', 'observed');
+    await act(async () => el.focus());
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog');
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(el);
+  });
+
+  it('mouse hover still opens the card without pinning it', async () => {
+    const user = userEvent.setup();
+    setup([quotaWindow()]);
+    renderWithQuery(<QuotaOrbs placement={ALL_TOP} />);
+    await user.hover(await orb('codex', 'observed'));
+    await screen.findByRole('dialog');
+    await user.unhover(await orb('codex'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('Atualizar calls quota.refresh for that harness and shows the fresh reading', async () => {

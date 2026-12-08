@@ -426,6 +426,8 @@ export const es: Record<MessageKey, string> = {
   'indicators.quota.readAt': 'leída {when}',
   'indicators.quota.source': 'Fuente: {source}',
   'indicators.quota.detail': 'Detalle: {detail}',
+  'indicators.quota.openInsights': 'Abrir Insights',
+  'indicators.quota.detailsLabel': 'Detalles de la cuota de {harness}',
   'indicators.quota.refresh': 'Actualizar',
   'indicators.quota.refreshing': 'Actualizando…',
   'indicators.quota.errorSchedulerUnavailable':
