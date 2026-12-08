@@ -212,9 +212,47 @@ pub enum PipeClientError {
     #[error("RPC call \"{method}\" timed out")]
     Timeout { method: String },
     #[error("JSON-RPC error ({code}): {message}")]
-    RpcError { code: i64, message: String },
+    RpcError {
+        code: i64,
+        message: String,
+        data: Option<Value>,
+    },
     #[error("serialization error: {0}")]
     Serialization(String),
+}
+
+/// Error payload `core_call` hands to the webview (ADR-0022 §5: code + params, not prose).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CoreCallError {
+    /// The core answered with a JSON-RPC error; `data` is the core's own payload (`code`, `path`...).
+    #[serde(rename_all = "camelCase")]
+    Rpc {
+        rpc_code: i64,
+        message: String,
+        data: Option<Value>,
+    },
+    /// Anything else (pipe, token, timeout, serialization).
+    Transport { message: String },
+}
+
+impl From<PipeClientError> for CoreCallError {
+    fn from(err: PipeClientError) -> Self {
+        match err {
+            PipeClientError::RpcError {
+                code,
+                message,
+                data,
+            } => CoreCallError::Rpc {
+                rpc_code: code,
+                message,
+                data,
+            },
+            other => CoreCallError::Transport {
+                message: other.to_string(),
+            },
+        }
+    }
 }
 
 type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, PipeClientError>>>>>;
@@ -561,9 +599,11 @@ where
                                             .and_then(|v| v.as_str())
                                             .unwrap_or("JSON-RPC error")
                                             .to_string();
+                                        let data = err_obj.get("data").cloned();
                                         let _ = tx.send(Err(PipeClientError::RpcError {
                                             code,
                                             message,
+                                            data,
                                         }));
                                     } else {
                                         let result =
@@ -608,6 +648,35 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rpc_error_serializes_as_structured_payload() {
+        let err = PipeClientError::RpcError {
+            code: -32000,
+            message: "E_PATH_NOT_FOUND: nope".into(),
+            data: Some(json!({ "code": "E_PATH_NOT_FOUND", "path": "/tmp/x" })),
+        };
+        let value = serde_json::to_value(CoreCallError::from(err)).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "kind": "rpc",
+                "rpcCode": -32000,
+                "message": "E_PATH_NOT_FOUND: nope",
+                "data": { "code": "E_PATH_NOT_FOUND", "path": "/tmp/x" }
+            })
+        );
+    }
+
+    #[test]
+    fn transport_error_serializes_with_kind_and_message() {
+        let value =
+            serde_json::to_value(CoreCallError::from(PipeClientError::ConnectionClosed)).unwrap();
+        assert_eq!(
+            value,
+            json!({ "kind": "transport", "message": "connection to harness-core closed" })
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -618,10 +687,7 @@ mod tests {
             framer.push(b"}\r\n{\"id\":2}\n{\"id\":3").unwrap(),
             vec!["{\"id\":1}".to_string(), "{\"id\":2}".to_string()]
         );
-        assert_eq!(
-            framer.push(b"}\n").unwrap(),
-            vec!["{\"id\":3}".to_string()]
-        );
+        assert_eq!(framer.push(b"}\n").unwrap(), vec!["{\"id\":3}".to_string()]);
     }
 
     #[test]
@@ -635,7 +701,10 @@ mod tests {
             .position(|&b| b >= 0x80)
             .expect("multibyte byte")
             + 1;
-        assert_eq!(framer.push(&bytes[..split_at]).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            framer.push(&bytes[..split_at]).unwrap(),
+            Vec::<String>::new()
+        );
         assert_eq!(
             framer.push(&bytes[split_at..]).unwrap(),
             vec!["Relatórios de planejamento/ação.md 🚀".to_string()]
@@ -730,7 +799,10 @@ mod tests {
                 dials.fetch_add(1, Ordering::SeqCst);
                 let (client_stream, server_stream) = tokio::io::duplex(8192);
                 let _server = spawn_mock_rpc_server(server_stream, Duration::from_millis(25));
-                Ok((Box::new(client_stream) as BoxStream, "test-token".to_string()))
+                Ok((
+                    Box::new(client_stream) as BoxStream,
+                    "test-token".to_string(),
+                ))
             })
         });
 
@@ -740,9 +812,7 @@ mod tests {
         for idx in 0..6 {
             let client_clone = Arc::clone(&client);
             handles.push(tokio::spawn(async move {
-                client_clone
-                    .call("core.ping", json!({ "idx": idx }))
-                    .await
+                client_clone.call("core.ping", json!({ "idx": idx })).await
             }));
         }
 
@@ -803,7 +873,10 @@ mod tests {
             let active = guard.as_ref().expect("conn2 must remain active");
             assert!(Arc::ptr_eq(active, &conn2));
         }
-        let ping = client.call("core.ping", json!({})).await.expect("conn2 ping");
+        let ping = client
+            .call("core.ping", json!({}))
+            .await
+            .expect("conn2 ping");
         assert_eq!(ping.get("ok"), Some(&json!(true)));
     }
 }

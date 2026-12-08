@@ -1,6 +1,6 @@
 use crate::core_supervisor::{CoreStatus, CoreSupervisor};
 use crate::fs::{read_scoped_file, search_files, FileEntry, FsState, ReadFileResult, SearchHit};
-use crate::pipe_client::PipeClient;
+use crate::pipe_client::{CoreCallError, PipeClient};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,12 +16,12 @@ pub async fn core_call(
     state: State<'_, AppState>,
     method: String,
     params: Option<Value>,
-) -> Result<Value, String> {
+) -> Result<Value, CoreCallError> {
     state
         .pipe_client
         .call(&method, params.unwrap_or_else(|| json!({})))
         .await
-        .map_err(|err| err.to_string())
+        .map_err(CoreCallError::from)
 }
 
 #[tauri::command]

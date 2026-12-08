@@ -55,6 +55,36 @@ function getActiveTransport(): CoreTransport | null {
   };
 }
 
+/** A JSON-RPC error answered by the core: `rpcCode`, the raw `message` and the core's `data` (`code`, `path`...). */
+export class CoreRpcError extends Error {
+  readonly rpcCode: number;
+  readonly data: unknown;
+
+  constructor(rpcCode: number, message: string, data: unknown) {
+    super(message);
+    this.name = 'CoreRpcError';
+    this.rpcCode = rpcCode;
+    this.data = data;
+  }
+}
+
+/** Turns the structured payload of a rejected `core_call` (Rust `CoreCallError`) into an Error. */
+export function toCoreError(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || !('kind' in raw)) {
+    return raw;
+  }
+  const payload = raw as { kind: unknown; message?: unknown; rpcCode?: unknown; data?: unknown };
+  const message = typeof payload.message === 'string' ? payload.message : 'Core call failed';
+  if (payload.kind === 'rpc') {
+    return new CoreRpcError(
+      typeof payload.rpcCode === 'number' ? payload.rpcCode : -32603,
+      message,
+      payload.data ?? undefined,
+    );
+  }
+  return new Error(message);
+}
+
 export async function coreCall<M extends RpcMethodName>(
   method: M,
   params: RpcMethodParams<M>,
@@ -63,7 +93,11 @@ export async function coreCall<M extends RpcMethodName>(
   if (!transport) {
     throw new Error(`Core IPC unavailable outside Tauri runtime (method: ${method})`);
   }
-  return transport.invoke<RpcMethodResult<M>>('core_call', { method, params });
+  try {
+    return await transport.invoke<RpcMethodResult<M>>('core_call', { method, params });
+  } catch (error) {
+    throw toCoreError(error);
+  }
 }
 
 export interface CoreErrorInfo {
@@ -80,9 +114,8 @@ export interface CoreErrorInfo {
 const CODE_IN_MESSAGE = /\b(E_[A-Z][A-Z_]+|PROJECT_NOT_FOUND)\b/;
 
 /**
- * Normalises a failed `coreCall`. The core sends `data.code`; the Tauri proxy may flatten the
- * RPC error into a string (`JSON-RPC error (-32000): E_X: text`), so the code is also read from
- * the message prefix.
+ * Normalises a failed `coreCall`. The core sends `data.code`; older or unknown error shapes
+ * (plain strings, `JSON-RPC error (-32000): E_X: text`) still get the code read from the message.
  */
 export function coreErrorInfo(error: unknown): CoreErrorInfo {
   const message =
