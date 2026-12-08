@@ -28,23 +28,37 @@ export function useCoreBootstrap(): boolean {
     let unlistenStatus: (() => void) | undefined;
     let unlistenNotification: (() => void) | undefined;
 
-    void getCoreStatus().then((status) => {
-      if (active) {
-        setCoreStatus(status);
-      }
-    });
-
+    // Subscribe FIRST, then read the status: a `ready` emitted between a concurrent read and the
+    // listener registration would otherwise be lost and the UI would stay on "Iniciando" (I2).
+    // An event received after the read was issued is newer than (or equal to) its snapshot, so
+    // the snapshot only applies when no event arrived meanwhile.
+    let statusEvents = 0;
     void subscribeCoreStatus((status) => {
+      statusEvents += 1;
       if (active) {
         setCoreStatus(status);
       }
-    }).then((unlisten) => {
-      if (active) {
-        unlistenStatus = unlisten;
-      } else {
-        unlisten();
-      }
-    });
+    })
+      .then((unlisten) => {
+        if (active) {
+          unlistenStatus = unlisten;
+        } else {
+          unlisten();
+        }
+      })
+      .catch(() => undefined)
+      .then(() => {
+        if (!active) {
+          return;
+        }
+        const eventsBeforeRead = statusEvents;
+        return getCoreStatus().then((status) => {
+          if (active && statusEvents === eventsBeforeRead) {
+            setCoreStatus(status);
+          }
+        });
+      })
+      .catch(() => undefined);
 
     void subscribeCoreNotification((notification) => {
       if (!active) {
@@ -55,6 +69,7 @@ export function useCoreBootstrap(): boolean {
       } else if (notification.method === 'policy.updated') {
         void qc.invalidateQueries({ queryKey: ['routing'] });
       } else if (notification.method === 'core.status') {
+        statusEvents += 1;
         setCoreStatus(notification.params);
       }
     }).then((unlisten) => {
