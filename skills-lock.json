@@ -1,0 +1,21 @@
+{
+  "skills": {
+    "archify": {
+      "commit": "686cfe363487bfa7814840eba0a1f44f06b2c4c5",
+      "computedHash": "fd04c61ec2090e0cec23f45547bf7ed00a38e965893a531e55c2dd99a612e866",
+      "installMode": "copy",
+      "skillPath": "archify/SKILL.md",
+      "source": "tt-a1i/archify",
+      "sourceType": "github"
+    },
+    "archify-pr": {
+      "commit": "686cfe363487bfa7814840eba0a1f44f06b2c4c5",
+      "computedHash": "0cb5490cddf71ae0297b72a048068189190d6e67c2dcd2b54916edfee564ab19",
+      "installMode": "copy",
+      "skillPath": "archify-pr/SKILL.md",
+      "source": "tt-a1i/archify",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

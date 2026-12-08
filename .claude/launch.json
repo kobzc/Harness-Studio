@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "workspace-prototype",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--dir", "prototypes/workspace-studio", "dev"],
+      "port": 4317
+    }
+  ]
+}

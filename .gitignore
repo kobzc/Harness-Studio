@@ -10,3 +10,17 @@ apps/desktop/src-tauri/gen/
 
 # Archify code analysis (generated, regenerable)
 docs/architecture/code-analysis/
+
+# Agent harness local state (personal / machine-specific)
+.claude/settings.local.json
+
+# Skill junctions (recreate with tools/agent-skills/setup-links.ps1; not portable through Git)
+/.claude/skills
+/.codex/skills
+/.agents/skills/impeccable
+/.agent/skills/frontend-design
+/.agent/skills/ui-ux-pro-max
+
+# Archify is pinned in skills-lock.json and reinstalled by the skills installer (vendored deps)
+/.agents/skills/archify/
+/.agents/skills/archify-pr/
