@@ -57,7 +57,7 @@ export function WorkspaceShell() {
           </>
         )}
         <main className="min-w-0 flex-1">
-          <EditorArea />
+          <EditorArea preferencesLoaded={hydrated} />
         </main>
         {dock.visible && (
           <>

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setCoreTransport } from '../lib/core';
 import { useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
-import { installFakeCore, PROJECT_B, renderWithQuery } from '../workspace/test-utils';
+import { installFakeCore, PROJECT_A, PROJECT_B, renderWithQuery } from '../workspace/test-utils';
 import { CommandPalette } from './CommandPalette';
 
 const layout = () => useLayoutStore.getState();
@@ -59,16 +59,31 @@ describe('CommandPalette', () => {
     expect(item).toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('switches the active project through projects.setActive', async () => {
+  it('switches projects through projects.open and only after it resolves', async () => {
     useUiStore.getState().setCoreStatus({ state: 'ready' });
-    const core = installFakeCore();
+    useUiStore.getState().setActiveProjectId(PROJECT_A.id);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const core = installFakeCore({
+      handlers: {
+        'projects.open': async () => {
+          await gate;
+          return PROJECT_B;
+        },
+      },
+    });
     const user = userEvent.setup();
     useUiStore.getState().setCommandPaletteOpen(true);
     renderWithQuery(<CommandPalette />);
 
     await user.click(await screen.findByRole('option', { name: new RegExp(PROJECT_B.name) }));
-    expect(useUiStore.getState().activeProjectId).toBe(PROJECT_B.id);
-    await waitFor(() => expect(core.calls('projects.setActive')).toEqual([{ id: PROJECT_B.id }]));
+    await waitFor(() => expect(core.calls('projects.open')).toEqual([{ id: PROJECT_B.id }]));
+    expect(useUiStore.getState().activeProjectId).toBe(PROJECT_A.id);
+    expect(core.calls('projects.setActive')).toEqual([]);
+    await act(async () => release());
+    await waitFor(() => expect(useUiStore.getState().activeProjectId).toBe(PROJECT_B.id));
   });
 
   it('closes when pressing Escape', async () => {

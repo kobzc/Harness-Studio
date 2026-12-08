@@ -12,8 +12,20 @@ import type { ThemeMode, ThemeName } from '../theme/theme';
 
 export const DEFAULT_GEMINI_DOCK: GeminiDockSettings = GeminiDockSettingsSchema.parse(undefined);
 
+/** A failed project action, kept untranslated so the text follows the locale at render time. */
+export interface ProjectActionError {
+  code: string | null;
+  path?: string;
+  /** Raw OS/core message, shown as a secondary detail. */
+  detail?: string;
+}
+
 export interface UiState {
   commandPaletteOpen: boolean;
+  projectSwitcherOpen: boolean;
+  projectError: ProjectActionError | null;
+  /** Project whose Explorer must be shown once its layout has loaded (after an explicit open). */
+  revealExplorerFor: string | null;
   theme: ThemeMode;
   themeName: ThemeName;
   locale: Locale;
@@ -21,6 +33,9 @@ export interface UiState {
   activeProjectId: string | null;
   geminiDock: GeminiDockSettings;
   setCommandPaletteOpen: (open: boolean) => void;
+  setProjectSwitcherOpen: (open: boolean) => void;
+  setProjectError: (error: ProjectActionError | null) => void;
+  setRevealExplorerFor: (projectId: string | null) => void;
   setTheme: (theme: ThemeMode) => void;
   setThemeName: (themeName: ThemeName) => void;
   setLocale: (locale: Locale) => void;
@@ -32,6 +47,9 @@ export interface UiState {
 
 const initialState = {
   commandPaletteOpen: false,
+  projectSwitcherOpen: false,
+  projectError: null as ProjectActionError | null,
+  revealExplorerFor: null as string | null,
   // Defaults when nothing is persisted (main.tsx seeds these from the localStorage mirror).
   theme: 'system' as ThemeMode,
   themeName: 'midnight' as ThemeName,
@@ -44,6 +62,9 @@ const initialState = {
 export const useUiStore = create<UiState>((set) => ({
   ...initialState,
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setProjectSwitcherOpen: (projectSwitcherOpen) => set({ projectSwitcherOpen }),
+  setProjectError: (projectError) => set({ projectError }),
+  setRevealExplorerFor: (revealExplorerFor) => set({ revealExplorerFor }),
   setTheme: (theme) => set({ theme }),
   setThemeName: (themeName) => set({ themeName }),
   setLocale: (locale) => {

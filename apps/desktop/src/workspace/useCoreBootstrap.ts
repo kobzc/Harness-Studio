@@ -85,7 +85,27 @@ export function useCoreBootstrap(): boolean {
       coreCall('settings.get', { key: 'locale' }),
       coreCall('settings.get', { key: 'active_project_id' }),
       coreCall('settings.get', { key: 'gemini_dock' }),
-    ]).then(([themeRes, themeNameRes, localeRes, projectRes, dockRes]) => {
+    ]).then(async ([themeRes, themeNameRes, localeRes, projectRes, dockRes]) => {
+      const savedProjectId =
+        projectRes.status === 'fulfilled' && typeof projectRes.value === 'string'
+          ? projectRes.value
+          : null;
+      // A persisted project that is no longer registered is cleared (Welcome is shown). When
+      // the list cannot be read, the id is kept: an outage must not forget the project.
+      let staleProjectId = false;
+      if (savedProjectId !== null) {
+        try {
+          const projects = await coreCall('projects.list', {});
+          staleProjectId = !projects.some((project) => project.id === savedProjectId);
+          if (staleProjectId && !cancelled) {
+            await coreCall('settings.set', { key: 'active_project_id', value: null }).catch(
+              () => undefined,
+            );
+          }
+        } catch {
+          staleProjectId = false;
+        }
+      }
       if (cancelled) {
         return;
       }
@@ -99,8 +119,8 @@ export function useCoreBootstrap(): boolean {
       if (localeRes.status === 'fulfilled' && isLocale(localeRes.value)) {
         ui.setLocale(localeRes.value);
       }
-      if (projectRes.status === 'fulfilled' && typeof projectRes.value === 'string') {
-        ui.setActiveProjectId(projectRes.value);
+      if (savedProjectId !== null && !staleProjectId) {
+        ui.setActiveProjectId(savedProjectId);
       }
       if (dockRes.status === 'fulfilled' && dockRes.value !== null && dockRes.value !== undefined) {
         const parsed = GeminiDockSettingsSchema.safeParse(dockRes.value);

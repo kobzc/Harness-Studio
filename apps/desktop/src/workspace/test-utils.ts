@@ -4,6 +4,7 @@ import { act, render, waitFor } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { expect, vi } from 'vitest';
 import { type CoreStatus, setCoreTransport } from '../lib/core';
+import { type NativeTransport, setNativeTransport } from '../lib/native';
 
 /** Test-only helpers: a fake core transport (no Tauri, no CLI) and a fresh QueryClient. */
 
@@ -29,6 +30,26 @@ export const MAIN_WORKTREE: WorktreeInfo = {
   branch: 'feature/shell',
   isMain: true,
 };
+
+/** An RPC failure shaped like the core's: `data.code` plus optional `data.path`/`data.project`. */
+export function rpcError(code: string, message: string, data: Record<string, unknown> = {}): Error {
+  return Object.assign(new Error(message), { data: { code, ...data } });
+}
+
+export interface FakeNative {
+  pickFolder: ReturnType<typeof vi.fn>;
+}
+
+/** Fake native shell: `pickFolder` resolves the given path (or `null` = dialog cancelled). */
+export function installFakeNative(picked: string | null): FakeNative {
+  const pickFolder = vi.fn(async () => picked);
+  setNativeTransport({
+    pickFolder,
+    openExternal: vi.fn(async () => {}),
+    revealInFolder: vi.fn(async () => {}),
+  } satisfies NativeTransport);
+  return { pickFolder };
+}
 
 export type RpcHandler = (params: Record<string, unknown>) => unknown;
 
@@ -59,6 +80,11 @@ export function installFakeCore(options: FakeCoreOptions = {}): FakeCore {
     },
     'projects.list': () => [PROJECT_A, PROJECT_B],
     'projects.setActive': () => ({}),
+    'projects.recent': () => [PROJECT_A, PROJECT_B],
+    'projects.open': (params) =>
+      [PROJECT_A, PROJECT_B].find((project) => project.id === params.id) ?? PROJECT_A,
+    'projects.add': () => PROJECT_B,
+    'projects.clearRecent': () => ({}),
     'git.worktrees': () => [MAIN_WORKTREE],
     'git.status': () => [],
     'attestations.list': () => [],

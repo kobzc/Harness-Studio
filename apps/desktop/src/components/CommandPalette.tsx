@@ -1,7 +1,6 @@
-import type { Project } from '@hs/protocol';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Command } from 'cmdk';
 import {
+  ArrowLeftRight,
   ArrowLeftToLine,
   ArrowRightToLine,
   Bot,
@@ -20,7 +19,7 @@ import {
 } from 'lucide-react';
 import { type ComponentType, useEffect } from 'react';
 import { type MessageKey, useT } from '../i18n';
-import { coreCall } from '../lib/core';
+import { useProjectActions, useProjectsList } from '../lib/projects';
 import { type LayoutState, singletonTab, useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
 
@@ -112,11 +111,10 @@ function workspaceCommands(dispatcherInTab: boolean): PaletteCommand[] {
 export function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
-  const isCoreReady = useUiStore((s) => s.coreStatus.state === 'ready');
   const activeProjectId = useUiStore((s) => s.activeProjectId);
-  const setActiveProjectId = useUiStore((s) => s.setActiveProjectId);
   const dispatcherInTab = useLayoutStore((s) => s.dispatcherLocation === 'tab');
-  const queryClient = useQueryClient();
+  const actions = useProjectActions();
+  const projects = useProjectsList();
   const { t } = useT();
 
   // Ctrl+P / Ctrl+K are handled by the workspace shortcuts; Escape closes the palette.
@@ -133,21 +131,6 @@ export function CommandPalette() {
     };
   }, [setOpen]);
 
-  const projectsQuery = useQuery<Project[]>({
-    queryKey: ['projects'],
-    queryFn: () => coreCall('projects.list', {}),
-    enabled: isCoreReady && open,
-    initialData: [],
-  });
-
-  // Stopgap until the Task 6 project switcher: same RPC the removed side bar used.
-  const setActiveProject = useMutation({
-    mutationFn: (id: string) => coreCall('projects.setActive', { id }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['projects'] });
-    },
-  });
-
   if (!open) {
     return null;
   }
@@ -157,7 +140,7 @@ export function CommandPalette() {
     setOpen(false);
   };
 
-  const otherProjects = projectsQuery.data.filter((project) => project.id !== activeProjectId);
+  const otherProjects = projects.filter((project) => project.id !== activeProjectId);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-ground/75 px-4 pt-24 backdrop-blur-xs">
@@ -210,31 +193,51 @@ export function CommandPalette() {
               </Command.Item>
             </Command.Group>
 
-            {otherProjects.length > 0 && (
-              <Command.Group
-                heading={t('palette.groupProjects')}
-                className="text-[11px] font-medium text-muted"
+            <Command.Group
+              heading={t('palette.groupProjects')}
+              className="text-[11px] font-medium text-muted"
+            >
+              <Command.Item
+                value={`${t('project.openFolder')} open-folder`}
+                onSelect={() => {
+                  setOpen(false);
+                  void actions.openFolder();
+                }}
+                className={ITEM}
               >
-                {otherProjects.map((project) => (
-                  <Command.Item
-                    key={project.id}
-                    value={`${project.name} ${project.rootPath}`}
-                    onSelect={() => {
-                      setActiveProjectId(project.id);
-                      setActiveProject.mutate(project.id);
-                      setOpen(false);
-                    }}
-                    className={ITEM}
-                  >
-                    <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                    <span>{project.name}</span>
-                    <span className="ml-auto truncate font-code text-[10px] text-muted">
-                      {project.rootPath}
-                    </span>
-                  </Command.Item>
-                ))}
-              </Command.Group>
-            )}
+                <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                <span className="flex-1">{t('project.openFolder')}</span>
+                <kbd className="font-code text-[10px] text-muted">Ctrl+O</kbd>
+              </Command.Item>
+              <Command.Item
+                value={`${t('project.switch')} switch-project`}
+                onSelect={() => {
+                  setOpen(false);
+                  useUiStore.getState().setProjectSwitcherOpen(true);
+                }}
+                className={ITEM}
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+                <span>{t('project.switch')}</span>
+              </Command.Item>
+              {otherProjects.map((project) => (
+                <Command.Item
+                  key={project.id}
+                  value={`${project.name} ${project.rootPath}`}
+                  onSelect={() => {
+                    setOpen(false);
+                    void actions.openProject(project.id);
+                  }}
+                  className={ITEM}
+                >
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                  <span>{project.name}</span>
+                  <span className="ml-auto truncate font-code text-[10px] text-muted">
+                    {project.rootPath}
+                  </span>
+                </Command.Item>
+              ))}
+            </Command.Group>
           </Command.List>
         </Command>
       </div>

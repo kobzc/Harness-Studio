@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useProjectActions } from '../lib/projects';
 import { useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
 
@@ -15,9 +16,10 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 
 /**
  * Ctrl+P / Ctrl+K palette (also while typing), Ctrl+B side bar, Ctrl+J Agent Dock,
- * Ctrl+W close the active tab (the Dispatcher tab is not closable).
+ * Ctrl+O open a folder, Ctrl+W close the active tab (the Dispatcher tab is not closable).
  */
 export function useWorkspaceShortcuts(): void {
+  const { openFolder } = useProjectActions();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
@@ -28,6 +30,11 @@ export function useWorkspaceShortcuts(): void {
         event.preventDefault();
         const ui = useUiStore.getState();
         ui.setCommandPaletteOpen(!ui.commandPaletteOpen);
+        return;
+      }
+      if (key === 'o') {
+        event.preventDefault();
+        void openFolder();
         return;
       }
       if (isTypingTarget(event.target)) {
@@ -49,5 +56,5 @@ export function useWorkspaceShortcuts(): void {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, []);
+  }, [openFolder]);
 }

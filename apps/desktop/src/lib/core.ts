@@ -66,6 +66,43 @@ export async function coreCall<M extends RpcMethodName>(
   return transport.invoke<RpcMethodResult<M>>('core_call', { method, params });
 }
 
+export interface CoreErrorInfo {
+  /** Stable domain code (`E_PATH_NOT_FOUND`...), or `null` when the failure carries none. */
+  code: string | null;
+  /** `data.path` when the core sent structured data. */
+  path?: string;
+  /** `data.project` (E_ALREADY_REGISTERED) when the core sent structured data. */
+  data?: Record<string, unknown>;
+  /** The raw message (OS / core text); never translated, shown only as a secondary detail. */
+  message: string;
+}
+
+const CODE_IN_MESSAGE = /\b(E_[A-Z][A-Z_]+|PROJECT_NOT_FOUND)\b/;
+
+/**
+ * Normalises a failed `coreCall`. The core sends `data.code`; the Tauri proxy may flatten the
+ * RPC error into a string (`JSON-RPC error (-32000): E_X: text`), so the code is also read from
+ * the message prefix.
+ */
+export function coreErrorInfo(error: unknown): CoreErrorInfo {
+  const message =
+    error instanceof Error ? error.message : typeof error === 'string' ? error : String(error);
+  const data =
+    typeof error === 'object' && error !== null && 'data' in error
+      ? (error as { data?: unknown }).data
+      : undefined;
+  const record =
+    typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : undefined;
+  const structured = typeof record?.code === 'string' ? record.code : null;
+  const code = structured ?? CODE_IN_MESSAGE.exec(message)?.[1] ?? null;
+  return {
+    code,
+    path: typeof record?.path === 'string' ? record.path : undefined,
+    data: record,
+    message,
+  };
+}
+
 export async function getCoreStatus(): Promise<CoreStatus> {
   const transport = getActiveTransport();
   if (!transport) {

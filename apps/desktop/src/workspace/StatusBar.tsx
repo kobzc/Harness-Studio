@@ -1,11 +1,14 @@
-import type { Project, WorktreeInfo } from '@hs/protocol';
+import type { WorktreeInfo } from '@hs/protocol';
 import { useQuery } from '@tanstack/react-query';
-import { Bot, ChevronUp, FileCode2, FolderOpen, GitBranch, RotateCcw, Zap } from 'lucide-react';
-import { useState } from 'react';
+import { Bot, FileCode2, GitBranch, RotateCcw, Zap } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useT } from '../i18n';
 import { type CoreStatus, coreCall, restartCore } from '../lib/core';
+import { useProjectsList } from '../lib/projects';
 import { useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
+import { FooterPopover } from './FooterPopover';
+import { ProjectSwitcher } from './ProjectSwitcher';
 
 // Colour is inherited from the footer (text-chrome-fg) unless an item overrides it.
 const ITEM = 'inline-flex h-5 shrink-0 items-center gap-1.5 rounded px-1.5 transition-colors';
@@ -28,55 +31,100 @@ const DOT: Record<CoreStatus['state'], string> = {
 function CoreStatusItem() {
   const { t } = useT();
   const status = useUiStore((s) => s.coreStatus);
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   const [restart, setRestart] = useState<'idle' | 'pending' | 'failed'>('idle');
+  // A restart outcome only applies to the status it was started from.
+  const generation = useRef(0);
   const failed = status.state === 'crashed' || status.state === 'node_missing';
   const reason = failed ? coreReasonCode(status) : null;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a status change resets the restart outcome
+  useEffect(() => {
+    generation.current += 1;
+    setRestart('idle');
+    if (status.state === 'ready') {
+      setOpen(false);
+    }
+  }, [status.state, status.detail]);
+
   const explanation =
     status.state === 'starting'
-      ? `${t('status.startingTitle')} — ${t('status.startingBody')}`
+      ? { title: t('status.startingTitle'), body: t('status.startingBody') }
       : status.state === 'node_missing'
-        ? `${t('status.nodeMissingTitle')} — ${t('status.nodeMissingBody')}`
+        ? { title: t('status.nodeMissingTitle'), body: t('status.nodeMissingBody') }
         : status.state === 'crashed'
-          ? `${t('status.crashedTitle')} — ${t('status.crashedBody')}`
-          : undefined;
-  const title = [explanation, status.detail].filter(Boolean).join('\n\n') || undefined;
+          ? { title: t('status.crashedTitle'), body: t('status.crashedBody') }
+          : null;
 
   const onRestart = () => {
+    const started = generation.current;
     setRestart('pending');
     restartCore().then(
-      () => setRestart('idle'),
-      () => setRestart('failed'),
+      () => started === generation.current && setRestart('idle'),
+      () => started === generation.current && setRestart('failed'),
     );
   };
 
+  const label = (
+    <>
+      <span className={`size-1.5 rounded-full ${DOT[status.state]}`} aria-hidden="true" />
+      {t(`workspace.status.core.${status.state}`)}
+      {reason && <span className="font-code text-[10px] text-muted">{reason}</span>}
+    </>
+  );
+
+  if (!explanation) {
+    return <span className={ITEM}>{label}</span>;
+  }
   return (
     <>
-      <span
-        className={`${ITEM} ${failed ? 'bg-crit-soft text-fg' : ''}`}
-        title={title}
-        role={failed ? 'alert' : undefined}
+      {/* The guidance lives in a popover (click/Enter/Space), never only in a hover tooltip. */}
+      <button
+        ref={anchorRef}
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className={`${BUTTON_ITEM} ${failed ? 'bg-crit-soft text-fg' : ''}`}
       >
-        <span className={`size-1.5 rounded-full ${DOT[status.state]}`} aria-hidden="true" />
-        {t(`workspace.status.core.${status.state}`)}
-        {reason && <span className="font-code text-[10px] text-muted">{reason}</span>}
-      </span>
-      {failed && (
-        <button
-          type="button"
-          onClick={onRestart}
-          disabled={restart === 'pending'}
-          className={`${BUTTON_ITEM} text-fg disabled:opacity-50`}
-        >
-          <RotateCcw className="size-3" aria-hidden="true" />
-          {restart === 'pending'
-            ? t('workspace.status.core.restarting')
-            : t('workspace.status.core.restart')}
-        </button>
-      )}
-      {failed && restart === 'failed' && (
-        <span className={`${ITEM} text-fg`}>{t('workspace.status.core.restartFailed')}</span>
-      )}
+        {label}
+      </button>
+      <FooterPopover
+        open={open}
+        onClose={() => setOpen(false)}
+        anchorRef={anchorRef}
+        label={t('workspace.status.core.details')}
+        width={380}
+      >
+        <div role={failed ? 'alert' : 'status'} className="space-y-1.5 p-1.5">
+          <p className="font-head text-xs font-semibold">{explanation.title}</p>
+          <p className="text-muted">{explanation.body}</p>
+          {status.detail && (
+            <pre className="max-h-40 overflow-auto rounded bg-surface p-2 font-code text-[11px] whitespace-pre-wrap text-fg">
+              {status.detail}
+            </pre>
+          )}
+          {failed && (
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onRestart}
+                disabled={restart === 'pending'}
+                className={`${BUTTON_ITEM} h-6 border border-line-strong text-fg disabled:opacity-50`}
+              >
+                <RotateCcw className="size-3" aria-hidden="true" />
+                {restart === 'pending'
+                  ? t('workspace.status.core.restarting')
+                  : t('workspace.status.core.restart')}
+              </button>
+              {restart === 'failed' && (
+                <span className="text-fg">{t('workspace.status.core.restartFailed')}</span>
+              )}
+            </div>
+          )}
+        </div>
+      </FooterPopover>
     </>
   );
 }
@@ -108,20 +156,14 @@ export function StatusBar() {
   const { t } = useT();
   const isCoreReady = useUiStore((s) => s.coreStatus.state === 'ready');
   const activeProjectId = useUiStore((s) => s.activeProjectId);
-  const setPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const focusDispatcher = useLayoutStore((s) => s.focusDispatcher);
   const showSidebar = useLayoutStore((s) => s.showSidebar);
   const activeTab = useLayoutStore((s) =>
     s.editor.tabs.find((tab) => tab.id === s.editor.activeTabId),
   );
 
-  const projects = useQuery<Project[]>({
-    queryKey: ['projects'],
-    queryFn: () => coreCall('projects.list', {}),
-    enabled: isCoreReady,
-    initialData: [],
-  });
-  const project = projects.data.find((p) => p.id === activeProjectId) ?? null;
+  const projects = useProjectsList();
+  const project = projects.find((p) => p.id === activeProjectId) ?? null;
 
   const zeroQuota = !isCoreReady
     ? t('workspace.status.zeroQuota.offline')
@@ -132,18 +174,7 @@ export function StatusBar() {
 
   return (
     <footer className="flex h-[26px] shrink-0 items-center gap-0.5 overflow-hidden border-t border-line bg-chrome px-1.5 text-[11px] whitespace-nowrap text-chrome-fg">
-      {/* Placeholder trigger: Task 6 replaces it with the project switcher popover. */}
-      <button
-        type="button"
-        onClick={() => setPaletteOpen(true)}
-        aria-label={t('workspace.status.projectSwitch')}
-        title={project?.rootPath ?? t('workspace.status.projectSwitch')}
-        className={`${BUTTON_ITEM} font-head font-semibold text-fg`}
-      >
-        <FolderOpen className="size-3" aria-hidden="true" />
-        <span>{project?.name ?? t('workspace.status.projectNone')}</span>
-        <ChevronUp className="size-3 opacity-70" aria-hidden="true" />
-      </button>
+      <ProjectSwitcher />
       {project && <GitBranchItem projectId={project.id} />}
       {SEPARATOR}
       <CoreStatusItem />

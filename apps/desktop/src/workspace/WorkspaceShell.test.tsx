@@ -140,7 +140,7 @@ describe('WorkspaceShell', () => {
     expect(core.calls('settings.set')).toEqual([]);
   });
 
-  it('shows the crash reason code (first detail line) and restarts the core from the footer', async () => {
+  it('shows the crash reason code in the footer; restart and details live in a popover', async () => {
     const core = installFakeCore({
       status: { state: 'crashed', detail: 'ready_timeout\nError: boom\n    at main.js:1' },
     });
@@ -152,14 +152,41 @@ describe('WorkspaceShell', () => {
     expect(within(footer).getByText('ready_timeout')).toBeInTheDocument();
     expect(within(footer).queryByText(/boom/)).not.toBeInTheDocument();
 
-    await user.click(within(footer).getByRole('button', { name: 'Reiniciar core' }));
+    await user.click(within(footer).getByRole('button', { name: /core parado/ }));
+    const popover = await screen.findByRole('dialog', { name: 'Detalhes do status do core' });
+    expect(within(popover).getByText(/boom/)).toBeInTheDocument();
+    await user.click(within(popover).getByRole('button', { name: 'Reiniciar core' }));
     expect(core.invoke).toHaveBeenCalledWith('core_restart');
     expect(
-      within(footer).queryByText('Não foi possível reiniciar o core.'),
+      within(popover).queryByText('Não foi possível reiniciar o core.'),
     ).not.toBeInTheDocument();
   });
 
-  it('says so in the footer when the core restart fails', async () => {
+  it('node_missing guidance is reachable without hover, by keyboard', async () => {
+    installFakeCore({ status: { state: 'node_missing', detail: 'node_not_found' } });
+    const user = userEvent.setup();
+    renderWithQuery(<WorkspaceShell />);
+    const footer = screen.getByRole('contentinfo');
+    const trigger = await within(footer).findByRole('button', { name: /Node\.js ausente/ });
+    expect(screen.queryByText(/Node\.js 24\.14/)).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    const popover = await screen.findByRole('dialog', { name: 'Detalhes do status do core' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(within(popover).getByText(/Node\.js >= 24\.14\.0/)).toBeInTheDocument();
+    expect(within(popover).getByText(/Instale o Node\.js/)).toBeInTheDocument();
+    expect(within(popover).getByRole('button', { name: 'Reiniciar core' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('dialog', { name: 'Detalhes do status do core' }),
+    ).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('says so when the core restart fails, and forgets it when the core status changes', async () => {
     const core = installFakeCore({ status: { state: 'node_missing', detail: 'node_not_found' } });
     core.invoke.mockImplementation(async (command: string) => {
       if (command === 'core_status') {
@@ -175,10 +202,15 @@ describe('WorkspaceShell', () => {
     const footer = screen.getByRole('contentinfo');
     expect(await within(footer).findByText('Node.js ausente')).toBeInTheDocument();
     expect(within(footer).getByText('node_not_found')).toBeInTheDocument();
-    await user.click(within(footer).getByRole('button', { name: 'Reiniciar core' }));
-    expect(
-      await within(footer).findByText('Não foi possível reiniciar o core.'),
-    ).toBeInTheDocument();
+    await user.click(within(footer).getByRole('button', { name: /Node\.js ausente/ }));
+    await user.click(await screen.findByRole('button', { name: 'Reiniciar core' }));
+    expect(await screen.findByText('Não foi possível reiniciar o core.')).toBeInTheDocument();
+
+    act(() => core.emitStatus({ state: 'crashed', detail: 'ready_timeout' }));
+    await waitFor(() =>
+      expect(screen.queryByText('Não foi possível reiniciar o core.')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole('button', { name: 'Reiniciar core' })).toBeEnabled();
   });
 
   it('hides the Git branch quietly when the project is not a Git repository', async () => {

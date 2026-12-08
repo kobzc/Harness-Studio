@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { coreCall } from '../lib/core';
-import { createLayoutPersistence, type LayoutPersistence } from '../store/layout';
+import { createLayoutPersistence, type LayoutPersistence, useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
 
 /**
@@ -30,7 +30,14 @@ export function useLayoutPersistence(enabled: boolean): void {
 
   useEffect(() => {
     if (enabled && isCoreReady) {
-      void persistence.current?.activate(activeProjectId);
+      void persistence.current?.activate(activeProjectId).then(() => {
+        // An explicit open shows the Explorer, after the project's own layout replaced ours.
+        const ui = useUiStore.getState();
+        if (activeProjectId !== null && ui.revealExplorerFor === activeProjectId) {
+          ui.setRevealExplorerFor(null);
+          useLayoutStore.getState().showSidebar('explorer');
+        }
+      });
     }
   }, [enabled, isCoreReady, activeProjectId]);
 }
