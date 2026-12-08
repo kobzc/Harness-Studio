@@ -131,6 +131,8 @@ export const en = {
   'settings.geminiDock.title': 'Gemini Dock',
   'settings.geminiDock.subtitle':
     'Controls how the docked browser window behaves alongside Harness Studio.',
+  'settings.geminiDock.pending':
+    'The dock itself is not active yet: these preferences are saved and apply once the Gemini Dock arrives.',
   'settings.geminiDock.onUndock': 'When undocking',
   'settings.geminiDock.onUndock.minimize': 'Minimize (default)',
   'settings.geminiDock.onUndock.keep_behind': 'Leave behind',

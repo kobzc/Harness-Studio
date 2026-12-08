@@ -135,6 +135,8 @@ export const es: Record<MessageKey, string> = {
   'settings.geminiDock.title': 'Gemini Dock',
   'settings.geminiDock.subtitle':
     'Controla el comportamiento de la ventana acoplada junto a Harness Studio.',
+  'settings.geminiDock.pending':
+    'El acoplamiento aún no está activo: estas preferencias se guardan y se aplicarán cuando llegue el Gemini Dock.',
   'settings.geminiDock.onUndock': 'Al desacoplar',
   'settings.geminiDock.onUndock.minimize': 'Minimizar (predeterminado)',
   'settings.geminiDock.onUndock.keep_behind': 'Dejar detrás',

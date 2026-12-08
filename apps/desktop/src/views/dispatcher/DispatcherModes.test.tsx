@@ -315,4 +315,14 @@ describe('Composer form hardening', () => {
     expect(core.calls('chat.ask')).toHaveLength(1);
     expect(suggestion).toBeDefined();
   });
+
+  it('"Limpar chat" empties the conversation after an answer', async () => {
+    const user = userEvent.setup();
+    setup();
+    await user.type(composer(), 'pergunta');
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await screen.findByText('Mudanças no repositório');
+    await user.click(screen.getByRole('button', { name: 'Limpar chat' }));
+    expect(screen.queryByText('Mudanças no repositório')).toBeNull();
+  });
 });

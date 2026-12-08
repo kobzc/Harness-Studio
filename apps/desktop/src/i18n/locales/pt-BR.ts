@@ -132,6 +132,8 @@ export const ptBR: Record<MessageKey, string> = {
   'settings.geminiDock.title': 'Gemini Dock',
   'settings.geminiDock.subtitle':
     'Controla o comportamento da janela encaixada ao lado do Harness Studio.',
+  'settings.geminiDock.pending':
+    'O encaixe em si ainda não está ativo: estas preferências são salvas e valem quando o Gemini Dock chegar.',
   'settings.geminiDock.onUndock': 'Ao desencaixar',
   'settings.geminiDock.onUndock.minimize': 'Minimizar (padrão)',
   'settings.geminiDock.onUndock.keep_behind': 'Deixar atrás',

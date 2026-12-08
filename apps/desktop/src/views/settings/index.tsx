@@ -138,6 +138,15 @@ export function SettingsView() {
         hint={t('settings.geminiDock.subtitle')}
         error={failed === 'geminiDock'}
       >
+        <p
+          data-testid="gemini-dock-pending"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-line bg-surface-2 px-3 py-2 text-[11px] text-muted"
+        >
+          <span className="rounded-full border border-line-strong px-2 py-0.5 font-medium text-fg">
+            {t('workspace.unavailable', { version: '0.2' })}
+          </span>
+          {t('settings.geminiDock.pending')}
+        </p>
         <GeminiDockFields value={geminiDock} onChange={changeGeminiDock} />
       </Section>
 

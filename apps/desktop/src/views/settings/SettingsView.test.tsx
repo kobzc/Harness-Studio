@@ -55,6 +55,14 @@ describe('SettingsView', () => {
     ).toBeInTheDocument();
   });
 
+  it('labels the Gemini Dock preferences as saved-but-inactive until v0.2', () => {
+    setup();
+    renderWithQuery(<SettingsView />);
+    const note = screen.getByTestId('gemini-dock-pending');
+    expect(within(note).getByText('Indisponível nesta fase · v0.2')).toBeInTheDocument();
+    expect(note).toHaveTextContent(/preferências são salvas/);
+  });
+
   it('offers the three themes with swatches painted by the theme itself', async () => {
     setup();
     const { container } = renderWithQuery(<SettingsView />);
