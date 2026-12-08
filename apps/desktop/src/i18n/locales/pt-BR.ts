@@ -414,6 +414,7 @@ export const ptBR: Record<MessageKey, string> = {
   'quota.reason.parse_error': 'Erro ao interpretar resposta',
   'quota.reason.inbox_empty': 'Nenhuma leitura no inbox',
   'quota.reason.rate_limited': 'Limite de requisições atingido',
+  'quota.reason.plan_window_contradiction': 'A janela observada diverge do catálogo do plano.',
   'quota.reason.plan_window_not_applicable': 'Janela não se aplica a este plano',
   'quota.reason.unknown': 'Motivo desconhecido',
   'quota.age.lessThanMinute': 'há <1 min',

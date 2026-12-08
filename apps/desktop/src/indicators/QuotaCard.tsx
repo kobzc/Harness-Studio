@@ -149,6 +149,9 @@ export function QuotaCard({
                           />
                         </div>
 
+                        {formatted.reasonLabel && (
+                          <div className="text-[11px] text-muted">{formatted.reasonLabel}</div>
+                        )}
                         {formatted.resetLabel && (
                           <div className="text-[11px] text-muted">{formatted.resetLabel}</div>
                         )}

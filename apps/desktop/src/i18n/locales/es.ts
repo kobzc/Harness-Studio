@@ -417,6 +417,7 @@ export const es: Record<MessageKey, string> = {
   'quota.reason.parse_error': 'Error al interpretar la respuesta',
   'quota.reason.inbox_empty': 'Ninguna lectura en el inbox',
   'quota.reason.rate_limited': 'Límite de solicitudes alcanzado',
+  'quota.reason.plan_window_contradiction': 'La ventana observada difiere del catálogo del plan.',
   'quota.reason.plan_window_not_applicable': 'La ventana no aplica a este plan',
   'quota.reason.unknown': 'Motivo desconocido',
   'quota.age.lessThanMinute': 'hace <1 min',

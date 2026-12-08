@@ -124,6 +124,7 @@ const KNOWN_REASONS = new Set([
   'inbox_empty',
   'rate_limited',
   'plan_window_not_applicable',
+  'plan_window_contradiction',
   'unknown',
 ]);
 
@@ -295,8 +296,8 @@ export function formatQuota(window: QuotaWindow, options: FormatQuotaOptions = {
     tone,
     progressPct: usedPct,
     usedPct,
-    reasonCode: null,
-    reasonLabel: null,
+    reasonCode: window.reason,
+    reasonLabel: formatReasonLabel(window.reason, locale),
     lastValidLabel: null,
     resetLabel: formatResetCountdown(window.resetsAt, nowMs, locale),
     rawRef: window.rawRef,

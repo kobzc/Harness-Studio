@@ -268,14 +268,15 @@ describe('telemetry/quota/scheduler', () => {
     expect(all).toHaveLength(6);
     expect(scheduler.list()).toHaveLength(6);
 
-    // Every 5h window across codex:pro, antigravity:plus, claude:ultra is not_applicable with usedPct null
+    // The scheduler persists readings even when they contradict the plan catalog.
     const fiveHour = all.filter((w) => w.window === '5h');
     expect(fiveHour).toHaveLength(3);
     for (const w of fiveHour) {
       expect(QuotaWindowSchema.parse(w)).toEqual(w);
-      expect(w.state).toBe('not_applicable');
-      expect(w.usedPct).toBeNull();
-      expect(w.remainingFraction).toBeNull();
+      expect(w.state).toBe('observed');
+      expect(w.reason).toBe('plan_window_contradiction');
+      expect(w.usedPct).toEqual(expect.any(Number));
+      expect(w.remainingFraction).toEqual(expect.any(Number));
     }
   });
 
@@ -561,7 +562,7 @@ describe('telemetry/quota/scheduler', () => {
     expect(scheduler.list('claude')).toHaveLength(2);
   });
 
-  test('persists detected codex:pro plan during refresh() so a subsequent failure keeps 5h not_applicable', async () => {
+  test('retains the learned plan and an observed 5h reading through a later read failure', async () => {
     const { repo, rawDir } = createTestRepo();
     let shouldFail = false;
 
@@ -591,7 +592,10 @@ describe('telemetry/quota/scheduler', () => {
     schedulers.push(scheduler);
 
     const first = await scheduler.refresh('codex');
-    expect(first.find((w) => w.window === '5h')?.state).toBe('not_applicable');
+    expect(first.find((w) => w.window === '5h')).toMatchObject({
+      state: 'observed',
+      reason: 'plan_window_contradiction',
+    });
     expect(first.find((w) => w.window === '7d')?.usedPct).toBe(41);
 
     shouldFail = true;
@@ -600,8 +604,9 @@ describe('telemetry/quota/scheduler', () => {
     const w7d = second.find((w) => w.window === '7d');
 
     expect(w5h?.plan).toBe('codex:pro');
-    expect(w5h?.state).toBe('not_applicable');
-    expect(w5h?.reason).toBe('plan_window_not_applicable');
+    expect(w5h?.state).toBe('unavailable');
+    expect(w5h?.reason).toBe('cli_error');
+    expect(w5h?.lastValid?.usedPct).toBe(0);
     expect(w5h?.rawRef).toBeNull();
     expect(w5h?.usedPct).toBeNull();
 

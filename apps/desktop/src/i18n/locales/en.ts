@@ -410,6 +410,7 @@ export const en = {
   'quota.reason.parse_error': 'Failed to parse response',
   'quota.reason.inbox_empty': 'No reading in inbox',
   'quota.reason.rate_limited': 'Rate limited',
+  'quota.reason.plan_window_contradiction': 'The observed window differs from the plan catalog.',
   'quota.reason.plan_window_not_applicable': 'Window does not apply to this plan',
   'quota.reason.unknown': 'Unknown reason',
   'quota.age.lessThanMinute': '<1 min ago',

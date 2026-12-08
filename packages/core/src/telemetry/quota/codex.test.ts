@@ -156,13 +156,13 @@ describe('telemetry/quota/codex', () => {
     expect(explicit.plan).toBe('unknown');
   });
 
-  test('Codex Pro marks 5h as not_applicable (usedPct: null) and keeps 7d observed', async () => {
+  test('Codex Pro preserves an observed 5h window and records the catalog contradiction', async () => {
     const reader = new CodexQuotaReader({
       fetchRateLimits: async () => ({
         rateLimits: {
           limitId: 'codex',
           planType: 'pro',
-          primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: 1796437304 },
+          primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1796437304 },
           secondary: { usedPercent: 31, windowDurationMins: 10080, resetsAt: 1796900458 },
         },
       }),
@@ -173,9 +173,12 @@ describe('telemetry/quota/codex', () => {
     const w5h = result.windows.find((w) => w.window === '5h');
     const w7d = result.windows.find((w) => w.window === '7d');
 
-    expect(w5h?.state).toBe('not_applicable');
-    expect(w5h?.usedPct).toBeNull();
-    expect(w5h?.remainingFraction).toBeNull();
+    expect(w5h).toMatchObject({
+      state: 'observed',
+      usedPct: 12,
+      remainingFraction: 0.88,
+      reason: 'plan_window_contradiction',
+    });
     expect(w7d?.state).toBe('observed');
     expect(w7d?.usedPct).toBe(31);
     for (const w of result.windows) {

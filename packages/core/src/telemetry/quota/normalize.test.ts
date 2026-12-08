@@ -89,9 +89,10 @@ describe('telemetry/quota/normalize', () => {
     });
 
     expect(QuotaWindowSchema.parse(proFiveHour)).toEqual(proFiveHour);
-    expect(proFiveHour.state).toBe('not_applicable');
-    expect(proFiveHour.usedPct).toBeNull();
-    expect(proFiveHour.remainingFraction).toBeNull();
+    expect(proFiveHour.state).toBe('observed');
+    expect(proFiveHour.reason).toBe('plan_window_contradiction');
+    expect(proFiveHour.usedPct).toBe(0);
+    expect(proFiveHour.remainingFraction).toBe(1);
     expect(proFiveHour.resetsAt).toBeNull();
     expect(proFiveHour.lastValid).toBeNull();
 

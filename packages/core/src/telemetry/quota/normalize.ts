@@ -193,7 +193,7 @@ export function normalizeResetIso(value: unknown): string | null {
 
 /**
  * Normalizes and validates a `QuotaWindow` enforcing strict three-state invariants:
- * - `not_applicable` (plan-enforced or explicit): `usedPct: null`, `remainingFraction: null`, `lastValid: null`.
+ * - `not_applicable` (explicit, or catalog inference without an observation): `usedPct: null`, `remainingFraction: null`, `lastValid: null`.
  * - `unavailable`: `usedPct: null`, `remainingFraction: null` (NEVER `0`), non-empty `reason`, preserved `lastValid`.
  * - `observed`: valid clamped `usedPct` & `remainingFraction` (deriving the missing half), degrading safely to
  *   `unavailable/field_missing` if both numeric readings are absent.
@@ -205,7 +205,12 @@ export function normalizeQuotaWindow(input: NormalizeQuotaWindowInput): QuotaWin
   const readAt = input.readAt ?? new Date().toISOString();
   const rawRef = input.rawRef ?? null;
 
-  if (requestedState === 'not_applicable' || isWindowNotApplicableForPlan(plan, input.window)) {
+  const catalogNotApplicable = isWindowNotApplicableForPlan(plan, input.window);
+  const prior = extractLastValid(input.lastValid);
+  if (
+    requestedState === 'not_applicable' ||
+    (requestedState === 'unavailable' && catalogNotApplicable && prior === null)
+  ) {
     const naReason =
       requestedState === 'not_applicable' &&
       input.reason !== undefined &&
@@ -249,7 +254,7 @@ export function normalizeQuotaWindow(input: NormalizeQuotaWindowInput): QuotaWin
       readAt,
       reason,
       source: input.source,
-      lastValid: extractLastValid(input.lastValid),
+      lastValid: prior,
       rawRef,
     });
   }
@@ -277,7 +282,7 @@ export function normalizeQuotaWindow(input: NormalizeQuotaWindowInput): QuotaWin
       readAt,
       reason: fallbackReason,
       source: input.source,
-      lastValid: extractLastValid(input.lastValid),
+      lastValid: prior,
       rawRef,
     });
   }
@@ -295,7 +300,7 @@ export function normalizeQuotaWindow(input: NormalizeQuotaWindowInput): QuotaWin
     remainingFraction,
     resetsAt: input.resetsAt ?? null,
     readAt,
-    reason: null,
+    reason: catalogNotApplicable ? 'plan_window_contradiction' : (input.reason ?? null),
     source: input.source,
     lastValid: null,
     rawRef,

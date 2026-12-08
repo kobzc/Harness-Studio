@@ -84,7 +84,7 @@ function parseJsonIfString(raw: unknown): { ok: true; value: unknown } | { ok: f
 
 /**
  * Parses `agy -p "/usage" --output-format json` output (`command.data.groups[*].buckets[*]`)
- * into three-state `QuotaWindow[]`, enforcing `antigravity:free|plus` `5h` `not_applicable`
+ * into three-state `QuotaWindow[]`, preserving readings that contradict the plan catalog
  * and mapping untouched epoch `1970-01-01T00:00:00Z` reset timestamps to `null`.
  */
 export async function parseAntigravityUsagePayload(

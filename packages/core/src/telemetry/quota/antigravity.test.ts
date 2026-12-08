@@ -88,7 +88,7 @@ describe('telemetry/quota/antigravity', () => {
     });
   });
 
-  test('enforces antigravity:free and antigravity:plus 5h windows as not_applicable', async () => {
+  test('preserves Antigravity Free and Plus 5h readings when they contradict the catalog', async () => {
     const rawJson = await loadFixtureAgyUsageLine();
 
     for (const plan of ['antigravity:free', 'antigravity:plus'] as const) {
@@ -102,9 +102,10 @@ describe('telemetry/quota/antigravity', () => {
       expect(fiveHourWindows).toHaveLength(2);
       for (const w of fiveHourWindows) {
         expect(QuotaWindowSchema.parse(w)).toEqual(w);
-        expect(w.state).toBe('not_applicable');
-        expect(w.usedPct).toBeNull();
-        expect(w.remainingFraction).toBeNull();
+        expect(w.state).toBe('observed');
+        expect(w.reason).toBe('plan_window_contradiction');
+        expect(w.usedPct).toEqual(expect.any(Number));
+        expect(w.remainingFraction).toEqual(expect.any(Number));
       }
       expect(weeklyWindows).toHaveLength(2);
       for (const w of weeklyWindows) {

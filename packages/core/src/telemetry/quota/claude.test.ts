@@ -197,7 +197,7 @@ describe('telemetry/quota/claude', () => {
     });
   });
 
-  test('claude:ultra marks 5h window as not_applicable (usedPct: null)', async () => {
+  test('preserves a measured Claude Ultra 5h window including a true zero', async () => {
     const result = await parseClaudeStatusLinePayload(
       {
         rate_limits: {
@@ -210,9 +210,10 @@ describe('telemetry/quota/claude', () => {
 
     const w5h = result.windows.find((w) => w.window === '5h');
     const w7d = result.windows.find((w) => w.window === '7d');
-    expect(w5h?.state).toBe('not_applicable');
-    expect(w5h?.usedPct).toBeNull();
-    expect(w5h?.remainingFraction).toBeNull();
+    expect(w5h?.state).toBe('observed');
+    expect(w5h?.reason).toBe('plan_window_contradiction');
+    expect(w5h?.usedPct).toBe(0);
+    expect(w5h?.remainingFraction).toBe(1);
     expect(w7d?.state).toBe('observed');
     expect(w7d?.usedPct).toBe(25);
   });
