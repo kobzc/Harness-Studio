@@ -13,7 +13,7 @@
 | Base auditada | `6dfc9bd` (código `ae35dc9` + relatório do Gate) |
 | Commits de encerramento depois da auditoria | `7284444` auditoria + evidências · `9c65ec0` relatório/direção/plano de conta · `5220eb8` instruções/hooks/lock/junctions · `966f555` árvores de skills · `ccd2bbc` CRLF para `.cmd` · o commit deste handoff |
 | `main` | `04908d3`: v0.1 antiga, Gate rejeitado. **Não** baseie trabalho em `main` |
-| Remote `origin` | **Ausente.** O PO já criou o repositório no GitHub; associe-o só com a URL exata confirmada por ele. Sem push, merge, tag ou publicação sem autorização |
+| Remote `origin` | `https://github.com/kobzc/Harness-Studio.git` (confirmado pelo PO em 2026-12-08). O repositório remoto está vazio, sem branches: **nada foi enviado**. Push, merge, tag e publicação só com autorização explícita |
 | Working tree ao encerrar | Limpo. Ignorados de propósito: `.superpowers/` (ledger SDD e reproduções da auditoria), `.claude/settings.local.json`, junctions de skills, Archify |
 
 Confira antes de trabalhar: `git status`, `git log --oneline -10`, `git diff ae35dc9 --stat -- apps packages` (deve ser vazio: nenhum código mudou depois de `ae35dc9`).
