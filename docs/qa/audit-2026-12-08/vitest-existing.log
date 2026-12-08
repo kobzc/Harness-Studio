@@ -1,0 +1,1393 @@
+
+ RUN  v5.1.2 C:/Users/PrgLu/Projetos/Harness Studio
+
+ ✓  @hs/core  src/proc/run.test.ts (8 tests) 3718ms
+   ✓ spawnSafe (8)
+     ✓ exe and node-shim pass special characters literally without shell interpretation 332ms
+     ✓ timeout kills entire process tree (60s grandchild dies within <= 2s on 500ms timeout) 1154ms
+     ✓ caps stdout at maxStdoutBytes and sets truncated: true 360ms
+     ✓ supports cwd with spaces and accents preserving UTF-8 output 476ms
+     ✓ kill() terminates running child and spawn error rejects result 598ms
+     ✓ stdout truncation trims incomplete trailing multi-byte UTF-8 sequences without exceeding maxStdoutBytes 433ms
+ ✓  @hs/cli  src/hs.test.ts (5 tests) 2067ms
+   ✓ hs CLI (5)
+     ✓ runs hs projects add/list/active --json and accepts non-git folders and rejects missing paths cleanly 679ms
+     ✓ supports hs verify, hs report, and hs routing apply against registered RPC methods 437ms
+     ✓ returns non-zero exit and structured JSON error when core is unreachable or args are invalid 748ms
+ ✓  @hs/core  src/git/git.test.ts (7 tests) 4958ms
+   ✓ git/git (7)
+     ✓ runs git safely with core.quotepath=false and outputs raw UTF-8 accented paths 650ms
+     ✓ passes -c safe.bareRepository=explicit so embedded bare repos are not discovered 873ms
+     ✓ returns null from getHeadSha on unborn HEAD and returns 40-char SHA after commit 1557ms
+     ✓ throws GitError on non-git directory when allowNonZero is false 471ms
+     ✓ forces English C locale so getHeadSha works on unborn repos even with LANG=pt_BR.UTF-8 1401ms
+ ✓  @hs/core  src/git/tree-hash.test.ts (3 tests) 8140ms
+   ✓ git/tree-hash (3)
+     ✓ is deterministic/stable across repeated calls and sensitive to tracked edits, staging, and untracked changes 3573ms
+     ✓ detects 1-byte edits inside tracked binary files 2388ms
+     ✓ handles unborn HEAD repositories cleanly 2177ms
+ ✓  @hs/core  src/git/diff.test.ts (6 tests) 8733ms
+   ✓ git/diff (6)
+     ✓ returns head and working versions for modified, untracked, deleted, and accented files 1283ms
+     ✓ returns head: null on unborn HEAD repo and null for both head and working binary content 1671ms
+     ✓ rejects path escape attempts with GitError(PATH_ESCAPES) 1150ms
+     ✓ rejects directory symlink/junction escape in getFileVersions with PATH_ESCAPES 864ms
+     ✓ rejects option-injection base refs in getDiffNumstat and getUnifiedDiff without creating files 1681ms
+     ✓ produces unified diff and numstat entries for report building 2081ms
+ ✓  @hs/core  src/tasks/service.test.ts (3 tests) 7573ms
+   ✓ tasks/service (3)
+     ✓ createTask records HEAD baseSha and dirty working-tree files into baseline_changes_json 1848ms
+     ✓ handles unborn repositories cleanly and rejects unknown projectId 1172ms
+     ✓ wires spec.status, tasks.create, and tasks.list over JSON-RPC named pipe 4550ms
+ ✓  @hs/core  src/verify/rpc.test.ts (2 tests) 8170ms
+   ✓ verify.run JSON-RPC & spec.status integration (2)
+     ✓ runs verify.run, broadcasts verify.progress, persists to VerificationRepo, and updates spec.status to done_verified 6183ms
+     ✓ returns VERIFY_CONFIG_MISSING domain error when verify.yaml is absent and validates taskId/worktreePath 1982ms
+ ✓  @hs/core  src/git/status.test.ts (5 tests) 10026ms
+   ✓ git/status (5)
+     ✓ reports modified, added, deleted, renamed (with origPath), untracked, accented, spaced, and binary files 1998ms
+     ✓ reports conflicted entries cleanly during a merge conflict 3216ms
+     ✓ returns an empty array for a clean committed repository 2244ms
+     ✓ does not read untracked files through ancestor directory junctions escaping repo root 1237ms
+     ✓ handles unborn HEAD repos with staged and untracked files cleanly 1329ms
+ ✓  @hs/core  src/git/worktrees.test.ts (3 tests) 4867ms
+   ✓ git/worktrees (3)
+     ✓ lists main worktree and linked worktrees including spaces and Portuguese accents 2472ms
+     ✓ marks detached worktree properly with branch: null and detached: true 1909ms
+     ✓ handles unborn HEAD main worktree with headSha: null 484ms
+ ✓  @hs/core  src/proc/kill-tree.test.ts (2 tests) 1655ms
+   ✓ killTree (2)
+     ✓ kills parent and grandchild process tree 808ms
+     ✓ resolves gracefully for already-exited PID and invalid PIDs 845ms
+ ✓  @hs/core  src/report/rpc.test.ts (2 tests) 10550ms
+   ✓ report.build JSON-RPC & scripts.run integration (2)
+     ✓ builds deterministic report via report.build RPC and scripts.run, separating baseline, untracked, symbols, and stale verification 5551ms
+     ✓ merges committed changes since task.baseSha with cumulative deltas, handles UNBORN baseSha, and rejects cross-project taskId 4997ms
+ ✓  @hs/core  src/proc/jsonl-peer.test.ts (7 tests) 508ms
+ ✓  @hs/core  test/fixtures-hygiene.test.ts (3 tests) 705ms
+   ✓ fixtures hygiene & D.6 validation (3)
+     ✓ every fixture satisfies D.6 stream.ndjson, meta.json, and expected.json contracts 551ms
+ ✓  @hs/core  src/spec/status.test.ts (3 tests) 2962ms
+   ✓ spec/status (3)
+     ✓ evaluates live Git repository treeStateHash transitions (done_unverified -> done_verified -> verified_stale) 2943ms
+ ✓  @hs/core  src/projects/rpc.test.ts (4 tests) 1334ms
+   ✓ projects lifecycle RPC methods (4)
+     ✓ adds non-git folders and maps typed errors with data.path 307ms
+     ✓ answers git.status on a non-git project with E_NOT_A_GIT_REPO 307ms
+     ✓ open/recent/remove lifecycle 419ms
+ ✓  @hs/core  src/rpc/server.test.ts (14 tests) 910ms
+ ✓  @hs/core  src/db/sqlite.test.ts (7 tests) 189ms
+ ✓  @hs/core  src/composition.test.ts (14 tests) 1384ms
+ ✓  @hs/core  src/git/rpc.test.ts (1 test) 3795ms
+   ✓ git RPC methods over named pipe (1)
+     ✓ serves git.status, git.fileVersions, and git.worktrees and enforces project/path boundaries 3793ms
+ ✓  @hs/core  src/projects/service.test.ts (12 tests) 7002ms
+   ✓ projects/service (12)
+     ✓ accepts a folder without Git (D-02) and marks it opened 357ms
+     ✓ rejects duplicates with E_ALREADY_REGISTERED carrying the existing project 624ms
+     ✓ open updates last_opened_at and sets the active project; unknown id fails 417ms
+     ✓ recent orders by last_opened_at desc, caps at 10 and skips never-opened 3346ms
+     ✓ remove refuses with E_PROJECT_IN_USE when other records reference the project 305ms
+     ✓ accepts Git repository paths containing spaces and Portuguese accents 499ms
+     ✓ does not let a bare-repo layout redirect the project root (safe.bareRepository=explicit) 666ms
+     ✓ persists active project selection and rejects unknown project IDs 314ms
+ ✓  @hs/core  src/project/config.test.ts (5 tests) 157ms
+ ✓  @hs/core  src/routing/service.test.ts (4 tests) 6141ms
+   ✓ packages/core/routing/service (4)
+     ✓ rejects fable on claude:pro with exact fable_on_pro reason and writes zero files 1534ms
+     ✓ serializes two concurrent apply() calls on the same project into versions 1 and 2 with zero .tmp leftovers 1797ms
+     ✓ exposes routing.get, routing.apply (broadcasting policy.updated), and scripts.run routing.apply over JSON-RPC 1637ms
+     ✓ scans .claude/agents/*.md when Claude is targeted and persists versions across SQLite reopen 1171ms
+ ✓  @hs/core  src/billing/claude-agents-scan.test.ts (4 tests) 70ms
+ ✓  @hs/core  src/insights/insights.test.ts (10 tests) 299ms
+ ✓  @hs/core  src/telemetry/quota/scheduler.test.ts (8 tests) 410ms
+ ✓  @hs/core  src/telemetry/quota/claude.test.ts (8 tests) 166ms
+ ✓  @hs/core  src/telemetry/quota/antigravity.test.ts (5 tests) 101ms
+ ✓  @hs/core  src/db/repos.test.ts (10 tests) 451ms
+ ✓  @hs/core  src/billing/forbidden.test.ts (4 tests) 41ms
+ ✓  @hs/core  src/telemetry/inbox.test.ts (3 tests) 57ms
+ ✓  @hs/core  src/proc/resolve-command.test.ts (6 tests) 48ms
+ ✓  @hs/core  src/billing/guard.test.ts (19 tests) 107ms
+ ✓  @hs/core  src/telemetry/quota/codex.test.ts (7 tests) 88ms
+ ✓  @hs/core  test/contract/replay.test.ts (16 tests) 160ms
+ ✓  @hs/core  src/telemetry/quota/reader.test.ts (2 tests) 36ms
+ ✓  @hs/core  src/raw/ndjson-recorder.test.ts (1 test) 22ms
+ ✓  @hs/core  src/telemetry/normalize/claude.test.ts (7 tests) 34ms
+ ✓  @hs/core  src/chat-l0/intents.test.ts (10 tests) 15ms
+ ✓  @hs/core  src/telemetry/normalize/antigravity.test.ts (6 tests) 30ms
+ ✓  @hs/core  src/capabilities/seed.test.ts (8 tests) 75ms
+ ✓  @hs/core  src/parent-watchdog.test.ts (5 tests) 18ms
+ ✓  @hs/core  src/spec/parse.test.ts (4 tests) 11ms
+ ✓  @hs/core  src/telemetry/quota/normalize.test.ts (7 tests) 27ms
+ ✓  @hs/core  src/pricing/compute.test.ts (11 tests) 57ms
+ ✓  @hs/core  src/telemetry/normalize/codex.test.ts (6 tests) 18ms
+ ✓  @hs/core  src/proc/env.test.ts (3 tests) 8ms
+ ✓  @hs/core  src/raw/redact.test.ts (3 tests) 7ms
+ ✓  @hs/core  src/telemetry/arithmetic-rules.test.ts (2 tests) 7ms
+ ✓  @hs/core  src/telemetry/replay.test.ts (2 tests) 10ms
+ ✓  @hs/m0-tools  src/claude-assets.test.ts (4 tests) 994ms
+   ✓ m0/assets statusline-collector.mjs (3)
+     ✓ fails open with exit 0 on malformed JSON and empty stdin 323ms
+     ✓ fails open with exit 0 when HS_INBOX_DIR is unwritable and when stdin stays open 376ms
+ ✓  @hs/core  src/chat-l0/answer.test.ts (12 tests) 16986ms
+   ✓ answerChatLayer0 (zero-quota deterministic chat) (12)
+     ✓ answers quota intent respecting the strict 3-state invariant (never 0% for unavailable or not_applicable) 1024ms
+     ✓ renders lastValid details for an unavailable quota window without ever showing 0% 842ms
+     ✓ answers changes intent using live git status from a real temp repo 1484ms
+     ✓ answers validated intent with clean pass when HEAD and treeStateHash match, and warns explicitly when HEAD differs 4886ms
+     ✓ answers pending intent with pending and done_unverified items from SPEC.md 1988ms
+     ✓ answers last_task and errors intents with valid metadata and concrete records 1338ms
+     ✓ returns quick-chip suggestions for unknown intent without invoking any LLM 690ms
+     ✓ answers in the requested language and defaults to en when locale is absent 1411ms
+     ✓ classifies by any language but localizes the answer by locale (es question, en answer) 860ms
+     ✓ localizes unknown-answer suggestion chips per locale (no hard-coded pt-BR) 651ms
+     ✓ chat.ask over RPC accepts locale and answers in that language 866ms
+     ✓ exposes chat.ask over live JSON-RPC named pipe and rejects unknown projectId with PROJECT_NOT_FOUND 936ms
+ ✓  @hs/protocol  src/routing.test.ts (3 tests) 37ms
+ ✓  @hs/protocol  src/contracts.test.ts (3 tests) 21ms
+ ✓  @hs/protocol  src/insights.test.ts (5 tests) 22ms
+ ✓  @hs/protocol  src/quota.test.ts (3 tests) 12ms
+ ✓  @hs/protocol  src/usage.test.ts (1 test) 9ms
+ ✓  @hs/protocol  src/sessions.test.ts (4 tests) 15ms
+ ✓  @hs/m0-tools  src/common.test.ts (3 tests) 27ms
+ ✓  @hs/m0-tools  src/anonymize.test.ts (6 tests) 44ms
+ ✓  @hs/m0-tools  src/acp-client.test.ts (8 tests) 119ms
+ ✓  @hs/protocol  src/settings.test.ts (1 test) 9ms
+ ✓  @hs/protocol  src/thresholds.test.ts (20 tests) 8ms
+ ✓  @hs/protocol  src/ids.test.ts (2 tests) 8ms
+ ✓  @hs/scripts  src/report-build/symbols.test.ts (3 tests) 9ms
+ ✓  @hs/scripts  src/cli-entry.test.ts (2 tests) 785ms
+   ✓ cli.ts module side effects (QA-B) (2)
+     ✓ importing cli.ts runs nothing even when argv[1] is the module itself (bundled core case) 780ms
+ ✓  @hs/scripts  src/report-build/index.test.ts (4 tests) 14ms
+ ✓  @hs/scripts  src/verify-bundle/junit.test.ts (4 tests) 9ms
+ ✓  @hs/scripts  src/routing-apply/index.test.ts (6 tests) 182ms
+ ✓  @hs/m0-tools  src/codex-probe.test.ts (12 tests) 1523ms
+   ✓ m0/codex-probe (offline CLI & catalog) (5)
+     ✓ CLI exits non-zero when --scenario P3 is run without --confirm-quota 1438ms
+ ✓  @hs/m0-tools  src/make-sandbox.test.ts (3 tests) 4226ms
+   ✓ m0/make-sandbox (3)
+     ✓ creates minimal TS project with git commit and passing node --test suite 1624ms
+     ✓ refuses non-empty directory without --force and recreates cleanly with --force 2597ms
+ ✓  @hs/m0-tools  src/agy-probe.test.ts (13 tests) 4841ms
+   ✓ m0/agy-probe (offline guards, CLI & parsers) (13)
+     ✓ enforces OveragesAttestationError for ALL runs when --confirm-overages-never is missing 1551ms
+     ✓ enforces QuotaConfirmationError when --confirm-quota is missing for turn scenarios 1562ms
+     ✓ CLI --help exits 0 without invoking agy and lists all P1-P13 and N1-N4 scenarios 1699ms
+ ✓  @hs/scripts  src/cli.test.ts (7 tests) 4066ms
+   ✓ packages/scripts CLI (7)
+     ✓ executes routing.apply via --args JSON and writes active-routing.md <= 1200 chars 867ms
+     ✓ executes report.build via --args JSON and outputs deterministic markdown + json 797ms
+     ✓ executes verify.bundle via --args JSON and outputs strict VerifyResult JSON to stdout 1699ms
+     ✓ reads arguments from stdin JSON when --args is omitted and returns VERIFY_CONFIG_MISSING when verify.yaml is absent 691ms
+ ✓  @hs/m0-tools  src/claude-probe.test.ts (12 tests) 7360ms
+   ✓ m0/claude-probe (offline guards, CLI, flag matrix & parsers) (12)
+     ✓ strict Fable model guard refuses any fable model across parser, args builder, runner, and CLI 1366ms
+     ✓ enforces UsageCreditsAttestationError and QuotaConfirmationError for turn/quota scenarios 3321ms
+     ✓ executes C-P0 and C-N1 offline against synthetic claude shim and records redacted NDJSON 650ms
+     ✓ executes C-P7 --collect-inbox and C-P8 permission-mcp-stub offline end-to-end 518ms
+     ✓ CLI --help exits 0 without invoking claude and lists all C-P0..C-N2 scenarios 1436ms
+ ✓  @hs/scripts  src/verify-bundle/index.test.ts (9 tests) 13813ms
+   ✓ verify-bundle (9)
+     ✓ passes when all steps succeed, binds headSha/treeStateHash, records untracked and rawRef 1584ms
+     ✓ continues remaining steps on failure when fail_fast is false and skips remaining when fail_fast is true 2348ms
+     ✓ marks verification as stale (never passed) when a file in the repo is edited mid-run 1238ms
+     ✓ parses JUnit XML output from steps, lists every <skipped/> testcase, and populates junitTotals 1400ms
+     ✓ kills the entire process tree (child + grandchild) on step timeout 2217ms
+     ✓ throws VERIFY_CONFIG_MISSING when .harness-studio/verify.yaml does not exist 603ms
+     ✓ rejects path escapes in step cwd or junit paths 608ms
+     ✓ executes cleanly in a repo and step cwd containing spaces and Portuguese accents 2244ms
+     ✓ strips denied billing API keys from child environment 1568ms
+ ✓  desktop  src/indicators/QuotaOrbs.test.tsx (22 tests) 4127ms
+   ✓ QuotaOrbs (21)
+     ✓ unavailable shows a dashed hollow orb and the reason in the tooltip, never 0% 441ms
+     ✓ mouse hover still opens the card without pinning it 362ms
+     ✓ E_SCHEDULER_UNAVAILABLE becomes an explicit error state on the orbs and in the tooltip 382ms
+ ✓  desktop  src/views/dispatcher/DispatcherModes.test.tsx (15 tests) 5715ms
+   ✓ Dispatcher composer: 3 modes (4)
+     ✓ offers Zero-Cota (default), Direto and Orquestrador and mirrors the choice in the layout slice 610ms
+     ✓ switching mode or target never sends anything 852ms
+     ✓ keeps the draft when switching modes 556ms
+   ✓ Zero-Cota mode sends for real (3)
+     ✓ Ctrl+Enter sends chat.ask with projectId, text and locale, then shows the answer card 368ms
+   ✓ Direto mode (4)
+     ✓ disables sending with the phase label, explains why, and Ctrl+Enter does nothing 447ms
+     ✓ lists the 3 harnesses and reads model and effort availability from capabilities.list 336ms
+   ✓ Orquestrador mode (1)
+     ✓ shows an honest empty plan, a disabled peers strip with real quota orbs, and no send 483ms
+   ✓ Composer form hardening (3)
+     ✓ Enter on a focused mode radio never submits the draft 330ms
+     ✓ AnswerCard suggestions are inert once the mode leaves Zero-Cota 485ms
+     ✓ "Limpar chat" empties the conversation after an answer 430ms
+ ✓  desktop  src/workspace/DispatcherDock.test.tsx (4 tests) 3240ms
+   ✓ Dispatcher in the workspace shell (modes and dock) (4)
+     ✓ keeps the conversation (and the single chat.ask) when the Dispatcher moves to the Dock and back 1561ms
+     ✓ the footer mode indicator follows the selected mode 634ms
+     ✓ persists the selected mode with the layout of the project 785ms
+ ❯  desktop  src/workspace/ControlsAudit.test.tsx (5 tests | 1 failed) 3838ms
+   ❯ Controls audit: controls without a dedicated suite have an effect (4)
+     ✓ footer mode and sessions items focus the Dispatcher and open the Sessions activity 1095ms
+     ✓ the tab close button closes a clean tab 473ms
+     ✓ Routing "Restaurar padrão" resets the draft and Aplicar sends the default policy 937ms
+     × the diff tab "Abrir arquivo" opens the file tab of the same path 1297ms
+   ✓ Controls audit document (1)
+     ✓ lists controls, each with a permitted status and existing evidence (none "sem efeito") 29ms
+ ❯  desktop  src/workspace/AppClose.test.tsx (6 tests | 1 failed) 4009ms
+   ❯ app close guard (I1) (6)
+     ✓ nothing dirty: flushes a layout change made just before closing, then lets the window close 431ms
+     × a dirty buffer keeps the window open and asks Salvar / Descartar / Cancelar 1409ms
+     ✓ Descartar closes without writing 1390ms
+     ✓ any save failure aborts the close 399ms
+     ✓ counts dirty buffers of every project root, not only the active one 198ms
+     ✓ blocks the reload accelerators F5, Ctrl+R and Ctrl+Shift+R 175ms
+ ✓  desktop  src/views/settings/SettingsView.test.tsx (10 tests) 3178ms
+   ✓ SettingsView (10)
+     ✓ renders every section, with the future items disabled and labelled 750ms
+     ✓ applies and persists theme, mode, locale and orb mode immediately 763ms
+     ✓ re-applies the saved preferences when the store restarts 395ms
+ ✓  desktop  src/workspace/ProjectOpening.test.tsx (23 tests) 8803ms
+   ✓ opening projects from the interface (23)
+     ✓ Welcome screen (5)
+       ✓ fills the editor area without an active project: primary action and recents 749ms
+       ✓ opens a recent project with a click 454ms
+       ✓ removes from recents with projects.clearRecent, never projects.remove 356ms
+     ✓ open folder (9)
+       ✓ new folder: add, open, activate and show the Explorer 394ms
+       ✓ already registered folder (structured error): opens the existing project, no error 388ms
+       ✓ already registered folder (plain-text error): finds the project by path 412ms
+       ✓ invalid folder: translated warning in en with path and system message 350ms
+       ✓ invalid folder: translated warning in es with path and system message 345ms
+       ✓ maps permission and not-a-directory codes, and falls back for unknown ones 488ms
+     ✓ footer project switcher (4)
+       ✓ lists recents, opens one, and offers Open folder and Remove from recents 529ms
+       ✓ does not switch optimistically: the previous project stays until projects.open resolves 472ms
+       ✓ keeps the previous project and shows the translated error when projects.open fails 549ms
+       ✓ removing the active project from recents returns to the Welcome screen 448ms
+     ✓ command palette (3)
+       ✓ "Abrir pasta…" runs the open-folder flow 485ms
+       ✓ "Trocar de projeto…" opens the footer switcher 302ms
+       ✓ palette project entries switch only after projects.open resolves 431ms
+ ❯  desktop  src/workspace/FileEditing.test.tsx (12 tests | 1 failed) 9056ms
+   ❯ Explorer side bar and file editor (12)
+     × lists the project files from fs_list_files and opens or focuses a file tab 2053ms
+     ✓ shows distinct loading, empty and error states, and the open-folder hint without a project 495ms
+     ✓ quick search and Ctrl+P "Ir para arquivo…" match without accents 1663ms
+     ✓ edit marks the tab dirty and Ctrl+S saves with the read hash 355ms
+     ✓ a conflict offers Recarregar do disco / Sobrescrever / Cancelar 651ms
+     ✓ Sobrescrever re-reads the current hash before writing 344ms
+     ✓ closing a dirty tab asks Salvar / Descartar / Cancelar 876ms
+     ✓ switching tabs keeps the editor instance; unsaved text survives the 8-tab unmount 708ms
+     ✓ the watcher reloads a clean tab silently and flags a dirty one 440ms
+     ✓ the disk-changed banner Sobrescrever goes through the conflict confirmation (I3) 565ms
+     ✓ Comparar shows disk vs unsaved text side by side, read-only, and closes back to the editor (I3) 545ms
+     ✓ the save-conflict dialog also offers Comparar 356ms
+ ✓  desktop  src/workspace/WorkspaceShell.test.tsx (18 tests) 10333ms
+   ✓ WorkspaceShell (18)
+     ✓ renders the top bar, activity bar, editor, Agent Dock and status bar with the fake core 778ms
+     ✓ loads layout:<projectId> on activation, saves changes debounced and isolates projects 989ms
+     ✓ retries a failed layout load when the core is ready again, never saving over it 964ms
+     ✓ keyboard shortcuts: Ctrl+B side bar, Ctrl+J dock, Ctrl+W close tab, Ctrl+K/Ctrl+P palette 909ms
+     ✓ splitters: arrow keys move 16 px within bounds and double-click restores the default 3004ms
+     ✓ activities open their side bar or tab; unimplemented ones are labelled honestly 671ms
+     ✓ switching tabs keeps inactive tab content mounted (state preserved) 657ms
+     ✓ settings tab lists billing attestations and saves a confirmation 347ms
+ ✓  desktop  src/views/tasks/TasksView.test.tsx (3 tests) 2555ms
+   ✓ TasksView (3)
+     ✓ creates a task, renders live verify.progress updates during verify.run, and builds report via ReportView 1573ms
+     ✓ resets ReportView when switching tasks and ignores verify.progress from other projects 971ms
+ ✓  desktop  src/workspace/agent-dock/AgentDock.test.tsx (16 tests) 2075ms
+   ✓ Agent Dock: honest empty state (3)
+     ✓ the Dispatcher pane cannot be closed from its menu 345ms
+ ✓  desktop  src/views/insights/InsightsView.test.tsx (11 tests) 2347ms
+   ✓ InsightsView (11)
+     ✓ shows the real quota cards from quota.list 461ms
+     ✓ renders an available metric with its value, source and time 333ms
+ ✓  desktop  src/views/dispatcher/ChatCentral.test.tsx (8 tests) 2037ms
+   ✓ ChatCentral (Camada 0 zero-quota UI) (8)
+     ✓ core stopped: shows a core-unavailable state with a restart action, not the project notice (QA-D) 307ms
+     ✓ submits chat.ask when clicking a QuickChip and renders AnswerCard with asOf, sources, table, and stale warning 347ms
+     ✓ triggers a follow-up chat.ask when clicking a suggested chip inside an unknown answer 798ms
+ ✓  desktop  src/workspace/DispatcherHost.test.tsx (4 tests) 2354ms
+   ✓ DispatcherHost (4)
+     ✓ keeps one instance (same node, same state, one mount) when moving between tab and dock 407ms
+     ✓ moves the real Dispatcher between the tab and the Agent Dock without remounting 1280ms
+     ✓ restores the chat scroll when moved to the Dock while its tab is hidden 647ms
+ ✓  desktop  src/components/CommandPalette.test.tsx (5 tests) 1764ms
+   ✓ CommandPalette (5)
+     ✓ opens workspace tabs from commands and closes itself 867ms
+     ✓ moves the Dispatcher to the dock and back 360ms
+     ✓ switches projects through projects.open and only after it resolves 314ms
+ ✓  desktop  src/views/routing/MatrixEditor.test.tsx (7 tests) 1931ms
+   ✓ Routing Studio (MatrixEditor + RoutingView) (7)
+     ✓ highlights invalid cell (claude-fable-5-2 on claude:pro -> data-invalid=true + fable_on_pro) and exposes gpt-6-luna 439ms
+     ✓ renders Aplicar (0 tokens) in RoutingView, updates a model, and submits routing.apply 472ms
+     ✓ keeps applied draft without flicker and updates version badge from v2 to v3 on external policy.updated 468ms
+ ✓  desktop  src/workspace/ErrorBoundary.test.tsx (3 tests) 1087ms
+   ✓ ErrorBoundary (3)
+     ✓ a throwing tab shows the fallback only in that tab; other tabs and the shell keep working 697ms
+ ✓  desktop  src/views/explorer/FileViewer.test.tsx (5 tests) 1086ms
+   ✓ FileViewer (5)
+     ✓ keeps the same CodeMirror instance when the theme changes and styles it with CSS variables 472ms
+ ✓  desktop  src/views/explorer/MermaidBlock.test.tsx (5 tests) 617ms
+   ✓ MermaidBlock (5)
+     ✓ lazy-loads mermaid with securityLevel strict, pure SVG labels (htmlLabels: false), and strips SVG XSS vectors while preserving <text> labels 302ms
+ ✓  desktop  src/views/sessions/SessionsView.test.tsx (5 tests) 511ms
+   ✓ SessionsList (2)
+     ✓ groups by temperature with headers and chips 382ms
+ ✓  desktop  src/views/explorer/ExplorerView.test.tsx (4 tests) 1059ms
+   ✓ ExplorerView (side bar) (4)
+     ✓ switches Alterações / Mapa / Árvore as compact segmented tabs 643ms
+ ✓  desktop  src/indicators/useQuota.test.tsx (8 tests) 457ms
+ ✓  desktop  src/indicators/QuotaCard.test.tsx (2 tests) 481ms
+   ✓ QuotaCard (2)
+     ✓ renders observed, unavailable, and not_applicable states without ever showing 0% on non-observed windows 329ms
+ ✓  desktop  src/views/explorer/MarkdownView.test.tsx (3 tests) 482ms
+   ✓ MarkdownView (3)
+     ✓ sanitizes <script>, onerror handlers, and javascript: URIs out of rendered HTML 388ms
+ ✓  desktop  src/theme/codemirror.test.ts (1 test) 437ms
+   ✓ hsEditorTheme merge markers (1)
+     ✓ overrides @codemirror/merge markers with tokens at the base theme specificity 434ms
+ ✓  desktop  src/workspace/WorkspaceSmoke.test.tsx (4 tests) 24861ms
+   ✓ Workspace smoke: every activity and tab kind, 3 locales, 6 theme x mode combos (4)
+     ✓ opens everything in pt-BR 9862ms
+     ✓ opens everything in en 6954ms
+     ✓ opens everything in es 8028ms
+ ✓  desktop  src/components/AttestationCard.test.tsx (2 tests) 410ms
+   ✓ AttestationCard (2)
+     ✓ displays valid (with days remaining), expired (>30d), and pending attestations and calls onToggle 387ms
+ ✓  desktop  src/views/explorer/ChangesMode.test.tsx (1 test) 427ms
+   ✓ ChangesMode (1)
+     ✓ renders ? badge for untracked, status badges for M/A/D/R, binary indicator, and — agent badge (A5) 419ms
+ ✓  desktop  src/workspace/Brand.test.tsx (3 tests) 443ms
+   ✓ Brand (3)
+     ✓ shows the HS mark and a hidden-until-hover name with H and S highlighted 309ms
+pnpm.cmd : stderr | src/i18n/i18n.test.tsx > useT > re-renders with the new 
+language without remounting the tree
+No linha:7 caractere:1
++ & pnpm.cmd exec vitest run --exclude '**/bundle-smoke.test.ts' *> $lo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (stderr...unting the tree:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+An update to Probe inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://react.dev/link/wrap-tests-with-act
+
+ ✓  desktop  src/i18n/i18n.test.tsx (14 tests) 589ms
+   ✓ useT (1)
+     ✓ re-renders with the new language without remounting the tree 480ms
+ ✓  desktop  src/views/dispatcher/AnswerCard.test.tsx (2 tests) 625ms
+   ✓ AnswerCard table timestamps (QA-C) (2)
+     ✓ formats ISO reset timestamps with the locale formatter, keeping the raw value as metadata 517ms
+ ✓  desktop  src/indicators/ContextRing.test.tsx (12 tests) 477ms
+ ✓  desktop  src/workspace/useCoreBootstrap.test.tsx (5 tests) 432ms
+stderr | src/indicators/firstUsefulData.test.tsx > perf.mark first-useful-data (D-05) > 
+emits exactly once after an observed window is displayed, and never again
+An update to QuotaOrb inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://react.dev/link/wrap-tests-with-act
+
+stderr | src/indicators/firstUsefulData.test.tsx > perf.mark first-useful-data (D-05) > 
+does not emit for test-seam windows that did not come from the core
+An update to QuotaOrb inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://react.dev/link/wrap-tests-with-act
+
+ ✓  desktop  src/indicators/firstUsefulData.test.tsx (4 tests) 484ms
+ ✓  desktop  src/theme/no-raw-palette.test.ts (2 tests) 247ms
+ ✓  desktop  src/views/tasks/SpecStatusList.test.tsx (2 tests) 172ms
+ ✓  desktop  src/indicators/formatQuota.test.ts (11 tests) 64ms
+ ✓  desktop  src/i18n/no-literal-text.test.ts (3 tests) 177ms
+ ✓  desktop  src/theme/theme.test.ts (9 tests) 70ms
+ ✓  desktop  src/store/layout.test.ts (20 tests) 58ms
+ ✓  desktop  src/theme/themes.test.ts (87 tests) 84ms
+ ✓  desktop  src/lib/fileMatch.test.ts (4 tests) 41ms
+ ✓  desktop  src/store/layout.dock.test.ts (19 tests) 35ms
+ ✓  desktop  src/store/editorBuffers.test.ts (7 tests) 37ms
+ ✓  desktop  src/i18n/chip-prompts.test.ts (20 tests) 27ms
+ ✓  desktop  src/i18n/parity.test.ts (10 tests) 30ms
+ ✓  desktop  src/lib/core.test.ts (8 tests) 20ms
+ ✓  desktop  src/lib/native.test.ts (4 tests) 22ms
+ ✓  desktop  src/views/explorer/groupByRole.test.ts (9 tests) 19ms
+ ✓  desktop  src/lib/fs.test.ts (2 tests) 15ms
+ ✓  desktop  src/views/explorer/openInVsCode.test.ts (8 tests) 13ms
+ ✓  desktop  src/indicators/orbModel.test.ts (14 tests) 12ms
+ ✓  desktop  src/indicators/placement.test.ts (12 tests) 16ms
+ ✓  desktop  src/workspace/agent-dock/paneWeights.test.ts (4 tests) 8ms
+ ❯  @hs/core  src/scripts-registry/runner.test.ts (12 tests | 2 failed) 87646ms
+   ❯ scripts-registry/runner (12)
+     ✓ blocks execution before invoking handler or subprocess when input args are invalid 25ms
+     × returns status error and omits output when script output violates outputSchema or is non-JSON 30039ms
+     ✓ quarantines a readOnly script that writes to the Git repo and blocks the 2nd call immediately 3016ms
+     × rejects invalid manifests and enforces maxStdoutKb + pluggable executors 30005ms
+     ✓ quarantines a readOnly script that writes to a linked worktreePath 1875ms
+     ✓ quarantines a readOnly script that writes to the repo and then exits non-zero 1557ms
+     ✓ persists quarantine state across fresh ScriptRunner / SQLite reopen (daemon restart) 1512ms
+     ✓ persists an error run record cleanly when subprocess buildArgs throws 14502ms
+     ✓ kills the entire process tree (including grandchildren) on timeout and records wallMs 1354ms
+     ✓ strips paid API keys from child env and records redacted stdout/stderr to rawRef 123ms
+     ✓ registers all 5 built-in v0.1 scripts and executes git.diff-summary & spec.status end-to-end 1140ms
+     ✓ exposes scripts.list and scripts.run over JSON-RPC and enforces project/worktree authorization 2497ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL   desktop  src/workspace/AppClose.test.tsx > app close guard 
+(I1) > a dirty buffer keeps the window open and asks Salvar / Descartar / Cancelar
+AssertionError: expected null not to be null
+
+Ignored nodes: comments, script, style
+<html
+  data-theme="dark"
+  data-theme-name="midnight"
+  lang="pt-BR"
+>
+  <head />
+  <body>
+    <div>
+      <div
+        class="flex h-screen w-screen flex-col overflow-hidden bg-ground font-ui text-fg"
+      >
+        <header
+          class="flex h-[38px] shrink-0 items-center gap-3 border-b border-line bg-chrome pr-2 pl-2 
+text-chrome-fg"
+          data-testid="workspace-topbar"
+        >
+          <button
+            aria-label="Harness Studio · abrir o Dispatcher"
+            class="hs-brand"
+            type="button"
+          >
+            <span
+              aria-hidden="true"
+              class="hs-brand-mark"
+            >
+              HS
+            </span>
+            <span
+              aria-hidden="true"
+              class="hs-brand-name"
+            >
+              <span>
+                <b>
+                  H
+                </b>
+                arness
+              </span>
+              <span>
+                 
+                <b>
+                  S
+                </b>
+                tudio
+              </span>
+            </span>
+          </button>
+          <fieldset
+            aria-label="Indicadores de cota"
+            class="hs-orbs m-0 min-w-0"
+          >
+            <button
+              aria-describedby="_r_9_"
+              aria-expanded="false"
+              aria-haspopup="dialog"
+              aria-label="Codex CLI: sem leitura de cota"
+              class="hs-orb  "
+              data-orb-state="no_reading"
+              data-testid="quota-orb-codex"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                height="14"
+                viewBox="0 0 14 14"
+                width="14"
+              >
+                <circle
+                  cx="7"
+                  cy="7"
+                  fill="none"
+                  r="6"
+                  stroke="var(--line-strong)"
+                  stroke-dasharray="2 2.4"
+                  stroke-width="2"
+                />
+                <circle
+                  class="hs-orb-core"
+                  cx="7"
+                  cy="7"
+                  fill="none"
+                  r="4.2"
+                  stroke="var(--codex)"
+                  stroke-width="1.4"
+                />
+              </svg>
+            </button>
+            <span
+              class="sr-only"
+              id="_r_9_"
+            >
+              Ainda não há leitura de cota para este harness.
+            </span>
+            <button
+              aria-describedby="_r_b_"
+              aria-expanded="false"
+              aria-haspopup="dialog"
+              aria-label="Antigravity: sem leitura de cota"
+              class="hs-orb  "
+              data-orb-state="no_reading"
+              data-testid="quota-orb-antigravity"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                height="14"
+                viewBox="0 0 14 14"
+                width="14"
+              >
+                <circle
+                  cx="7"
+                  cy="7"
+                  fill="none"
+                  r="6"
+                  stroke="var(--line-strong)"
+                  stroke-dasharray="2 2.4"
+                  stroke-width="2"
+                />
+                <circle
+                  class="hs-orb-core"
+                  cx="7"
+                  cy="7"
+                  fill="none"
+                  r="4.2"
+                  stroke="var(--antigravity)"
+                  stroke-width="1.4"
+                />
+              </svg>
+            </button>
+            <span
+              class="sr-only"
+              id="_r_b_"
+            >
+              Ainda não há leitura de cota para este harness.
+            </span>
+            <button
+              aria-describedby="_r_d_"
+              aria-expanded="false"
+              aria-haspopup="dialog"
+              aria-label="Claude Code: sem leitura de cota"
+              class="hs-orb  "
+              data-orb-state="no_reading"
+              data-testid="quota-orb-claude"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                height="14"
+                viewBox="0 0 14 14"
+                width="14"
+              >
+                <circle
+                  cx="7"
+                  cy="7"
+                  fill="none"
+                  r="6"
+                  stroke="var(--line-strong)"
+                  stroke-dasharray="2 2.4"
+                  stroke-width="2"
+                />
+                ...
+ ❯ src/workspace/AppClose.test.tsx:64:22
+     62|   return waitFor(() => {
+     63|     const node = document.querySelector<HTMLElement>(`[data-tab-panel=…
+     64|     expect(node).not.toBeNull();
+       |                      ^
+     65|     return EditorView.findFromDOM(node as 
+HTMLElement) as EditorView;
+     66|   });
+ ❯ runWithExpensiveErrorDiagnosticsDisabled ../../node_modules/.pnpm/@testing-library+dom@10.4.2/node_mod
+ules/@testing-library/dom/dist/config.js:47:12
+ ❯ checkCallback ../../node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/d
+ist/wait-for.js:124:77
+ ❯ Timeout.checkRealTimersCallback ../../node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@tes
+ting-library/dom/dist/wait-for.js:118:16
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL   desktop  src/workspace/ControlsAudit.test.tsx > Controls 
+audit: controls without a dedicated suite have an effect > the diff tab "Abrir arquivo" opens the file tab of 
+the same path
+TestingLibraryElementError: Unable to find role="button" and name "Abrir arquivo"
+
+Ignored nodes: comments, script, style
+<body>
+  <div>
+    <div
+      class="flex h-screen w-screen flex-col overflow-hidden bg-ground font-ui text-fg"
+    >
+      <header
+        class="flex h-[38px] shrink-0 items-center gap-3 border-b border-line bg-chrome pr-2 pl-2 
+text-chrome-fg"
+        data-testid="workspace-topbar"
+      >
+        <button
+          aria-label="Harness Studio · abrir o Dispatcher"
+          class="hs-brand"
+          type="button"
+        >
+          <span
+            aria-hidden="true"
+            class="hs-brand-mark"
+          >
+            HS
+          </span>
+          <span
+            aria-hidden="true"
+            class="hs-brand-name"
+          >
+            <span>
+              <b>
+                H
+              </b>
+              arness
+            </span>
+            <span>
+               
+              <b>
+                S
+              </b>
+              tudio
+            </span>
+          </span>
+        </button>
+        <fieldset
+          aria-label="Indicadores de cota"
+          class="hs-orbs m-0 min-w-0"
+        >
+          <button
+            aria-describedby="_r_r_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Codex CLI: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-codex"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--codex)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+            class="sr-only"
+            id="_r_r_"
+          >
+            Ainda não há leitura de cota para este harness.
+          </span>
+          <button
+            aria-describedby="_r_t_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Antigravity: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-antigravity"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--antigravity)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+            class="sr-only"
+            id="_r_t_"
+          >
+            Ainda não há leitura de cota para este harness.
+          </span>
+          <button
+            aria-describedby="_r_v_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Claude Code: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-claude"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--claude)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+  ...
+
+Ignored nodes: comments, script, style
+<body>
+  <div>
+    <div
+      class="flex h-screen w-screen flex-col overflow-hidden bg-ground font-ui text-fg"
+    >
+      <header
+        class="flex h-[38px] shrink-0 items-center gap-3 border-b border-line bg-chrome pr-2 pl-2 
+text-chrome-fg"
+        data-testid="workspace-topbar"
+      >
+        <button
+          aria-label="Harness Studio · abrir o Dispatcher"
+          class="hs-brand"
+          type="button"
+        >
+          <span
+            aria-hidden="true"
+            class="hs-brand-mark"
+          >
+            HS
+          </span>
+          <span
+            aria-hidden="true"
+            class="hs-brand-name"
+          >
+            <span>
+              <b>
+                H
+              </b>
+              arness
+            </span>
+            <span>
+               
+              <b>
+                S
+              </b>
+              tudio
+            </span>
+          </span>
+        </button>
+        <fieldset
+          aria-label="Indicadores de cota"
+          class="hs-orbs m-0 min-w-0"
+        >
+          <button
+            aria-describedby="_r_r_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Codex CLI: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-codex"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--codex)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+            class="sr-only"
+            id="_r_r_"
+          >
+            Ainda não há leitura de cota para este harness.
+          </span>
+          <button
+            aria-describedby="_r_t_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Antigravity: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-antigravity"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--antigravity)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+            class="sr-only"
+            id="_r_t_"
+          >
+            Ainda não há leitura de cota para este harness.
+          </span>
+          <button
+            aria-describedby="_r_v_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Claude Code: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-claude"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--claude)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+  ...
+ ❯ waitForWrapper ../../node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/
+dist/wait-for.js:163:27
+ ❯ ../../node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-help
+ers.js:86:33
+ ❯ src/workspace/ControlsAudit.test.tsx:102:35
+    100|     const { user } = await renderShell();
+    101|     act(() => 
+layout().openTab(diffTab('src/a.ts')));
+    102|     await user.click(await screen.findByRole('button', { name: 'Abrir …
+       |                                   ^
+    103|     expect(layout().editor.activeTabId).toBe
+[39m('file:src/a.ts');
+    104|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL   desktop  src/workspace/FileEditing.test.tsx > Explorer side 
+bar and file editor > lists the project files from fs_list_files and opens or focuses a file tab
+TestingLibraryElementError: Unable to find an element by: [data-testid="diff-viewer"]
+
+Ignored nodes: comments, script, style
+<body>
+  <div>
+    <div
+      class="flex h-screen w-screen flex-col overflow-hidden bg-ground font-ui text-fg"
+    >
+      <header
+        class="flex h-[38px] shrink-0 items-center gap-3 border-b border-line bg-chrome pr-2 pl-2 
+text-chrome-fg"
+        data-testid="workspace-topbar"
+      >
+        <button
+          aria-label="Harness Studio · abrir o Dispatcher"
+          class="hs-brand"
+          type="button"
+        >
+          <span
+            aria-hidden="true"
+            class="hs-brand-mark"
+          >
+            HS
+          </span>
+          <span
+            aria-hidden="true"
+            class="hs-brand-name"
+          >
+            <span>
+              <b>
+                H
+              </b>
+              arness
+            </span>
+            <span>
+               
+              <b>
+                S
+              </b>
+              tudio
+            </span>
+          </span>
+        </button>
+        <fieldset
+          aria-label="Indicadores de cota"
+          class="hs-orbs m-0 min-w-0"
+        >
+          <button
+            aria-describedby="_r_0_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Codex CLI: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-codex"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--codex)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+            class="sr-only"
+            id="_r_0_"
+          >
+            Ainda não há leitura de cota para este harness.
+          </span>
+          <button
+            aria-describedby="_r_2_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Antigravity: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-antigravity"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--antigravity)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+            class="sr-only"
+            id="_r_2_"
+          >
+            Ainda não há leitura de cota para este harness.
+          </span>
+          <button
+            aria-describedby="_r_4_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Claude Code: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-claude"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--claude)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+  ...
+
+Ignored nodes: comments, script, style
+<body>
+  <div>
+    <div
+      class="flex h-screen w-screen flex-col overflow-hidden bg-ground font-ui text-fg"
+    >
+      <header
+        class="flex h-[38px] shrink-0 items-center gap-3 border-b border-line bg-chrome pr-2 pl-2 
+text-chrome-fg"
+        data-testid="workspace-topbar"
+      >
+        <button
+          aria-label="Harness Studio · abrir o Dispatcher"
+          class="hs-brand"
+          type="button"
+        >
+          <span
+            aria-hidden="true"
+            class="hs-brand-mark"
+          >
+            HS
+          </span>
+          <span
+            aria-hidden="true"
+            class="hs-brand-name"
+          >
+            <span>
+              <b>
+                H
+              </b>
+              arness
+            </span>
+            <span>
+               
+              <b>
+                S
+              </b>
+              tudio
+            </span>
+          </span>
+        </button>
+        <fieldset
+          aria-label="Indicadores de cota"
+          class="hs-orbs m-0 min-w-0"
+        >
+          <button
+            aria-describedby="_r_0_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Codex CLI: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-codex"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--codex)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+            class="sr-only"
+            id="_r_0_"
+          >
+            Ainda não há leitura de cota para este harness.
+          </span>
+          <button
+            aria-describedby="_r_2_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Antigravity: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-antigravity"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--antigravity)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+            class="sr-only"
+            id="_r_2_"
+          >
+            Ainda não há leitura de cota para este harness.
+          </span>
+          <button
+            aria-describedby="_r_4_"
+            aria-expanded="false"
+            aria-haspopup="dialog"
+            aria-label="Claude Code: sem leitura de cota"
+            class="hs-orb  "
+            data-orb-state="no_reading"
+            data-testid="quota-orb-claude"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              height="14"
+              viewBox="0 0 14 14"
+              width="14"
+            >
+              <circle
+                cx="7"
+                cy="7"
+                fill="none"
+                r="6"
+                stroke="var(--line-strong)"
+                stroke-dasharray="2 2.4"
+                stroke-width="2"
+              />
+              <circle
+                class="hs-orb-core"
+                cx="7"
+                cy="7"
+                fill="none"
+                r="4.2"
+                stroke="var(--claude)"
+                stroke-width="1.4"
+              />
+            </svg>
+          </button>
+          <span
+  ...
+ ❯ waitForWrapper ../../node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/
+dist/wait-for.js:163:27
+ ❯ ../../node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/query-help
+ers.js:86:33
+ ❯ src/workspace/FileEditing.test.tsx:104:25
+    102|     await userEvent.click(await within(explorer).findByTestId('change-…
+    103|     expect(layout().editor.activeTabId).toBe
+[39m('diff:src/a.ts');
+    104|     expect(await screen.findByTestId('diff-viewer')).toBeInTheDocument…
+       |                         ^
+    105|
+    106|     // Árvore: clicking a file opens its file tab; a second click focu…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL   @hs/core  src/scripts-registry/runner.test.ts > 
+scripts-registry/runner > returns status error and omits output when script output violates outputSchema 
+or is non-JSON
+TestTimeoutError: Test timed out in 30000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with 
+"testTimeout".
+ ❯ src/scripts-registry/runner.test.ts:208:3
+    206|   });
+    207|
+    208|   it('returns status error and omits output when script output violate…
+       |   ^
+    209|     const workDir = 
+makeTempDir('hs-script-badout-');
+    210|     const { registry, runner } = 
+createTestContext();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+ FAIL   @hs/core  src/scripts-registry/runner.test.ts > 
+scripts-registry/runner > rejects invalid manifests and enforces maxStdoutKb + pluggable executors
+TestTimeoutError: Test timed out in 30000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with 
+"testTimeout".
+ ❯ src/scripts-registry/runner.test.ts:356:3
+    354|   });
+    355|
+    356|   it('rejects invalid manifests and enforces maxStdoutKb + pluggable e…
+       |   ^
+    357|     const { registry, runner, repos } = 
+createTestContext();
+    358|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+
+ Test Files  4 failed | 125 passed (129)
+      Tests  5 failed | 961 passed (966)
+   Start at  19:11:03
+   Duration  90.23s (tests 41%, environment 28%, import 14%, setup 11%, transform 5%, worker 1%)
+
+Environment   desktop  jsdom was created 54 times · 232.20s total, 44% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+

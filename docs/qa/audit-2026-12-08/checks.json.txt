@@ -1,0 +1,1 @@
+[{"check":"typecheck","exitCode":0},{"check":"biome","exitCode":0},{"check":"cargo-test","exitCode":0},{"check":"cargo-clippy-all-targets","exitCode":0}]

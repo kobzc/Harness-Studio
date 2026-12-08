@@ -1,0 +1,121 @@
+
+ RUN  v5.1.2 C:/Users/PrgLu/Projetos/Harness Studio/apps/desktop
+
+stdout | .superpowers/independent-audit/editor-races.test.ts > Independent audit: editor identity and close races > preserves the correct project document after switching between cached same-path tabs
+AUDIT_CROSS_PROJECT_WRITE [{"rootPath":"C:\\work\\beta-repo","relPath":"src/shared.ts","content":"const project = \"A\";\n// edit in B\n","expectedHash":"hash-B"}]
+
+stdout | .superpowers/independent-audit/editor-races.test.ts > Independent audit: editor identity and close races > keeps a closing tab open when new edits arrive during its Save operation
+AUDIT_CLOSE_SAVE_RACE {"disk":{"content":"first edit\n","hash":"saved-1"},"tabs":[{"id":"dispatcher","kind":"dispatcher","title":"dispatcher"}]}
+
+ ❯ .superpowers/independent-audit/editor-races.test.ts (2 tests | 2 failed) 224ms
+   ❯ Independent audit: editor identity and close races (2)
+     × preserves the correct project document after switching between cached same-path tabs 220ms
+     × keeps a closing tab open when new edits arrive during its Save operation 2ms
+pnpm.cmd : 
+No linha:5 caractere:1
++ & pnpm.cmd exec vitest run --config apps/desktop/.superpowers/indepen ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  .superpowers/independent-audit/editor-races.test.ts > Independent audit: editor 
+identity and close races > preserves the correct project document after switching between cached same-path 
+tabs
+AssertionError: expected 'const project = "A";\n' to be 'const project = "B";\n' // Object.is 
+equality
+
+- Expected
++ Received
+
+- const project = "B";
++ const project = "A";
+
+
+ ❯ .superpowers/independent-audit/editor-races.test.ts:80:49
+     78|     await act(async () => { useUiStore.getState().setActiveProjectId(P…
+     79|     // The real FileTab changes the callback/buffer identity; no paren…
+     80|     expect.soft(getView().state.doc.toString()).toBe('const project = …
+       |                                                 ^
+     81|     await act(async () => {
+     82|       const view = getView();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  .superpowers/independent-audit/editor-races.test.ts > Independent audit: editor 
+identity and close races > preserves the correct project document after switching between cached same-path 
+tabs
+AssertionError: expected 'const project = "A";\n// edit in B\n' to be 'const project = "B";\n// edit in 
+B\n' // Object.is equality
+
+- Expected
++ Received
+
+- const project = "B";
++ const project = "A";
+  // edit in B
+
+
+ ❯ .superpowers/independent-audit/editor-races.test.ts:88:46
+     86|     console.log('AUDIT_CROSS_PROJECT_WRITE', JSON.stringify(fs.writes)…
+     87|     expect(fs.writes.at(-1)?.r
+ootPath).toBe(PROJECT_B.rootPath);
+     88|     expect.soft(fs.files.get(keyB)?.content).toBe('const project = "B"…
+       |                                              ^
+     89|     expect(fs.files.get(keyA)?.content).
+toBe('const project = "A";\n');
+     90|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  .superpowers/independent-audit/editor-races.test.ts > Independent audit: editor 
+identity and close races > keeps a closing tab open when new edits arrive during its Save operation
+AssertionError: expected undefined to be 'first edit\nnew edit while save is pe…' // Object.is 
+equality
+
+- Expected:
+"first edit
+new edit while save is pending
+"
+
++ Received:
+undefined
+
+ ❯ .superpowers/independent-audit/editor-races.test.ts:107:68
+    105|     await closing;
+    106|     console.log('AUDIT_CLOSE_SAVE_RACE', JSON.stringify({ disk: fs.fil…
+    107|     expect.soft(useEditorBuffers.getState().buffers[key]?.content).toB…
+       |                                                                    ^
+    108|     expect.soft(useLayoutStore.getState().editor.tabs.some((tab) => ta…
+    109|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  .superpowers/independent-audit/editor-races.test.ts > Independent audit: editor 
+identity and close races > keeps a closing tab open when new edits arrive during its Save operation
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ .superpowers/independent-audit/editor-races.test.ts:108:97
+    106|     console.log('AUDIT_CLOSE_SAVE_RACE', JSON.stringify({ disk: fs.fil…
+    107|     expect.soft(useEditorBuffers.getState().buffers[key]?.content).toB…
+    108|     expect.soft(useLayoutStore.getState().editor.tabs.some((tab) => ta…
+       |                                                                                                 
+^
+    109|   });
+    110| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  19:13:28
+   Duration  2.95s (environment 47%, import 18%, transform 15%, setup 12%, tests 8%, worker 1%)
+

@@ -1,0 +1,62 @@
+AUDIT source_write_sha256=6509EA7662C2D793D25954EF3BF72498308754CE32DA44E7F49A642EFC5CB62E
+AUDIT dependency_versions=sha2:0.11.3,serde:1.0.229,thiserror:2.0.21,tempfile:3.27.0
+powershell.exe :    Compiling proc-macro2 v1.0.107
+No linha:4 caractere:1
++ & powershell.exe -NoProfile -File (Join-Path $auditDir 'audit-rust-ra ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling proc-macro2 v1.0.107:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling typenum v1.20.1
+   Compiling getrandom v0.4.3
+   Compiling serde_core v1.0.229
+   Compiling cfg-if v1.0.5
+   Compiling thiserror v2.0.21
+   Compiling serde v1.0.229
+   Compiling windows-link v0.2.1
+   Compiling const-oid v0.10.3
+   Compiling cpufeatures v0.3.1
+   Compiling fastrand v2.5.0
+   Compiling windows-sys v0.61.2
+   Compiling once_cell v1.21.4
+   Compiling hybrid-array v0.4.15
+   Compiling tempfile v3.27.0
+   Compiling syn v3.0.10
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling digest v0.11.3
+   Compiling sha2 v0.11.3
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling hs-independent-fs-audit v0.0.0 
+(C:\Users\PrgLu\AppData\Local\Temp\hs-independent-rust-race-3950c9b90eae4610a82e23d3c2b82a52)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.42s
+     Running unittests src\lib.rs (C:\Users\PrgLu\AppData\Local\Temp\hs-independent-rust-race-3950c9b90eae4610a82e23d3c
+2b82a52\target\debug\build\hs-independent-fs-audit/47bf1e2dbcefbfe2\out\hs_independent_fs_audit-47bf1e2dbcefbfe2.exe)
+
+running 1 test
+AUDIT result=Ok(WriteFileResult { path: "race.md", hash: "a996ddaaeba5972298ddb8d603adc21bcbb37926c0678d32cdfc16095b7bc2c1", size_bytes: 13 })
+AUDIT expected_external_text="external update after validation"
+AUDIT actual_disk_text="editor update"
+AUDIT save_returned_ok=true
+AUDIT external_write_preserved=false
+AUDIT editor_replaced_external_write=true
+
+thread 'fs::write::independent_audit::audit_external_update_after_validation_is_not_lost' (7552) panicked at 
+src\lib.rs:109:17:
+got Ok(WriteFileResult { path: "race.md", hash: "a996ddaaeba5972298ddb8d603adc21bcbb37926c0678d32cdfc16095b7bc2c1", 
+size_bytes: 13 })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test fs::write::independent_audit::audit_external_update_after_validation_is_not_lost ... FAILED
+
+failures:
+
+failures:
+    fs::write::independent_audit::audit_external_update_after_validation_is_not_lost
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `--lib`
+AUDIT_CARGO_EXIT=101

@@ -1,0 +1,15 @@
+node.exe : (node:38056) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+No linha:7 caractere:1
++ & node --import './tools/m0/src/ts-register.mjs' (Join-Path $auditDir ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:38056) Ex...nge at any time:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(Use `node --trace-warnings ...` to show where the warning was created)
+{
+  "originalTokenMatchesLiveServer": true,
+  "secondStart": "EADDRINUSE",
+  "tokenFilePresentAfterSecondStart": false,
+  "tokenStillMatchesLiveServer": false,
+  "bugReproduced": true
+}

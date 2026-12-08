@@ -1,0 +1,110 @@
+// Independent audit reproductions. All file and core IO is in-memory. No provider CLI.
+// @audit-src must resolve to apps/desktop/src; run with desktop Vitest setup/jsdom.
+import { EditorView } from '@codemirror/view';
+import { act, cleanup, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setCoreTransport } from '@audit-src/lib/core';
+import { setFsTransport, type FsTransport } from '@audit-src/lib/fs';
+import { bufferKey, openBuffer, saveBuffer, setBufferContent, useEditorBuffers } from '@audit-src/store/editorBuffers';
+import { useLayoutStore } from '@audit-src/store/layout';
+import { useUiStore } from '@audit-src/store/ui';
+import { FileTab } from '@audit-src/views/explorer/FileTab';
+import { fileTab } from '@audit-src/views/explorer/tabs';
+import { requestCloseTab, resolvePendingClose } from '@audit-src/workspace/closeTab';
+import { installFakeCore, PROJECT_A, PROJECT_B, renderWithQuery } from '@audit-src/workspace/test-utils';
+
+const PATH = 'src/shared.ts';
+type StoredFile = { content: string; hash: string };
+
+function memoryFs() {
+  const files = new Map<string, StoredFile>([
+    [bufferKey(PROJECT_A.rootPath, PATH), { content: 'const project = "A";\n', hash: 'hash-A' }],
+    [bufferKey(PROJECT_B.rootPath, PATH), { content: 'const project = "B";\n', hash: 'hash-B' }],
+  ]);
+  const writes: Array<Record<string, unknown>> = [];
+  let delayWrite = false;
+  let release: (() => void) | undefined;
+  const transport: FsTransport = {
+    async invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+      const key = bufferKey(String(args.rootPath), String(args.relPath));
+      const file = files.get(key);
+      if (command === 'fs_read_file') {
+        if (!file) throw { code: 'E_NOT_FOUND' };
+        return { path: args.relPath, ...file, binary: false, truncated: false, lossy: false, sizeBytes: file.content.length } as T;
+      }
+      if (command === 'fs_write_file') {
+        writes.push({ ...args });
+        if (file?.hash !== args.expectedHash) throw { code: 'E_CONFLICT' };
+        if (delayWrite) await new Promise<void>((resolve) => { release = resolve; });
+        const saved = { content: String(args.content), hash: `saved-${writes.length}` };
+        files.set(key, saved);
+        return { path: args.relPath, hash: saved.hash, sizeBytes: saved.content.length } as T;
+      }
+      return undefined as T;
+    },
+    async listen<T>(_event: string, _handler: (payload: T) => void) { return () => {}; },
+  };
+  setFsTransport(transport);
+  return { files, writes, delay() { delayWrite = true; }, release() { if (!release) throw new Error('No pending write'); release(); } };
+}
+
+beforeEach(() => {
+  useUiStore.getState().reset();
+  useLayoutStore.getState().reset();
+  useEditorBuffers.getState().reset();
+});
+afterEach(() => {
+  cleanup();
+  setCoreTransport(null);
+  setFsTransport(null);
+});
+
+describe('Independent audit: editor identity and close races', () => {
+  it('preserves the correct project document after switching between cached same-path tabs', async () => {
+    const fs = memoryFs();
+    installFakeCore();
+    useUiStore.getState().setCoreStatus({ state: 'ready' });
+    useUiStore.getState().setActiveProjectId(PROJECT_A.id);
+    await openBuffer(PROJECT_A.rootPath, PATH);
+    await openBuffer(PROJECT_B.rootPath, PATH);
+    const keyA = bufferKey(PROJECT_A.rootPath, PATH);
+    const keyB = bufferKey(PROJECT_B.rootPath, PATH);
+    expect(useEditorBuffers.getState().buffers[keyA].revision).toBe(1);
+    expect(useEditorBuffers.getState().buffers[keyB].revision).toBe(1);
+    const { container } = renderWithQuery(createElement(FileTab, { tab: fileTab(PATH) }));
+    const getView = () => EditorView.findFromDOM(container.querySelector('.cm-editor') as HTMLElement) as EditorView;
+    await waitFor(() => expect(getView()?.state.doc.toString()).toBe('const project = "A";\n'));
+    await act(async () => { useUiStore.getState().setActiveProjectId(PROJECT_B.id); });
+    // The real FileTab changes the callback/buffer identity; no parent remounts by project.
+    expect.soft(getView().state.doc.toString()).toBe('const project = "B";\n');
+    await act(async () => {
+      const view = getView();
+      view.dispatch({ changes: { from: view.state.doc.length, insert: '// edit in B\n' } });
+      await saveBuffer(keyB);
+    });
+    console.log('AUDIT_CROSS_PROJECT_WRITE', JSON.stringify(fs.writes));
+    expect(fs.writes.at(-1)?.rootPath).toBe(PROJECT_B.rootPath);
+    expect.soft(fs.files.get(keyB)?.content).toBe('const project = "B";\n// edit in B\n');
+    expect(fs.files.get(keyA)?.content).toBe('const project = "A";\n');
+  });
+
+  it('keeps a closing tab open when new edits arrive during its Save operation', async () => {
+    const fs = memoryFs();
+    await openBuffer(PROJECT_A.rootPath, PATH);
+    const key = bufferKey(PROJECT_A.rootPath, PATH);
+    useLayoutStore.getState().openTab(fileTab(PATH));
+    setBufferContent(key, 'first edit\n');
+    requestCloseTab(`file:${PATH}`, PROJECT_A.rootPath);
+    fs.delay();
+    const closing = resolvePendingClose('save');
+    // Current code dismisses the confirmation immediately and leaves the editor editable.
+    expect(useEditorBuffers.getState().pendingClose).toBeNull();
+    setBufferContent(key, 'first edit\nnew edit while save is pending\n');
+    fs.release();
+    await closing;
+    console.log('AUDIT_CLOSE_SAVE_RACE', JSON.stringify({ disk: fs.files.get(key), buffer: useEditorBuffers.getState().buffers[key], tabs: useLayoutStore.getState().editor.tabs }));
+    expect.soft(useEditorBuffers.getState().buffers[key]?.content).toBe('first edit\nnew edit while save is pending\n');
+    expect.soft(useLayoutStore.getState().editor.tabs.some((tab) => tab.id === `file:${PATH}`)).toBe(true);
+  });
+});

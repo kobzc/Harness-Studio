@@ -1,0 +1,46 @@
+import { mkdtemp, readFile, access, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { randomUUID } from 'node:crypto';
+
+// Run with the repository's existing TypeScript resolver:
+// node --import <repo>/tools/m0/src/ts-register.mjs <this-file> <repo>
+// Only creates an isolated temporary DB, pipe and token. No quota reader/model runs.
+const repo = resolve(process.argv[2]);
+const { startServer } = await import(pathToFileURL(join(repo, 'packages/core/src/rpc/server.ts')).href);
+const temp = await mkdtemp(join(tmpdir(), 'hs-independent-token-audit-'));
+const tokenPath = join(temp, 'core.token');
+const pipePath = process.platform === 'win32'
+  ? `\\\\.\\pipe\\hs-independent-audit-${randomUUID()}`
+  : join(temp, 'test.sock');
+let first;
+let second;
+const outcome = {};
+try {
+  first = await startServer({ dataDir: temp, tokenPath, pipePath });
+  const originalToken = (await readFile(tokenPath, 'utf8')).trim();
+  outcome.originalTokenMatchesLiveServer = originalToken === first.token;
+  try {
+    second = await startServer({ dataDir: temp, tokenPath, pipePath });
+    outcome.secondStart = 'unexpectedly succeeded';
+  } catch (error) {
+    outcome.secondStart = error?.code ?? error?.name ?? 'failed';
+  }
+  try {
+    await access(tokenPath);
+    outcome.tokenFilePresentAfterSecondStart = true;
+    outcome.tokenStillMatchesLiveServer = (await readFile(tokenPath, 'utf8')).trim() === first.token;
+  } catch {
+    outcome.tokenFilePresentAfterSecondStart = false;
+    outcome.tokenStillMatchesLiveServer = false;
+  }
+  outcome.bugReproduced = outcome.secondStart === 'EADDRINUSE'
+    && !outcome.tokenStillMatchesLiveServer;
+  // Never print any token, user credential, or original app data.
+  process.stdout.write(`${JSON.stringify(outcome, null, 2)}\n`);
+} finally {
+  await second?.close();
+  await first?.close();
+  await rm(temp, { recursive: true, force: true });
+}

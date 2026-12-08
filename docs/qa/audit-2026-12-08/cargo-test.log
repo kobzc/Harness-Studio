@@ -1,0 +1,99 @@
+cargo.exe :    Compiling harness-studio v0.1.0 (C:\Users\PrgLu\Projetos\Harness Studio\apps\desktop\src-tauri)
+No linha:12 caractere:1
++ & cargo test --offline --locked --manifest-path apps/desktop/src-taur ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling ha...ktop\src-tauri):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 43.59s
+     Running unittests src\lib.rs 
+(apps\desktop\src-tauri\target\debug\build\harness-studio/955c7e6b643be5dd\out\harness_studio_lib-955c7e6b643be5dd.exe)
+
+running 71 tests
+test core_supervisor::tests::enforces_minimum_node_24_14_0 ... ok
+test core_supervisor::tests::crash_detail_puts_reason_first_then_stderr_tail ... ok
+test core_supervisor::tests::parses_prerelease_and_build_metadata_versions ... ok
+test core_supervisor::tests::rejects_invalid_node_versions ... ok
+test core_supervisor::tests::denies_paid_api_keys_and_allows_system_vars ... ok
+test core_supervisor::tests::backoff_schedule_is_1s_2s_4s_then_stops ... ok
+test core_supervisor::tests::parses_valid_node_versions_and_whitespace ... ok
+test core_supervisor::tests::crash_reason_codes_for_every_exit_path ... ok
+test core_supervisor::tests::ready_timeout_is_20_seconds ... ok
+test core_supervisor::tests::status_detail_first_line_is_a_stable_code_then_prose_then_tail ... ok
+test core_supervisor::tests::stderr_log_lives_under_data_dir_logs ... ok
+test core_supervisor::tests::strips_windows_verbatim_prefix_for_node_cli_compatibility ... ok
+test fs::read::tests::rejects_absolute_and_unc_paths_as_path_escapes ... ok
+test fs::read::tests::detects_binary_file_with_nul_byte ... ok
+test fs::read::tests::rejects_colons_as_alternate_data_streams ... ok
+test fs::index::tests::indexes_accented_utf8_paths_with_forward_slashes ... ok
+test fs::read::tests::clamps_max_bytes_ceiling_safely ... ok
+test fs::read::tests::reads_accented_utf8_path_and_content ... ok
+test fs::read::tests::rejects_parent_traversal_as_path_escapes ... ok
+test fs::index::tests::respects_gitignore_and_keeps_hidden_project_files ... ok
+test core_supervisor::tests::stderr_log_creates_parent_dirs_keeps_last_20_lines_and_rotates_at_cap ... ok
+test core_supervisor::tests::resolves_bundled_resource_first_then_dev_fallback ... ok
+test fs::roots::tests::reads_root_paths_from_a_projects_list_answer ... ok
+test fs::roots::tests::compares_roots_case_insensitively_on_windows ... ok
+test fs::read::tests::rejects_reading_directory_and_trims_mid_utf8_char_cleanly ... ok
+test fs::index::tests::excludes_node_modules_git_and_target_even_without_gitignore ... ok
+test fs::roots::tests::a_miss_refreshes_once_then_fails_not_registered ... ok
+test fs::roots::tests::accepts_a_registered_root_and_serves_later_checks_from_the_cache ... ok
+test fs::tests::fs_errors_serialize_as_code_path_and_detail ... ok
+test fs::roots::tests::subfolders_parents_missing_paths_and_fetch_failures_are_not_registered ... ok
+test fs::search::tests::empty_query_returns_bounded_sorted_results ... ok
+test fs::search::tests::matches_accented_path_with_ascii_query ... ok
+test fs::read::tests::returns_the_sha256_of_the_whole_file_and_flags_lossy_utf8 ... ok
+test fs::search::tests::ranks_readme_first_for_rdm_query ... ok
+test fs::read::tests::rejects_sibling_prefix_and_symlink_or_junction_escapes ... ok
+test fs::read::tests::truncates_three_mib_file_with_valid_utf8 ... ok
+test fs::write::tests::a_failure_after_the_temp_file_leaves_the_original_intact_and_no_temp_file ... ok
+test fs::write::tests::a_junction_pointing_outside_the_root_is_rejected_for_read_and_write ... ok
+test fs::write::tests::a_folder_swapped_for_a_junction_to_git_after_validation_is_caught_before_the_move ... ok
+test fs::write::tests::conflict_when_the_disk_changed_since_the_read ... ok
+test fs::write::tests::a_junction_to_the_git_directory_inside_the_root_is_rejected ... ok
+test fs::write::tests::create_only_fails_with_exists_when_the_file_appears_after_validation ... ok
+test fs::write::tests::keeps_crlf_line_endings_of_the_original_file ... ok
+test fs::write::tests::null_expected_hash_creates_a_new_file_only ... ok
+test fs::write::tests::overwrites_when_the_expected_hash_matches_and_returns_the_new_hash ... ok
+test fs::write::tests::refuses_to_write_inside_the_git_directory ... ok
+test fs::write::tests::rejects_alternate_data_streams_and_trailing_dots_or_spaces ... ok
+test fs::write::tests::rejects_parent_traversal_and_absolute_paths ... ok
+test fs::write::tests::rejects_windows_reserved_names_in_any_segment ... ok
+test fs::write::tests::rejects_writing_a_directory ... ok
+test fs::write::tests::the_8_3_short_name_of_git_cannot_reach_the_git_directory ... ok
+test core_supervisor::tests::ready_line_marks_ready_and_exit_is_reported_with_stderr_tail ... ok
+test fs::write::tests::rejects_content_above_two_mib ... ok
+test pipe_client::tests::errors_on_oversized_line_and_recovers_next_line ... ok
+test pipe_client::tests::frames_partial_chunks_and_multiple_messages_with_crlf ... ok
+test pipe_client::tests::preserves_multibyte_utf8_split_across_chunks ... ok
+test pipe_client::tests::rpc_error_serializes_as_structured_payload ... ok
+test pipe_client::tests::sanitizes_pipe_segment_with_node_parity ... ok
+test pipe_client::tests::stale_connection_eof_does_not_clear_newer_healthy_connection ... ok
+test pipe_client::tests::concurrent_calls_share_single_handshake_without_aborting ... ok
+test pipe_client::tests::transport_error_serializes_with_kind_and_message ... ok
+test job_object::tests::closing_the_job_kills_its_processes ... ok
+test fs::tests::fs_state_concurrent_watch_switches_and_shutdown_do_not_deadlock_or_leak ... ok
+test fs::tests::fs_state_watch_after_shutdown_does_not_install_or_emit_watcher ... ok
+test fs::watch::tests::stops_cleanly_on_stop_without_emitting_afterward ... ok
+test fs::tests::fs_state_switching_project_stops_previous_watcher ... ok
+test fs::tests::fs_state_watches_refreshes_cached_index_and_shuts_down_cleanly ... ok
+test fs::watch::tests::filters_git_and_node_modules_events ... ok
+test fs::watch::tests::debounce_coalesces_rapid_writes_within_300ms ... ok
+test core_supervisor::tests::cancellation_kills_the_core ... ok
+test core_supervisor::tests::kills_core_that_never_prints_ready_and_reports_ready_timeout ... ok
+
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.97s
+
+     Running unittests src\main.rs 
+(apps\desktop\src-tauri\target\debug\build\harness-studio/02a15436a5a8cb30\out\harness_studio-02a15436a5a8cb30.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests harness_studio_lib
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

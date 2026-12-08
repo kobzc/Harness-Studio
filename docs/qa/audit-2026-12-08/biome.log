@@ -1,0 +1,7 @@
+pnpm.cmd : Checked 415 files in 542ms. No fixes applied.
+No linha:10 caractere:1
++ & pnpm.cmd exec biome ci . *> (Join-Path $auditDir 'biome.log')
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Checke...es applied.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

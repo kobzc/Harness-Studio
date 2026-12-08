@@ -1,0 +1,12 @@
+packages/protocol typecheck$ tsc --noEmit && tsc -p tsconfig.runtime.json --noEmit
+packages/protocol typecheck: Done
+packages/scripts typecheck$ tsc --noEmit
+apps/desktop typecheck$ tsc --noEmit
+packages/scripts typecheck: Done
+packages/core typecheck$ tsc --noEmit
+packages/core typecheck: Done
+apps/cli typecheck$ tsc --noEmit
+tools/m0 typecheck$ tsc --noEmit
+apps/desktop typecheck: Done
+apps/cli typecheck: Done
+tools/m0 typecheck: Done

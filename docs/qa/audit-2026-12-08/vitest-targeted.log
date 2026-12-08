@@ -1,0 +1,43 @@
+
+ RUN  v5.1.2 C:/Users/PrgLu/Projetos/Harness Studio
+
+ ✓  @hs/core  src/scripts-registry/runner.test.ts (12 tests) 38863ms
+   ✓ scripts-registry/runner (12)
+     ✓ returns status error and omits output when script output violates outputSchema or is non-JSON 6822ms
+     ✓ quarantines a readOnly script that writes to the Git repo and blocks the 2nd call immediately 948ms
+     ✓ rejects invalid manifests and enforces maxStdoutKb + pluggable executors 15996ms
+     ✓ quarantines a readOnly script that writes to a linked worktreePath 805ms
+     ✓ quarantines a readOnly script that writes to the repo and then exits non-zero 650ms
+     ✓ persists quarantine state across fresh ScriptRunner / SQLite reopen (daemon restart) 697ms
+     ✓ persists an error run record cleanly when subprocess buildArgs throws 7584ms
+     ✓ kills the entire process tree (including grandchildren) on timeout and records wallMs 1460ms
+     ✓ registers all 5 built-in v0.1 scripts and executes git.diff-summary & spec.status end-to-end 1145ms
+     ✓ exposes scripts.list and scripts.run over JSON-RPC and enforces project/worktree authorization 2624ms
+ ✓  desktop  src/workspace/FileEditing.test.tsx (12 tests) 6615ms
+   ✓ Explorer side bar and file editor (12)
+     ✓ lists the project files from fs_list_files and opens or focuses a file tab 1905ms
+     ✓ shows distinct loading, empty and error states, and the open-folder hint without a project 346ms
+     ✓ quick search and Ctrl+P "Ir para arquivo…" match without accents 914ms
+     ✓ a conflict offers Recarregar do disco / Sobrescrever / Cancelar 494ms
+     ✓ Sobrescrever re-reads the current hash before writing 301ms
+     ✓ closing a dirty tab asks Salvar / Descartar / Cancelar 685ms
+     ✓ switching tabs keeps the editor instance; unsaved text survives the 8-tab unmount 440ms
+     ✓ the disk-changed banner Sobrescrever goes through the conflict confirmation (I3) 435ms
+     ✓ Comparar shows disk vs unsaved text side by side, read-only, and closes back to the editor (I3) 359ms
+ ✓  desktop  src/workspace/AppClose.test.tsx (6 tests) 1921ms
+   ✓ app close guard (I1) (6)
+     ✓ a dirty buffer keeps the window open and asks Salvar / Descartar / Cancelar 942ms
+ ✓  desktop  src/workspace/ControlsAudit.test.tsx (5 tests) 2644ms
+   ✓ Controls audit: controls without a dedicated suite have an effect (4)
+     ✓ footer mode and sessions items focus the Dispatcher and open the Sessions activity 602ms
+     ✓ Routing "Restaurar padrão" resets the draft and Aplicar sends the default policy 705ms
+     ✓ the diff tab "Abrir arquivo" opens the file tab of the same path 1027ms
+
+ Test Files  4 passed (4)
+      Tests  35 passed (35)
+   Start at  19:16:14
+   Duration  60.71s (tests 83%, environment 8%, import 5%, setup 2%, transform 2%)
+
+    Isolate  4 workers spawned · ~1.30s startup each (spawn + environment, per file)
+             at least ~3.90s faster with isolate: false — reuses workers across files instead of one per file
+

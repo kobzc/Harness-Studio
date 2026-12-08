@@ -1,0 +1,10 @@
+import { parseCodexRateLimitsResponse } from './packages/core/src/telemetry/quota/codex.ts';
+import { checkDispatch } from './packages/core/src/billing/guard.ts';
+const limit = (planType) => ({rateLimits:{limitId:'codex',planType,primary:{usedPercent:37,windowDurationMins:300,resetsAt:1807300000},secondary:{usedPercent:22,windowDurationMins:10080,resetsAt:1807400000}}});
+for (const [name, payload, options] of [['recognized_pro_with_observed_5h',limit('pro'),{}],['unknown_new_plan_after_plus',limit('enterprise'),{plan:'codex:plus'}],['explicit_unknown_plan_after_plus',limit('unknown'),{plan:'codex:plus'}]]) {
+ const result=await parseCodexRateLimitsResponse(payload,{...options,recordRawPayload:async()=>'<audit-no-write>'});
+ console.log(JSON.stringify({name,plan:result.plan,windows:result.windows.map(w=>({window:w.window,plan:w.plan,state:w.state,usedPct:w.usedPct,reason:w.reason}))}));
+}
+const now='2026-12-08T23:00:00.000Z';
+const result=checkDispatch({provider:'claude',plan:'claude:max',model:'fable',now,attestations:[{provider:'claude',name:'usage_credits_off',value:true,attestedAt:'2026-12-08T22:00:00.000Z'}]});
+console.log(JSON.stringify({name:'static_max_fable_guard_no_account_input',ok:result.ok,reason:result.reason}));

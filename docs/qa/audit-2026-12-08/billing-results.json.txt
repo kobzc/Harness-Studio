@@ -1,0 +1,94 @@
+{
+  "audit": "Harness Studio independent billing and subscription audit",
+  "repository": "C:\\Users\\PrgLu\\Projetos\\Harness Studio",
+  "device": "KobzBook4",
+  "commit": "6dfc9bddd798aec182474dcc8d94976be6bc356a",
+  "branch": "v0.1-r/workspace",
+  "execution": {
+    "status": "executed once successfully; not rerun when recording these artifacts",
+    "processExitCode": 0,
+    "method": "Exact audit-billing.mjs source was passed on stdin to Node in the repository root; the repository's existing TS loader was used.",
+    "runtime": "C:\\Program Files\\nodejs\\node.exe",
+    "argv": ["--import", "./tools/m0/src/ts-register.mjs", "--input-type=module"],
+    "cwd": "C:\\Users\\PrgLu\\Projetos\\Harness Studio",
+    "reproductionInstructions": [
+      "Use the audited repository or a checkout of the recorded commit with its existing dependencies and Node runtime.",
+      "Set-Location 'C:\\Users\\PrgLu\\Projetos\\Harness Studio'",
+      "Get-Content -Raw -Encoding UTF8 '<local-path-to-audit-billing.mjs>' | & 'C:\\Program Files\\nodejs\\node.exe' --import ./tools/m0/src/ts-register.mjs --input-type=module",
+      "Pass the script via stdin from the repository root, not as a module file argument: its relative imports intentionally resolve from that root.",
+      "The script calls only parsers and a pure guard with synthetic fixtures. No provider CLI, API, credentials, model turn, filesystem write, database, or real account is involved. The injected raw recorder prevents drift evidence writes."
+    ]
+  },
+  "stdout": [
+    {
+      "name": "recognized_pro_with_observed_5h",
+      "plan": "codex:pro",
+      "windows": [
+        {"window":"5h","plan":"codex:pro","state":"not_applicable","usedPct":null,"reason":"plan_window_not_applicable"},
+        {"window":"7d","plan":"codex:pro","state":"observed","usedPct":22,"reason":null}
+      ]
+    },
+    {
+      "name": "unknown_new_plan_after_plus",
+      "plan": "codex:plus",
+      "windows": [
+        {"window":"5h","plan":"codex:plus","state":"observed","usedPct":37,"reason":null},
+        {"window":"7d","plan":"codex:plus","state":"observed","usedPct":22,"reason":null}
+      ]
+    },
+    {
+      "name": "explicit_unknown_plan_after_plus",
+      "plan": "codex:plus",
+      "windows": [
+        {"window":"5h","plan":"codex:plus","state":"observed","usedPct":37,"reason":null},
+        {"window":"7d","plan":"codex:plus","state":"observed","usedPct":22,"reason":null}
+      ]
+    },
+    {"name":"static_max_fable_guard_no_account_input","ok":true,"reason":null}
+  ],
+  "interpretation": [
+    {
+      "id": "B-01",
+      "severity": "P2 current telemetry; must resolve before using detected subscription to authorize live dispatch",
+      "summary": "Explicitly unknown or unsupported plan values inherit a previous Plus plan in a complete response.",
+      "locations": ["packages/core/src/telemetry/quota/codex.ts:50-62", "packages/core/src/telemetry/quota/codex.ts:163", "packages/core/src/telemetry/quota/codex.ts:199-204", "packages/core/src/telemetry/quota/scheduler.ts:99-109"],
+      "proofCases": ["unknown_new_plan_after_plus", "explicit_unknown_plan_after_plus"],
+      "fix": "Treat a missing plan in a same-account sparse delta separately from an explicit unknown or unsupported plan in a complete response. Preserve rawPlanType and invalidate the prior coverage decision."
+    },
+    {
+      "id": "B-02",
+      "severity": "P2 telemetry integrity and subscription compatibility",
+      "summary": "A static plan table replaces an observed 5h quota with not_applicable and deletes its numeric reading.",
+      "locations": ["packages/core/src/telemetry/quota/normalize.ts:201-232", "packages/core/src/telemetry/quota/normalize.test.ts:68-114", "packages/core/src/billing/plans.ts"],
+      "proofCases": ["recognized_pro_with_observed_5h"],
+      "qualification": "This synthetic case does not assert which quota windows any real Pro subscription currently has. It demonstrates that valid provider observations are discarded when they contradict a static assumption.",
+      "fix": "Preserve valid observations and flag catalog contradictions. Do not infer not_applicable solely from a commercial plan label when current provider data contradicts it."
+    },
+    {
+      "id": "B-03",
+      "severity": "Architectural prerequisite for account switching and future live dispatch; no live dispatcher exists in v0.1-R",
+      "summary": "Attestations and last-valid quotas have no account or workspace scope. The guard accepts the caller-supplied plan and cannot verify authenticated account identity.",
+      "locations": ["packages/core/src/db/repos/attestations.ts:26-27", "packages/core/src/db/repos/attestations.ts:42-49", "packages/core/src/db/repos/quota.ts:173-177", "packages/core/src/db/repos/quota.ts:186", "packages/core/src/db/repos/quota.ts:199-220", "packages/core/src/billing/guard.ts:436-524"],
+      "proofCases": ["static_max_fable_guard_no_account_input"],
+      "qualification": "The Fable result demonstrates the current static rule, not actual entitlement of any real account, and no model was dispatched.",
+      "fix": "Bind current quota, attestations, and coverage to an opaque authenticated account/workspace context and auth generation; invalidate relevant current decisions when the context changes."
+    },
+    {
+      "id": "B-04",
+      "severity": "P2 latent integration defect before real push adapters are connected",
+      "summary": "Core emits a sparse provider quota delta but frontend replaces all windows of that provider, removing unchanged windows.",
+      "locations": ["packages/core/src/telemetry/quota/codex.ts:246-249", "packages/core/src/telemetry/quota/scheduler.ts:124-140", "packages/core/src/telemetry/quota/scheduler.ts:221-249", "apps/desktop/src/indicators/useQuota.ts:17-24"],
+      "validation": "Confirmed through source tracing, not executed by this script and not observed live.",
+      "fix": "Emit complete provider snapshots, or distinguish deltas from snapshots and merge deltas by account/bucket/window."
+    }
+  ],
+  "attribution": {
+    "warning": "Do not attribute inherited guard and parser assumptions to the Opus Fase R redesign without commit-specific evidence.",
+    "lastCommitsChecked": [
+      {"path":"packages/core/src/telemetry/quota/codex.ts","commit":"1237d48","phase":"v0.1 before Fase R"},
+      {"path":"packages/core/src/telemetry/quota/normalize.ts","commit":"1237d48","phase":"v0.1 before Fase R"},
+      {"path":"packages/core/src/billing/plans.ts","commit":"7843868","phase":"v0.1 before Fase R"},
+      {"path":"packages/core/src/composition.ts","commit":"daeb402","phase":"Fase R wiring of real quota readers"}
+    ]
+  }
+}
