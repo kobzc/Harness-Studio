@@ -1,7 +1,4 @@
-#!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { ScriptInfo, ScriptRunResult } from '@hs/protocol';
 import { z } from 'zod';
 import { buildReportFromRepo } from './report-build/index.js';
@@ -384,21 +381,4 @@ export async function runScriptsCli(
     );
     return 1;
   }
-}
-
-const isDirectEntry =
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
-
-if (isDirectEntry) {
-  runScriptsCli(process.argv.slice(2)).then(
-    (code) => {
-      process.exitCode = code;
-    },
-    (err) => {
-      const message = err instanceof Error ? err.message : String(err);
-      process.stderr.write(`${JSON.stringify({ error: message })}\n`);
-      process.exitCode = 1;
-    },
-  );
 }
