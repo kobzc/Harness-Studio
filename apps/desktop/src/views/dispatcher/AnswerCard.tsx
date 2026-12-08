@@ -8,6 +8,7 @@ import {
   Info,
   XCircle,
 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { type Formatters, useT } from '../../i18n';
 import { isNavigableViewId, navigateToView } from '../../workspace/navigation';
 
@@ -62,6 +63,45 @@ function formatAsOfTimestamp(asOf: string, fmt: Formatters): string {
   } catch {
     return asOf;
   }
+}
+
+/** A full ISO-8601 instant (`2026-12-08T21:46:33.000Z`, `…+02:00`), as the core sends it. */
+const ISO_INSTANT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})/g;
+const CELL_DATE_OPTIONS: Intl.DateTimeFormatOptions = { dateStyle: 'short', timeStyle: 'short' };
+
+function formatInstant(iso: string, fmt: Formatters): string | null {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) {
+    return null;
+  }
+  try {
+    return fmt.date(parsed, CELL_DATE_OPTIONS);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Table cells carry untranslated data; timestamps in them are shown with the locale formatter
+ * (QA-C). A cell that is exactly an instant becomes a <time> keeping the raw value; instants
+ * inside a sentence (`último válido 12% em …`) are replaced in place.
+ */
+function renderCellValue(value: string, fmt: Formatters): ReactNode {
+  const trimmed = value.trim();
+  ISO_INSTANT.lastIndex = 0;
+  const whole = ISO_INSTANT.exec(trimmed);
+  if (whole && whole.index === 0 && whole[0].length === trimmed.length) {
+    const formatted = formatInstant(trimmed, fmt);
+    if (formatted !== null) {
+      return (
+        <time dateTime={trimmed} title={trimmed}>
+          {formatted}
+        </time>
+      );
+    }
+    return value;
+  }
+  return value.replace(ISO_INSTANT, (match) => formatInstant(match, fmt) ?? match);
 }
 
 function getToneClasses(tone: BlockTone): string {
@@ -134,7 +174,7 @@ function nextUniqueKey(base: string, seen: Map<string, number>): string {
   return count === 1 ? base : `${base}#${count}`;
 }
 
-function renderTableBlock(data: unknown) {
+function renderTableBlock(data: unknown, fmt: Formatters) {
   if (!isPlainRecord(data) || !Array.isArray(data.headers) || !Array.isArray(data.rows)) {
     return null;
   }
@@ -176,7 +216,7 @@ function renderTableBlock(data: unknown) {
             <tr key={row.rowKey} className="hover:bg-hover">
               {row.cells.map((cell) => (
                 <td key={cell.key} className="px-3 py-2 align-top">
-                  {cell.value}
+                  {renderCellValue(cell.value, fmt)}
                 </td>
               ))}
             </tr>
@@ -306,7 +346,7 @@ export function AnswerCard({ answer, disabled = false, onAskSuggestion }: Answer
       case 'text':
         return <div key={key}>{renderTextBlock(block.data)}</div>;
       case 'table':
-        return <div key={key}>{renderTableBlock(block.data)}</div>;
+        return <div key={key}>{renderTableBlock(block.data, fmt)}</div>;
       case 'list':
         return (
           <div key={key}>
