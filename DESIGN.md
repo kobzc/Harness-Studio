@@ -16,12 +16,12 @@ Nada se repete entre o topo e o rodapé.
 
 ## Temas
 
-| Tema | Barra de atividades | Barra lateral | Editor | Acento | Acento 2 |
-|---|---|---|---|---|---|
-| **Midnight** (oficial) | `#060A14` | `#080C19` | `#0A0F1F` | `#7AA2F7` | `#BB9AF7` |
-| **Midnight Violet** | `#090714` | `#0D0A19` | `#110D20` | `#A78BFA` | `#E879F9` |
-| **Neon Abyss** | `#030D13` | `#05141E` | `#071A24` | `#00E1EA` | `#5EEAD4` |
-| **Ice** (claro, todos) | `#E4E6EB` | `#ECEEF2` | `#F3F3F3` | por tema | por tema |
+| Tema                   | Barra de atividades | Barra lateral | Editor    | Acento    | Acento 2  |
+| ---------------------- | ------------------- | ------------- | --------- | --------- | --------- |
+| **Midnight** (oficial) | `#060A14`           | `#080C19`     | `#0A0F1F` | `#7AA2F7` | `#BB9AF7` |
+| **Midnight Violet**    | `#090714`           | `#0D0A19`     | `#110D20` | `#A78BFA` | `#E879F9` |
+| **Neon Abyss**         | `#030D13`           | `#05141E`     | `#071A24` | `#00E1EA` | `#5EEAD4` |
+| **Ice** (claro, todos) | `#E4E6EB`           | `#ECEEF2`     | `#F3F3F3` | por tema  | por tema  |
 
 - **Modo:** escuro, claro ou sistema, independente do tema. No claro, só o acento muda por tema e nada é `#FFFFFF`.
 - **Contraste:** texto ≥ 4,5:1 (AA) nos três níveis (`fg`, `muted`, `subtle`) e comentários de código ≥ 3,8:1.
@@ -30,11 +30,11 @@ Nada se repete entre o topo e o rodapé.
 
 ## Tipografia
 
-| Família | Uso |
-|---|---|
-| **Space Grotesk** | Marca, títulos, abas, títulos de painéis, rótulos de destaque |
-| **Inter Tight** | Interface: botões, formulários, menus, cartões, tabelas, corpo |
-| **JetBrains Mono** | Editor, terminal, diffs, tokens técnicos, KPIs e métricas |
+| Família            | Uso                                                            |
+| ------------------ | -------------------------------------------------------------- |
+| **Space Grotesk**  | Marca, títulos, abas, títulos de painéis, rótulos de destaque  |
+| **Inter Tight**    | Interface: botões, formulários, menus, cartões, tabelas, corpo |
+| **JetBrains Mono** | Editor, terminal, diffs, tokens técnicos, KPIs e métricas      |
 
 - **Tamanhos:** 13 px (base), 12 px, 11 px. Linha de 26 px. Topo com 38 px e rodapé com 26 px.
 - **Fontes:** empacotadas localmente (`@fontsource-variable`, OFL), sem CDN.
@@ -43,9 +43,9 @@ Nada se repete entre o topo e o rodapé.
 
 Cores de identidade iguais em todos os temas, validadas para daltonismo:
 
-| Harness | Escuro | Claro |
-|---|---|---|
-| Codex | `#21AECB` | `#0A8FA8` |
+| Harness     | Escuro    | Claro     |
+| ----------- | --------- | --------- |
+| Codex       | `#21AECB` | `#0A8FA8` |
 | Antigravity | `#8F74FB` | `#6D4FE0` |
 | Claude Code | `#E8589F` | `#C2357F` |
 

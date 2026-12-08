@@ -23,7 +23,11 @@
       "!!.agents",
       "!!.claude",
       "!!.codex",
-      "!!prototypes"
+      "!!prototypes",
+      "!!AGENTS.md",
+      "!!CLAUDE.md",
+      "!!GEMINI.md",
+      "!!skills-lock.json"
     ]
   },
   "formatter": {
