@@ -5,7 +5,7 @@
   "packageManager": "pnpm@12.26.0",
   "scripts": {
     "typecheck": "pnpm -r typecheck",
-    "test": "vitest run",
+    "test": "vitest run --maxWorkers=4",
     "lint": "biome ci ."
   },
   "devDependencies": {

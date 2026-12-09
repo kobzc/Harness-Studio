@@ -9,6 +9,15 @@ const steps = workflow.split(/^ {6}- /m).slice(1);
 const buildIndex = steps.findIndex((step) => step.startsWith('name: Build @hs/core'));
 const draftIndex = steps.findIndex((step) => step.startsWith('name: Create Draft GitHub Release'));
 
+it('uses the same four-worker test command in CI and release', () => {
+  const { scripts } = JSON.parse(
+    readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'),
+  );
+  const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  expect(scripts.test).toBe('vitest run --maxWorkers=4');
+  expect(ci).toMatch(/^ {6}- run: pnpm test\r?$/m);
+});
+
 it.each([
   'pnpm lint',
   'pnpm typecheck',
