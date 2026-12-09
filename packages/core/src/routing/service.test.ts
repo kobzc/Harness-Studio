@@ -11,13 +11,19 @@ import {
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_POLICY_YAML, type RoutingPolicy, type ScriptRunResult } from '@hs/protocol';
+import {
+  DEFAULT_POLICY_YAML,
+  type RoutingPolicy,
+  RoutingPolicyV2Schema,
+  type ScriptRunResult,
+} from '@hs/protocol';
 import { parseRoutingYaml } from '@hs/scripts';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../db/sqlite.js';
 import { runGit } from '../git/git.js';
 import { initializeCoreDatabase, RPC_DOMAIN_ERROR_CODE } from '../rpc/methods.js';
 import { type RpcServerHandle, startServer } from '../rpc/server.js';
+import { decideRoute } from './decision.js';
 import { RoutingService, RoutingServiceError } from './service.js';
 
 async function initTempGitRepo(rootDir: string): Promise<string> {
@@ -184,6 +190,119 @@ describe('packages/core/routing/service', () => {
     expect(current.activeRoutingMd).toBeNull();
   });
 
+  it('migrates an active v1 once, preserves its bytes and uses the role matrix for local decisions', async () => {
+    const projectRoot = makeTempDir('hs-routing-v2-');
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const { repos } = initializeCoreDatabase(db);
+    const project = repos.projects.add({ rootPath: projectRoot });
+    const service = new RoutingService({ projectsRepo: repos.projects });
+    await service.apply(project.id, parseRoutingYaml(DEFAULT_POLICY_YAML));
+    const policyPath = join(projectRoot, '.harness-studio', 'routing.yaml');
+    const backupPath = join(projectRoot, '.harness-studio', 'routing.v1.bak.yaml');
+    const original = readFileSync(policyPath);
+
+    const pair = await Promise.all([service.getStudio(project.id), service.getStudio(project.id)]);
+    const [studio] = pair;
+    expect(pair[0]).toEqual(pair[1]);
+    expect(studio.policyVersion).toBe(2);
+    expect(readFileSync(backupPath)).toEqual(original);
+    expect(service.history(project.id).map((entry) => entry.policyVersion)).toEqual([1, 2]);
+    expect(service.version(project.id, 1)?.yaml).toBe(original.toString('utf8'));
+    expect(studio.policy.roles.planning['N2+']?.prefer?.target).toHaveProperty('cross_module');
+    expect(studio.policy.roles.implementation['N3+']?.prefer?.target).toHaveProperty(
+      'requires_justification',
+      true,
+    );
+    expect(
+      RoutingPolicyV2Schema.safeParse({
+        ...studio.policy,
+        writes: { ...studio.policy.writes, single_writer_per_worktree: false },
+      }).success,
+    ).toBe(false);
+
+    const next = structuredClone(studio.policy);
+    const review = next.roles.review.N1;
+    if (!review) throw new Error('Migrated review row missing');
+    const codex = review.prefer;
+    const claude = review.alternatives.find((choice) => choice.provider === 'claude');
+    if (!codex || !claude) throw new Error('Migrated candidates missing');
+    next.roles.review.N1 = { prefer: claude, alternatives: [codex] };
+    await expect(service.applyStudio(project.id, next, 1)).rejects.toMatchObject({
+      code: 'ROUTING_VERSION_CHANGED',
+    });
+    await expect(service.applyStudio(project.id, next, 2)).resolves.toMatchObject({
+      policyVersion: 3,
+    });
+    await expect(
+      service.apply(project.id, parseRoutingYaml(DEFAULT_POLICY_YAML)),
+    ).rejects.toMatchObject({ code: 'ROUTING_VERSION_CHANGED' });
+    expect(readFileSync(backupPath)).toEqual(original);
+    const configured = repos.projects.getById(project.id);
+    if (!configured) throw new Error('Project missing');
+    const context = {
+      project: configured,
+      policy: service.readPolicy(project.id),
+      capabilities: [],
+      quota: [],
+    };
+    const request = { taskClass: 'N1', access: 'read_only', scope: 'localized' } as const;
+    expect(decideRoute(context, { ...request, role: 'review' })).toMatchObject({
+      accepted: false,
+      target: { target: { provider: 'claude' } },
+      alternatives: [{ target: { provider: 'codex' } }],
+    });
+    expect(decideRoute(context, { ...request, role: 'implementation' })).toMatchObject({
+      target: { target: { provider: 'codex' } },
+    });
+    const externalYaml = `# changed elsewhere\n${readFileSync(policyPath, 'utf8')}`;
+    writeFileSync(policyPath, externalYaml, 'utf8');
+    await expect(service.applyStudio(project.id, next, 3)).rejects.toMatchObject({
+      code: 'WRITE_FAILED',
+    });
+    expect(readFileSync(policyPath, 'utf8')).toBe(externalYaml);
+    expect(service.history(project.id).at(-1)?.policyVersion).toBe(3);
+  });
+
+  it('refuses to import an unsafe policy found on disk when opening the Studio', async () => {
+    const projectRoot = makeTempDir('hs-routing-unsafe-');
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const { repos } = initializeCoreDatabase(db);
+    const project = repos.projects.add({ rootPath: projectRoot });
+    const hsDir = join(projectRoot, '.harness-studio');
+    mkdirSync(hsDir);
+    const original = DEFAULT_POLICY_YAML.replaceAll('claude-opus-5-5', 'claude-fable-5-2');
+    writeFileSync(join(hsDir, 'routing.yaml'), original);
+    const service = new RoutingService({ projectsRepo: repos.projects });
+    await expect(service.getStudio(project.id)).rejects.toMatchObject({ code: 'fable_on_pro' });
+    expect(service.history(project.id)).toEqual([]);
+    expect(existsSync(join(hsDir, 'routing.v1.bak.yaml'))).toBe(false);
+    expect(readFileSync(join(hsDir, 'routing.yaml'), 'utf8')).toBe(original);
+  });
+
+  it('restores both routing files when a v2 metadata transaction fails', async () => {
+    const projectRoot = makeTempDir('hs-routing-transaction-');
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const { repos } = initializeCoreDatabase(db);
+    const project = repos.projects.add({ rootPath: projectRoot });
+    const service = new RoutingService({ projectsRepo: repos.projects });
+    const { policy, policyVersion } = await service.getStudio(project.id);
+    vi.spyOn(repos.projects, 'setAllowedProviders').mockImplementationOnce(() => {
+      throw new Error('simulated metadata write failure');
+    });
+    await expect(service.applyStudio(project.id, policy, policyVersion)).rejects.toThrow(
+      'simulated metadata write failure',
+    );
+    expect(service.history(project.id)).toEqual([]);
+    const hsDir = join(projectRoot, '.harness-studio');
+    expect(readdirSync(hsDir)).toEqual([]);
+    await expect(service.applyStudio(project.id, policy, policyVersion)).resolves.toMatchObject({
+      policyVersion: 1,
+    });
+  });
+
   it('serializes two concurrent apply() calls on the same project into versions 1 and 2 with zero .tmp leftovers', async () => {
     const repoDir = await initTempGitRepo(makeTempDir('hs-routing-concurrent-'));
     const db = openDatabase(':memory:');
@@ -230,7 +349,7 @@ describe('packages/core/routing/service', () => {
 
     const latest = await service.get(project.id);
     expect(latest.policyVersion).toBe(2);
-    expect(latest.policy.classes.N1.codex?.model).toBe('gpt-6-luna');
+    expect(latest.policy).toMatchObject({ classes: { N1: { codex: { model: 'gpt-6-luna' } } } });
   });
 
   it('exposes routing.get, routing.apply (broadcasting policy.updated), and scripts.run routing.apply over JSON-RPC', async () => {

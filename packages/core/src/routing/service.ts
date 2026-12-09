@@ -2,18 +2,26 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   DEFAULT_POLICY_YAML,
+  migrateRoutingPolicy,
   type PlanId,
   PROVIDER_IDS,
   type ProviderId,
+  ROUTING_CLASSES,
+  ROUTING_ROLES,
   type RouteTarget,
   type RoutingPolicy,
+  type RoutingPolicyV2,
+  RoutingPolicyV2Schema,
 } from '@hs/protocol';
 import {
   ACTIVE_ROUTING_MD_FILENAME,
   applyRoutingFiles,
+  applyRoutingFilesV2,
   HARNESS_STUDIO_DIR_NAME,
   isSplitRouteTarget,
   parseRoutingYaml,
+  parseStoredRoutingYaml,
+  ROUTING_YAML_FILENAME,
   RoutingApplyError,
   renderActiveRoutingMd,
   validateRoutingPolicy,
@@ -45,6 +53,7 @@ export interface RoutingViolation {
 export type RoutingServiceErrorCode =
   | 'PROJECT_NOT_FOUND'
   | 'INVALID_ROUTING_POLICY'
+  | 'ROUTING_VERSION_CHANGED'
   | 'PATH_ESCAPES'
   | 'WRITE_FAILED'
   | BillingGuardReason;
@@ -88,7 +97,7 @@ export interface EvaluatePolicyCoverageOptions {
  * is targeted.
  */
 export function evaluateRoutingPolicyCoverage(
-  policy: RoutingPolicy,
+  policy: RoutingPolicy | RoutingPolicyV2,
   options: EvaluatePolicyCoverageOptions = {},
 ): PolicyCoverageEvaluation {
   const violations: RoutingViolation[] = [];
@@ -153,25 +162,42 @@ export function evaluateRoutingPolicyCoverage(
     model: policy.orchestrator.model,
   });
 
-  // 2. Validate every class cell in deterministic order.
-  for (const classKey of POLICY_CLASS_KEYS) {
-    const row = policy.classes[classKey];
-    if (!row) {
-      continue;
+  if (policy.version === 2) {
+    for (const role of ROUTING_ROLES) {
+      for (const taskClass of ROUTING_CLASSES) {
+        const cell = policy.roles[role][taskClass];
+        for (const choice of [cell?.prefer, ...(cell?.alternatives ?? [])]) {
+          if (!choice) continue;
+          const { provider, target } = choice;
+          const slot = `${role}.${taskClass}`;
+          if (isSplitRouteTarget(target)) {
+            evaluateTarget(slot, 'localized', provider, target.localized);
+            evaluateTarget(slot, 'cross_module', provider, target.cross_module);
+          } else {
+            evaluateTarget(slot, 'primary', provider, target);
+          }
+        }
+      }
     }
-    for (const provider of PROVIDER_IDS) {
-      const entry = row[provider];
-      if (!entry) {
+  } else
+    for (const classKey of POLICY_CLASS_KEYS) {
+      const row = policy.classes[classKey];
+      if (!row) {
         continue;
       }
-      if (isSplitRouteTarget(entry)) {
-        evaluateTarget(classKey, 'localized', provider, entry.localized);
-        evaluateTarget(classKey, 'cross_module', provider, entry.cross_module);
-      } else {
-        evaluateTarget(classKey, 'primary', provider, entry);
+      for (const provider of PROVIDER_IDS) {
+        const entry = row[provider];
+        if (!entry) {
+          continue;
+        }
+        if (isSplitRouteTarget(entry)) {
+          evaluateTarget(classKey, 'localized', provider, entry.localized);
+          evaluateTarget(classKey, 'cross_module', provider, entry.cross_module);
+        } else {
+          evaluateTarget(classKey, 'primary', provider, entry);
+        }
       }
     }
-  }
 
   return {
     ok: violations.length === 0,
@@ -182,13 +208,17 @@ export function evaluateRoutingPolicyCoverage(
 
 export interface RoutingGetResult {
   policyVersion: number;
-  policy: RoutingPolicy;
+  policy: RoutingPolicy | RoutingPolicyV2;
   activeRoutingMd: string | null;
 }
 
 export interface RoutingApplyResult {
   policyVersion: number;
   activeRoutingMd: string;
+}
+
+export interface RoutingStudioResult extends Omit<RoutingGetResult, 'policy'> {
+  policy: RoutingPolicyV2;
 }
 
 export interface RoutingServiceDeps {
@@ -198,10 +228,13 @@ export interface RoutingServiceDeps {
   onPolicyUpdated?: (payload: { projectId: string; policyVersion: number }) => void;
 }
 
-async function readActiveRoutingMdIfSafe(projectRoot: string): Promise<string | null> {
+async function readRoutingFileIfSafe(
+  projectRoot: string,
+  filename: string,
+): Promise<string | null> {
   try {
     const canonicalRoot = await canonicalizeRepoPath(projectRoot);
-    const mdPath = join(canonicalRoot, HARNESS_STUDIO_DIR_NAME, ACTIVE_ROUTING_MD_FILENAME);
+    const mdPath = join(canonicalRoot, HARNESS_STUDIO_DIR_NAME, filename);
     const stat = await lstat(mdPath);
     if (stat.isSymbolicLink() || !stat.isFile()) {
       return null;
@@ -266,9 +299,124 @@ export class RoutingService {
   }
 
   /** Reads the local policy without loading generated Markdown or touching the project tree. */
-  readPolicy(projectId: string): RoutingPolicy {
+  readPolicy(projectId: string): RoutingPolicyV2 {
     const latest = this.routingPoliciesRepo.getLatest(projectId);
-    return parseRoutingYaml(latest?.yaml ?? DEFAULT_POLICY_YAML);
+    return migrateRoutingPolicy(parseStoredRoutingYaml(latest?.yaml ?? DEFAULT_POLICY_YAML));
+  }
+
+  history(projectId: string) {
+    this.requireProject(projectId);
+    return this.routingPoliciesRepo
+      .listByProject(projectId)
+      .map(({ policyVersion, appliedAt, yamlSha256 }) => ({
+        policyVersion,
+        appliedAt,
+        yamlSha256,
+      }));
+  }
+
+  version(projectId: string, policyVersion: number) {
+    this.requireProject(projectId);
+    const version = this.routingPoliciesRepo.getVersion(projectId, policyVersion);
+    return version ? { yaml: version.yaml } : null;
+  }
+
+  async getStudio(projectId: string): Promise<RoutingStudioResult> {
+    return this.withProjectLock(projectId, async () => {
+      const project = this.requireProject(projectId);
+      const latest = this.routingPoliciesRepo.getLatest(projectId);
+      const yaml =
+        latest?.yaml ?? (await readRoutingFileIfSafe(project.rootPath, ROUTING_YAML_FILENAME));
+      const stored = parseStoredRoutingYaml(yaml ?? DEFAULT_POLICY_YAML);
+      const policy = migrateRoutingPolicy(stored);
+      if (yaml === null) return { policyVersion: 0, policy, activeRoutingMd: null };
+      if (latest && stored.version === 2) {
+        return {
+          policyVersion: latest.policyVersion,
+          policy,
+          activeRoutingMd: await readRoutingFileIfSafe(
+            project.rootPath,
+            ACTIVE_ROUTING_MD_FILENAME,
+          ),
+        };
+      }
+      const result = await this.saveStudio(project, policy, latest?.policyVersion ?? 0, yaml);
+      return { ...result, policy };
+    });
+  }
+
+  async applyStudio(
+    projectId: string,
+    rawPolicy: RoutingPolicyV2,
+    baseVersion: number,
+  ): Promise<RoutingApplyResult> {
+    return this.withProjectLock(projectId, async () => {
+      const project = this.requireProject(projectId);
+      const latest = this.routingPoliciesRepo.getLatest(projectId);
+      if ((latest?.policyVersion ?? 0) !== baseVersion) {
+        throw new RoutingServiceError(
+          'ROUTING_VERSION_CHANGED',
+          'The project policy changed while it was being edited',
+        );
+      }
+      const policy = RoutingPolicyV2Schema.parse(rawPolicy);
+      return this.saveStudio(project, policy, baseVersion, latest?.yaml ?? null);
+    });
+  }
+
+  private throwCoverageError(coverage: PolicyCoverageEvaluation): never {
+    const primary = coverage.violations[0];
+    const reason = primary?.reason ?? 'coverage_unknown';
+    throw new RoutingServiceError(
+      reason,
+      primary?.message ?? 'Routing policy failed billing coverage check',
+      {
+        reason,
+        violations: coverage.violations,
+      },
+    );
+  }
+
+  private async saveStudio(
+    project: ReturnType<RoutingService['requireProject']>,
+    policy: RoutingPolicyV2,
+    baseVersion: number,
+    expectedYaml: string | null,
+  ) {
+    const coverage = evaluateRoutingPolicyCoverage(policy, { projectRoot: project.rootPath });
+    if (!coverage.ok) this.throwCoverageError(coverage);
+    try {
+      const providers = PROVIDER_IDS.filter(
+        (provider) => (policy.allowed[provider]?.length ?? 0) > 0,
+      );
+      let appliedVersion = 0;
+      const files = await applyRoutingFilesV2({
+        projectRoot: project.rootPath,
+        policy,
+        version: baseVersion + 1,
+        expectedYaml,
+        commit: (result) => {
+          if (
+            this.requireProject(project.id).rootPath !== project.rootPath ||
+            (this.routingPoliciesRepo.getLatest(project.id)?.policyVersion ?? 0) !== baseVersion
+          ) {
+            throw new RoutingServiceError(
+              'ROUTING_VERSION_CHANGED',
+              'The project or policy changed during apply',
+            );
+          }
+          appliedVersion = this.persistPolicy(project.id, result, providers).policyVersion;
+        },
+      });
+      this.onPolicyUpdated?.({ projectId: project.id, policyVersion: appliedVersion });
+      return { policyVersion: appliedVersion, activeRoutingMd: files.activeRoutingMd };
+    } catch (err) {
+      if (err instanceof RoutingApplyError) {
+        const code = err.code === 'COVERAGE_BLOCKED' ? 'WRITE_FAILED' : err.code;
+        throw new RoutingServiceError(code, err.message);
+      }
+      throw err;
+    }
   }
 
   /**
@@ -287,9 +435,11 @@ export class RoutingService {
       };
     }
 
-    const policy = parseRoutingYaml(latest.yaml);
-    const onDiskMd = await readActiveRoutingMdIfSafe(project.rootPath);
-    const activeRoutingMd = onDiskMd ?? renderActiveRoutingMd(policy, latest.policyVersion);
+    const policy = parseStoredRoutingYaml(latest.yaml);
+    const onDiskMd = await readRoutingFileIfSafe(project.rootPath, ACTIVE_ROUTING_MD_FILENAME);
+    const activeRoutingMd =
+      onDiskMd ??
+      (policy.version === 1 ? renderActiveRoutingMd(policy, latest.policyVersion) : null);
 
     return {
       policyVersion: latest.policyVersion,
@@ -321,6 +471,12 @@ export class RoutingService {
       }
 
       const latest = this.routingPoliciesRepo.getLatest(project.id);
+      if (latest && parseStoredRoutingYaml(latest.yaml).version === 2) {
+        throw new RoutingServiceError(
+          'ROUTING_VERSION_CHANGED',
+          'The project uses schema v2. Apply edits in Routing Studio.',
+        );
+      }
       const nextVersion = (latest?.policyVersion ?? 0) + 1;
 
       let applied: Awaited<ReturnType<typeof applyRoutingFiles>>;
@@ -334,16 +490,7 @@ export class RoutingService {
               projectRoot: project.rootPath,
             });
             if (!evaluation.ok) {
-              const primary = evaluation.violations[0];
-              const reason: BillingGuardReason = primary?.reason ?? 'coverage_unknown';
-              throw new RoutingServiceError(
-                reason,
-                primary?.message ?? 'Routing policy failed billing coverage check',
-                {
-                  reason,
-                  violations: evaluation.violations,
-                },
-              );
+              this.throwCoverageError(evaluation);
             }
           },
         });
@@ -363,31 +510,37 @@ export class RoutingService {
         throw err;
       }
 
-      const record = this.routingPoliciesRepo.append({
-        projectId: project.id,
+      const result = this.persistPolicy(project.id, applied, validatedPolicy.allowed_providers);
+      this.onPolicyUpdated?.({ projectId: project.id, policyVersion: result.policyVersion });
+      return result;
+    });
+  }
+
+  private persistPolicy(
+    projectId: string,
+    applied: { routingYaml: string; yamlSha256: string; activeRoutingMd: string },
+    providers: readonly ProviderId[],
+  ): RoutingApplyResult {
+    const record = this.projectsRepo.commitRoutingPolicy(
+      {
+        projectId,
         yaml: applied.routingYaml,
         yamlSha256: applied.yamlSha256,
-      });
-
-      this.projectsRepo.setAllowedProviders(project.id, validatedPolicy.allowed_providers);
-
-      if (this.settingsRepo) {
-        this.settingsRepo.set(`${ROUTING_POLICY_SETTING_PREFIX}${project.id}`, {
-          policyVersion: record.policyVersion,
-          yamlSha256: record.yamlSha256,
-          appliedAt: record.appliedAt,
+      },
+      providers,
+      (next) => {
+        this.settingsRepo?.set(`${ROUTING_POLICY_SETTING_PREFIX}${projectId}`, {
+          policyVersion: next.policyVersion,
+          yamlSha256: next.yamlSha256,
+          appliedAt: next.appliedAt,
         });
-      }
+      },
+      this.routingPoliciesRepo,
+    );
 
-      this.onPolicyUpdated?.({
-        projectId: project.id,
-        policyVersion: record.policyVersion,
-      });
-
-      return {
-        policyVersion: record.policyVersion,
-        activeRoutingMd: applied.activeRoutingMd,
-      };
-    });
+    return {
+      policyVersion: record.policyVersion,
+      activeRoutingMd: applied.activeRoutingMd,
+    };
   }
 }

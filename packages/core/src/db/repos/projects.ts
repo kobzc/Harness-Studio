@@ -308,4 +308,18 @@ export class ProjectsRepo {
   appendRoutingPolicy(input: AppendRoutingPolicyInput): RoutingPolicyRecord {
     return this.routingPolicies.append(input);
   }
+
+  commitRoutingPolicy(
+    input: AppendRoutingPolicyInput,
+    providers: readonly ProviderId[],
+    afterAppend: (record: RoutingPolicyRecord) => void,
+    policies = this.routingPolicies,
+  ): RoutingPolicyRecord {
+    return this.handle.transaction(() => {
+      const record = policies.append(input);
+      this.setAllowedProviders(input.projectId, providers);
+      afterAppend(record);
+      return record;
+    });
+  }
 }

@@ -1,4 +1,10 @@
-import type { ProviderId, RouteTarget, RoutingPolicy, SplitRouteTarget } from '@hs/protocol';
+import type {
+  ProviderId,
+  RouteTarget,
+  RoutingPolicy,
+  RoutingPolicyV2,
+  SplitRouteTarget,
+} from '@hs/protocol';
 import yaml from 'yaml';
 
 export const MAX_ACTIVE_ROUTING_CHARS = 1200;
@@ -178,7 +184,7 @@ export function renderActiveRoutingMd(policy: RoutingPolicy, version: number): s
 /**
  * Serializes a validated `RoutingPolicy` into canonical YAML for `.harness-studio/routing.yaml`.
  */
-export function serializeRoutingYaml(policy: RoutingPolicy): string {
+export function serializeRoutingYaml(policy: RoutingPolicy | RoutingPolicyV2): string {
   const header =
     '# .harness-studio/routing.yaml — managed by routing.apply (0 tokens; policy_version stored in SQLite)\n';
   return `${header}${yaml.stringify(policy, { lineWidth: 120 })}`;

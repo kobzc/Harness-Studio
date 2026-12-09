@@ -1,6 +1,11 @@
 import type { z } from 'zod';
 import type { Capability, CapabilityKey } from './capability.js';
-import type { DispatchOption, DispatchPreview, DispatchPreviewSchema } from './dispatch.js';
+import type {
+  DispatchOption,
+  DispatchPreview,
+  DispatchPreviewSchema,
+  RoutingSimulationSchema,
+} from './dispatch.js';
 import type { HarnessEvent } from './events.js';
 import type { ProviderId, RuntimeId, TaskClass } from './ids.js';
 import type {
@@ -15,6 +20,7 @@ import type {
 } from './insights.js';
 import type { QuotaWindow } from './quota.js';
 import type { RoutingPolicy } from './routing.js';
+import type { RoutingPolicyV2 } from './routing-v2.js';
 import type { SessionSummary } from './sessions.js';
 import type { AppLocale } from './settings.js';
 
@@ -298,11 +304,32 @@ export interface RpcMethods {
   };
   'routing.get': {
     params: { projectId: string };
-    result: { policyVersion: number; policy: RoutingPolicy; activeRoutingMd: string | null };
+    result: {
+      policyVersion: number;
+      policy: RoutingPolicy | RoutingPolicyV2;
+      activeRoutingMd: string | null;
+    };
   };
   'routing.apply': {
     params: { projectId: string; policy: RoutingPolicy };
     result: { policyVersion: number; activeRoutingMd: string };
+  };
+  'routing.studio.get': {
+    params: { projectId: string };
+    result: { policyVersion: number; policy: RoutingPolicyV2; activeRoutingMd: string | null };
+  };
+  'routing.studio.apply': {
+    params: { projectId: string; baseVersion: number; policy: RoutingPolicyV2 };
+    result: { policyVersion: number; activeRoutingMd: string };
+  };
+  'routing.history': {
+    params: { projectId: string };
+    result: Array<{ policyVersion: number; appliedAt: string; yamlSha256: string }>;
+  };
+  'routing.simulate': { params: z.input<typeof RoutingSimulationSchema>; result: DispatchPreview };
+  'routing.version': {
+    params: { projectId: string; policyVersion: number };
+    result: { yaml: string } | null;
   };
   'chat.ask': {
     /** `locale` selects the answer language; absent means `en`. */

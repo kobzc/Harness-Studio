@@ -1,20 +1,24 @@
-import type {
-  CapabilityRow,
-  DispatchOption,
-  DispatchPreview,
-  DispatchTarget,
-  Project,
-  ProviderId,
-  QuotaWindow,
-  RouteTarget,
-  RoutingPolicy,
-  TaskClass,
+import {
+  type CapabilityRow,
+  type DispatchOption,
+  type DispatchPreview,
+  type DispatchTarget,
+  type Project,
+  type ProviderId,
+  type QuotaWindow,
+  ROUTING_CLASSES,
+  ROUTING_ROLES,
+  type RouteTarget,
+  type RoutingPolicyV2,
+  type RoutingRole,
+  type RoutingScenario,
+  type TaskClass,
 } from '@hs/protocol';
 import { checkCoverage } from '../billing/guard.js';
 
 export interface RouteContext {
   project: Project;
-  policy: RoutingPolicy;
+  policy: RoutingPolicyV2;
   capabilities: readonly CapabilityRow[];
   quota: readonly QuotaWindow[];
 }
@@ -24,17 +28,19 @@ interface Candidate extends RouteTarget {
 }
 
 function candidatesForClass(
-  policy: RoutingPolicy,
+  policy: RoutingPolicyV2,
+  role: RoutingRole,
   taskClass: TaskClass,
   scope: 'localized' | 'cross_module',
 ): Candidate[] {
   if (taskClass === 'N0') return [];
-  const row = policy.classes[taskClass] ?? policy.classes.N1;
-  const order = new Set([...policy.preference, ...policy.allowed_providers]);
-  return Array.from(order).flatMap((provider) => {
-    const cell = row[provider];
-    if (cell === undefined) return [];
-    const target = 'localized' in cell ? cell[scope] : cell;
+  const row =
+    policy.roles[role][taskClass] ?? (taskClass === 'N1+' ? policy.roles[role].N1 : undefined);
+  if (!row) return [];
+  return [row.prefer, ...row.alternatives].flatMap((choice) => {
+    if (!choice) return [];
+    const { provider } = choice;
+    const target = 'localized' in choice.target ? choice.target[scope] : choice.target;
     return [{ provider, ...target }];
   });
 }
@@ -55,10 +61,13 @@ function isSameChoice(a: DispatchTarget, b: DispatchTarget): boolean {
   );
 }
 
-function projectAllows(context: RouteContext, provider: ProviderId): boolean {
+function projectAllows(
+  context: RouteContext,
+  { provider, model }: Pick<DispatchTarget, 'provider' | 'model'>,
+): boolean {
   return (
     context.project.allowedProviders.includes(provider) &&
-    context.policy.allowed_providers.includes(provider)
+    context.policy.allowed[provider]?.includes(model) === true
   );
 }
 
@@ -69,19 +78,20 @@ function inspectTarget(
   access: 'read_only' | 'write',
 ): DispatchOption {
   const { provider, model, speed, serviceTier } = target;
-  const isRelevant = (row: CapabilityRow) =>
-    row.providerId === provider &&
-    (row.name === 'modelSelection' || (row.name === 'reasoningEffort' && target.effort !== null));
-  const rows = context.capabilities.filter(isRelevant);
-  if (
-    rows.length > 0 &&
-    rows.every((row) => row.state === 'temporarily_unavailable' || row.state === 'unsupported')
-  ) {
-    return { target, availability: 'blocked', reason: 'runtime_unavailable' };
-  }
-  if (!candidate || !projectAllows(context, provider)) {
+  if (!candidate || !projectAllows(context, target)) {
     return { target, availability: 'blocked', reason: 'target_not_allowed' };
   }
+  const keys = target.effort === null ? ['modelSelection'] : ['modelSelection', 'reasoningEffort'];
+  const unavailable = keys.some((key) => {
+    const rows = context.capabilities.filter(
+      (row) => row.providerId === provider && row.name === key,
+    );
+    return (
+      rows.length > 0 &&
+      rows.every((row) => row.state === 'temporarily_unavailable' || row.state === 'unsupported')
+    );
+  });
+  if (unavailable) return { target, availability: 'blocked', reason: 'runtime_unavailable' };
   if (access === 'write') {
     return { target, availability: 'blocked', reason: 'write_requires_isolation' };
   }
@@ -108,17 +118,6 @@ function inspectTarget(
   );
   if (exclusion) return { target, availability: 'blocked', reason: 'billing_blocked' };
   if (
-    context.quota.some(
-      (window) =>
-        window.providerId === provider &&
-        window.state === 'observed' &&
-        window.bucket === 'general' &&
-        (window.remainingFraction === 0 || window.usedPct === 100),
-    )
-  ) {
-    return { target, availability: 'warn', reason: 'quota_exhausted' };
-  }
-  if (
     confirmation ||
     guard.warnings.some((warning) => warning.code === 'codex_default_priority_model')
   ) {
@@ -128,17 +127,41 @@ function inspectTarget(
     return { target, availability: 'confirm', reason: 'route_requires_confirmation' };
   if (candidate.requires_justification)
     return { target, availability: 'confirm', reason: 'route_requires_justification' };
+  const observed = context.quota.filter(
+    (window) =>
+      window.providerId === provider && window.state === 'observed' && window.bucket === 'general',
+  );
+  const remaining = Math.min(
+    ...observed.map((window) =>
+      window.remainingFraction !== null
+        ? window.remainingFraction * 100
+        : 100 - (window.usedPct ?? 0),
+    ),
+  );
+  if (remaining === 0) return { target, availability: 'warn', reason: 'quota_exhausted' };
+  if (remaining < context.policy.budget.quota_floor_pct)
+    return { target, availability: 'warn', reason: 'quota_floor' };
   return { target, availability: 'unverified', reason: 'coverage_unverified' };
 }
 
 function allCandidates(context: RouteContext): Candidate[] {
-  const classes = ['N1', 'N1+', 'N2', 'N2+', 'N3', 'N3+', 'EXC'] as const;
   const unique = new Map<string, Candidate>();
-  for (const taskClass of classes) {
-    for (const scope of ['localized', 'cross_module'] as const) {
-      for (const candidate of candidatesForClass(context.policy, taskClass, scope)) {
-        const key = JSON.stringify(asTarget(candidate));
-        if (!unique.has(key)) unique.set(key, candidate);
+  for (const role of ROUTING_ROLES) {
+    for (const taskClass of ROUTING_CLASSES) {
+      for (const scope of ['localized', 'cross_module'] as const) {
+        for (const candidate of candidatesForClass(context.policy, role, taskClass, scope)) {
+          const key = JSON.stringify(asTarget(candidate));
+          const previous = unique.get(key);
+          unique.set(key, {
+            ...candidate,
+            requires_confirmation: Boolean(
+              candidate.requires_confirmation || previous?.requires_confirmation,
+            ),
+            requires_justification: Boolean(
+              candidate.requires_justification || previous?.requires_justification,
+            ),
+          });
+        }
       }
     }
   }
@@ -147,7 +170,7 @@ function allCandidates(context: RouteContext): Candidate[] {
 
 export function listDispatchOptions(context: RouteContext): DispatchOption[] {
   return allCandidates(context)
-    .filter((candidate) => projectAllows(context, candidate.provider))
+    .filter((candidate) => projectAllows(context, candidate))
     .map((candidate) => inspectTarget(context, asTarget(candidate), candidate, 'read_only'));
 }
 
@@ -156,14 +179,56 @@ export function decideRoute(
   context: RouteContext,
   request: {
     taskClass: TaskClass;
+    role: RoutingRole;
     target?: DispatchTarget;
     access: 'read_only' | 'write';
     scope: 'localized' | 'cross_module';
+    scenario?: RoutingScenario;
   },
 ): DispatchPreview {
-  const candidates = candidatesForClass(context.policy, request.taskClass, request.scope).filter(
-    (candidate) => projectAllows(context, candidate.provider),
-  );
+  const { scenario } = request;
+  const { budget, review } = context.policy;
+  if (
+    scenario &&
+    (scenario.concurrentSessions >= budget.max_concurrent_sessions ||
+      scenario.depth > budget.max_depth ||
+      scenario.delegations >= budget.max_delegations_per_task)
+  ) {
+    return { accepted: false, target: null, reason: 'budget_exceeded', alternatives: [] };
+  }
+  if (request.role === 'review' && scenario?.independentReview === false) {
+    return {
+      accepted: false,
+      target: null,
+      reason: 'review_requires_independence',
+      alternatives: [],
+    };
+  }
+  let candidates = candidatesForClass(
+    context.policy,
+    request.role,
+    request.taskClass,
+    request.scope,
+  ).filter((candidate) => projectAllows(context, candidate));
+  if (request.role === 'review' && scenario?.implementationProvider && candidates.length > 0) {
+    const primary = scenario.implementationProvider;
+    const independentProviders = candidates.filter((candidate) => candidate.provider !== primary);
+    if (review.different_provider === 'required' && independentProviders.length === 0) {
+      return {
+        accepted: false,
+        target: null,
+        reason: 'review_requires_different_provider',
+        alternatives: [],
+      };
+    }
+    candidates =
+      review.different_provider === 'required'
+        ? independentProviders
+        : [
+            ...independentProviders,
+            ...candidates.filter((candidate) => candidate.provider === primary),
+          ];
+  }
   const options = candidates.map((candidate) =>
     inspectTarget(context, asTarget(candidate), candidate, request.access),
   );

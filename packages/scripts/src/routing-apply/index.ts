@@ -1,7 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { type RoutingPolicy, RoutingPolicySchema } from '@hs/protocol';
+import {
+  type RoutingPolicy,
+  RoutingPolicySchema,
+  type RoutingPolicyV2,
+  RoutingPolicyV2Schema,
+} from '@hs/protocol';
 import yaml from 'yaml';
 import { canonicalizePath, isPathInsideRepo } from '../verify-bundle/config.js';
 import {
@@ -19,6 +24,7 @@ export {
 
 export const HARNESS_STUDIO_DIR_NAME = '.harness-studio';
 export const ROUTING_YAML_FILENAME = 'routing.yaml';
+export const ROUTING_V1_BACKUP_FILENAME = 'routing.v1.bak.yaml';
 export const ACTIVE_ROUTING_MD_FILENAME = 'active-routing.md';
 
 export type RoutingApplyErrorCode =
@@ -86,16 +92,24 @@ export function validateRoutingPolicy(input: unknown): RoutingPolicy {
  * Throws `RoutingApplyError('INVALID_ROUTING_POLICY', ...)` before any disk I/O.
  */
 export function parseRoutingYaml(yamlText: string): RoutingPolicy {
-  let decoded: unknown;
+  return validateRoutingPolicy(decodeRoutingYaml(yamlText));
+}
+
+function decodeRoutingYaml(yamlText: string): unknown {
   try {
-    decoded = yaml.parse(yamlText);
+    return yaml.parse(yamlText);
   } catch (err) {
     throw new RoutingApplyError(
       'INVALID_ROUTING_POLICY',
       `Malformed routing YAML: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  return validateRoutingPolicy(decoded);
+}
+
+export function parseStoredRoutingYaml(yamlText: string): RoutingPolicy | RoutingPolicyV2 {
+  const decoded = decodeRoutingYaml(yamlText);
+  if (!isPlainObject(decoded) || decoded.version !== 2) return validateRoutingPolicy(decoded);
+  return RoutingPolicyV2Schema.parse(decoded);
 }
 
 export interface ApplyRoutingFilesOptions {
@@ -108,9 +122,9 @@ export interface ApplyRoutingFilesOptions {
   beforeRename?: (targetRelPath: string, tmpPath: string) => void | Promise<void>;
 }
 
-export interface ApplyRoutingFilesResult {
+export interface ApplyRoutingFilesResult<Policy = RoutingPolicy> {
   policyVersion: number;
-  policy: RoutingPolicy;
+  policy: Policy;
   routingYaml: string;
   yamlSha256: string;
   activeRoutingMd: string;
@@ -154,11 +168,12 @@ async function stageTempFile(
   dir: string,
   targetName: string,
   content: string | Buffer,
+  mode?: number,
 ): Promise<string> {
   const nonce = randomBytes(8).toString('hex');
   const tmpName = `.${targetName}.${process.pid}.${nonce}.tmp`;
   const tmpPath = join(dir, tmpName);
-  const handle = await open(tmpPath, 'wx');
+  const handle = await open(tmpPath, 'wx', mode);
   let closed = false;
   try {
     if (typeof content === 'string') {
@@ -187,6 +202,39 @@ async function stageTempFile(
 export async function applyRoutingFiles(
   options: ApplyRoutingFilesOptions,
 ): Promise<ApplyRoutingFilesResult> {
+  const policy =
+    typeof options.policy === 'string'
+      ? parseRoutingYaml(options.policy)
+      : validateRoutingPolicy(options.policy);
+  await options.validateCoverage?.(policy);
+  return writeRoutingFiles(options, policy, renderActiveRoutingMd(policy, options.version));
+}
+
+export async function applyRoutingFilesV2(
+  options: Pick<ApplyRoutingFilesOptions, 'projectRoot' | 'version'> & {
+    policy: RoutingPolicyV2;
+    expectedYaml: string | null;
+    commit?: (files: ApplyRoutingFilesResult<RoutingPolicyV2>) => void;
+  },
+): Promise<ApplyRoutingFilesResult<RoutingPolicyV2>> {
+  const policy = RoutingPolicyV2Schema.parse(options.policy);
+  const markdown = [
+    `# Active Routing Policy (v${options.version})`,
+    '',
+    'The role matrix, alternatives, allowed models and budgets are in `.harness-studio/routing.yaml` (schema v2).',
+    'A separate review session, human approval, and an isolated worktree with one writer are mandatory.',
+    '',
+  ].join('\n');
+  return writeRoutingFiles(options, policy, markdown, options.expectedYaml, options.commit);
+}
+
+async function writeRoutingFiles<Policy extends RoutingPolicy | RoutingPolicyV2>(
+  options: Pick<ApplyRoutingFilesOptions, 'projectRoot' | 'version' | 'beforeRename'>,
+  policy: Policy,
+  activeRoutingMd: string,
+  expectedYaml?: string | null,
+  commit?: (files: ApplyRoutingFilesResult<Policy>) => void,
+): Promise<ApplyRoutingFilesResult<Policy>> {
   if (!Number.isInteger(options.version) || options.version < 1) {
     throw new RoutingApplyError(
       'INVALID_ROUTING_POLICY',
@@ -194,30 +242,20 @@ export async function applyRoutingFiles(
     );
   }
 
-  // 1. Validate schema BEFORE touching disk.
-  const validatedPolicy =
-    typeof options.policy === 'string'
-      ? parseRoutingYaml(options.policy)
-      : validateRoutingPolicy(options.policy);
-
-  // 2. Execute coverage hook BEFORE touching disk.
-  if (options.validateCoverage) {
-    await options.validateCoverage(validatedPolicy);
-  }
-
-  // 3. Deterministically render outputs in memory.
-  const activeRoutingMd = renderActiveRoutingMd(validatedPolicy, options.version);
   if (activeRoutingMd.length > MAX_ACTIVE_ROUTING_CHARS) {
     throw new RoutingApplyError(
       'WRITE_FAILED',
       `active-routing.md exceeded hard ${MAX_ACTIVE_ROUTING_CHARS}-character cap`,
     );
   }
-  const routingYaml = serializeRoutingYaml(validatedPolicy);
+  const routingYaml = serializeRoutingYaml(policy);
   const yamlSha256 = createHash('sha256').update(routingYaml, 'utf8').digest('hex');
 
   // 4. Canonicalize root & verify `.harness-studio/` cannot escape projectRoot via symlinks.
-  const canonicalRoot = await canonicalizePath(options.projectRoot);
+  const canonicalRoot =
+    policy.version === 2
+      ? await realpath(options.projectRoot)
+      : await canonicalizePath(options.projectRoot);
   const hsDir = resolve(canonicalRoot, HARNESS_STUDIO_DIR_NAME);
   if (!isPathInsideRepo(canonicalRoot, hsDir, false)) {
     throw new RoutingApplyError(
@@ -226,7 +264,7 @@ export async function applyRoutingFiles(
     );
   }
 
-  const hsDirStat = await assertNotSymlinkEscape(canonicalRoot, hsDir, HARNESS_STUDIO_DIR_NAME);
+  let hsDirStat = await assertNotSymlinkEscape(canonicalRoot, hsDir, HARNESS_STUDIO_DIR_NAME);
   if (hsDirStat !== null && !hsDirStat.isDirectory()) {
     throw new RoutingApplyError(
       'PATH_ESCAPES',
@@ -238,6 +276,9 @@ export async function applyRoutingFiles(
   const activeRoutingMdPath = join(hsDir, ACTIVE_ROUTING_MD_FILENAME);
 
   let priorYamlBytes: Buffer | null = null;
+  let priorMdBytes: Buffer | null = null;
+  let yamlMode: number | undefined;
+  let mdMode: number | undefined;
   if (hsDirStat !== null) {
     const yamlStat = await assertNotSymlinkEscape(
       canonicalRoot,
@@ -252,6 +293,13 @@ export async function applyRoutingFiles(
         );
       }
       priorYamlBytes = await readFile(routingYamlPath);
+      yamlMode = yamlStat.mode & 0o777;
+      if (
+        policy.version === 1 &&
+        parseStoredRoutingYaml(priorYamlBytes.toString('utf8')).version === 2
+      ) {
+        throw new RoutingApplyError('WRITE_FAILED', 'The project already uses routing schema v2');
+      }
     }
     const mdStat = await assertNotSymlinkEscape(
       canonicalRoot,
@@ -264,8 +312,12 @@ export async function applyRoutingFiles(
         `${ACTIVE_ROUTING_MD_FILENAME} is not a regular file`,
       );
     }
+    if (mdStat && policy.version === 2) {
+      priorMdBytes = await readFile(activeRoutingMdPath);
+      mdMode = mdStat.mode & 0o777;
+    }
   } else {
-    await mkdir(hsDir, { recursive: true });
+    await mkdir(hsDir, { recursive: policy.version === 1 });
     const realHsDir = await realpath(hsDir);
     if (!isPathInsideRepo(canonicalRoot, realHsDir, false)) {
       throw new RoutingApplyError(
@@ -273,18 +325,77 @@ export async function applyRoutingFiles(
         `${HARNESS_STUDIO_DIR_NAME} resolved outside project root after creation`,
       );
     }
+    hsDirStat = await assertNotSymlinkEscape(canonicalRoot, hsDir, HARNESS_STUDIO_DIR_NAME);
   }
+
+  const files = {
+    policyVersion: options.version,
+    policy,
+    routingYaml,
+    yamlSha256,
+    activeRoutingMd,
+    routingYamlPath,
+    activeRoutingMdPath,
+  };
+  const verifyDirectory = async () => {
+    const checked = await assertNotSymlinkEscape(canonicalRoot, hsDir, HARNESS_STUDIO_DIR_NAME);
+    if (
+      !checked?.isDirectory() ||
+      checked.dev !== hsDirStat?.dev ||
+      checked.ino !== hsDirStat.ino
+    ) {
+      throw new RoutingApplyError('PATH_ESCAPES', 'Routing directory identity changed');
+    }
+  };
 
   // 5. Stage both temp files with fsync, then rename atomically.
   // If the second rename fails after routing.yaml succeeded, roll back routing.yaml best-effort
   // and always clean up all un-renamed .tmp files in finally.
   const pendingTemps = new Set<string>();
   let yamlRenamed = false;
+  let mdRenamed = false;
   try {
-    const yamlTmpPath = await stageTempFile(hsDir, ROUTING_YAML_FILENAME, routingYaml);
+    const expected = typeof expectedYaml === 'string' ? Buffer.from(expectedYaml) : expectedYaml;
+    if (
+      expected !== undefined &&
+      (expected === null ? priorYamlBytes !== null : !priorYamlBytes?.equals(expected))
+    ) {
+      throw new RoutingApplyError(
+        'WRITE_FAILED',
+        'routing.yaml changed on disk since the policy was loaded',
+      );
+    }
+    if (policy.version === 2) {
+      await verifyDirectory();
+      const original = priorYamlBytes;
+      if (original !== null && parseStoredRoutingYaml(original.toString('utf8')).version === 1) {
+        const backupPath = join(hsDir, ROUTING_V1_BACKUP_FILENAME);
+        const state = await assertNotSymlinkEscape(
+          canonicalRoot,
+          backupPath,
+          ROUTING_V1_BACKUP_FILENAME,
+        );
+        if (state === null) {
+          const tmp = await stageTempFile(hsDir, ROUTING_V1_BACKUP_FILENAME, original, 0o600);
+          pendingTemps.add(tmp);
+          await link(tmp, backupPath);
+        } else if (!state.isFile() || !(await readFile(backupPath)).equals(original)) {
+          throw new RoutingApplyError(
+            'WRITE_FAILED',
+            'The routing v1 backup already exists with different content',
+          );
+        }
+      }
+    }
+    const yamlTmpPath = await stageTempFile(hsDir, ROUTING_YAML_FILENAME, routingYaml, yamlMode);
     pendingTemps.add(yamlTmpPath);
 
-    const mdTmpPath = await stageTempFile(hsDir, ACTIVE_ROUTING_MD_FILENAME, activeRoutingMd);
+    const mdTmpPath = await stageTempFile(
+      hsDir,
+      ACTIVE_ROUTING_MD_FILENAME,
+      activeRoutingMd,
+      mdMode,
+    );
     pendingTemps.add(mdTmpPath);
 
     if (options.beforeRename) {
@@ -292,6 +403,20 @@ export async function applyRoutingFiles(
         `${HARNESS_STUDIO_DIR_NAME}/${ROUTING_YAML_FILENAME}`,
         yamlTmpPath,
       );
+    }
+    if (expected !== undefined) {
+      await verifyDirectory();
+      const current = await assertNotSymlinkEscape(
+        canonicalRoot,
+        routingYamlPath,
+        ROUTING_YAML_FILENAME,
+      );
+      const unchanged =
+        expected === null
+          ? current === null
+          : current?.isFile() && (await readFile(routingYamlPath)).equals(expected);
+      if (!unchanged)
+        throw new RoutingApplyError('WRITE_FAILED', 'routing.yaml changed before commit');
     }
     await rename(yamlTmpPath, routingYamlPath);
     pendingTemps.delete(yamlTmpPath);
@@ -303,10 +428,49 @@ export async function applyRoutingFiles(
         mdTmpPath,
       );
     }
+    if (policy.version === 2) await verifyDirectory();
     await rename(mdTmpPath, activeRoutingMdPath);
     pendingTemps.delete(mdTmpPath);
+    mdRenamed = true;
+    commit?.(files);
   } catch (err) {
-    if (yamlRenamed) {
+    if (policy.version === 2) {
+      const restore = async (
+        path: string,
+        name: string,
+        written: string,
+        original: Buffer | null,
+        mode: number | undefined,
+      ) => {
+        await verifyDirectory();
+        const stat = await assertNotSymlinkEscape(canonicalRoot, path, name);
+        if (!stat?.isFile() || !(await readFile(path)).equals(Buffer.from(written))) return;
+        if (original === null) {
+          await rm(path);
+          return;
+        }
+        const tmp = await stageTempFile(hsDir, name, original, mode);
+        pendingTemps.add(tmp);
+        await rename(tmp, path);
+        pendingTemps.delete(tmp);
+      };
+      if (mdRenamed)
+        await restore(
+          activeRoutingMdPath,
+          ACTIVE_ROUTING_MD_FILENAME,
+          activeRoutingMd,
+          priorMdBytes,
+          mdMode,
+        ).catch(() => undefined);
+      if (yamlRenamed)
+        await restore(
+          routingYamlPath,
+          ROUTING_YAML_FILENAME,
+          routingYaml,
+          priorYamlBytes,
+          yamlMode,
+        ).catch(() => undefined);
+    } else if (yamlRenamed) {
       if (priorYamlBytes !== null) {
         try {
           const rollbackTmp = await stageTempFile(hsDir, ROUTING_YAML_FILENAME, priorYamlBytes);
@@ -327,13 +491,5 @@ export async function applyRoutingFiles(
     }
   }
 
-  return {
-    policyVersion: options.version,
-    policy: validatedPolicy,
-    routingYaml,
-    yamlSha256,
-    activeRoutingMd,
-    routingYamlPath,
-    activeRoutingMdPath,
-  };
+  return files;
 }

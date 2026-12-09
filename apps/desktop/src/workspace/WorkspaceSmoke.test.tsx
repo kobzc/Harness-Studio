@@ -1,3 +1,4 @@
+import { migrateRoutingPolicy } from '@hs/protocol';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -114,9 +115,9 @@ describe('Workspace smoke: every activity and tab kind, 3 locales, 6 theme x mod
           'sessions.list': () => [],
           'tasks.list': () => [],
           'spec.status': () => [],
-          'routing.get': () => ({
+          'routing.studio.get': () => ({
             policyVersion: 1,
-            policy: structuredClone(DEFAULT_ROUTING_POLICY),
+            policy: migrateRoutingPolicy(DEFAULT_ROUTING_POLICY),
             activeRoutingMd: '# Active Routing Policy (v1)\n',
           }),
           'git.status': () => [

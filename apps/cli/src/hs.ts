@@ -3,7 +3,12 @@ import { readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ACTIVE_PROJECT_SETTING_KEY } from '@hs/core';
-import { type ProviderId, ProviderIdSchema, type RoutingPolicy } from '@hs/protocol';
+import {
+  type ProviderId,
+  ProviderIdSchema,
+  type RoutingPolicy,
+  type RoutingPolicyV2,
+} from '@hs/protocol';
 import { parse as parseYaml } from 'yaml';
 import { CoreConnectionError, CoreRpcClient, CoreRpcError } from './client.js';
 
@@ -167,7 +172,7 @@ async function resolveProjectId(
   );
 }
 
-function loadPolicyFile(filePath: string): RoutingPolicy {
+function loadPolicyFile(filePath: string): RoutingPolicy | RoutingPolicyV2 {
   const resolvedPath = resolve(filePath);
   let raw: string;
   try {
@@ -189,7 +194,7 @@ function loadPolicyFile(filePath: string): RoutingPolicy {
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new CliUsageError(`Routing policy file ${resolvedPath} must contain a YAML/JSON object`);
   }
-  return parsed as RoutingPolicy;
+  return parsed as RoutingPolicy | RoutingPolicyV2;
 }
 
 function emitOutput(
@@ -450,7 +455,14 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       }
 
       const policy = loadPolicyFile(policyFilePath);
-      const result = await rpc.call('routing.apply', { projectId, policy });
+      const result =
+        policy.version === 2
+          ? await rpc.call('routing.studio.apply', {
+              projectId,
+              policy,
+              baseVersion: (await rpc.call('routing.get', { projectId })).policyVersion,
+            })
+          : await rpc.call('routing.apply', { projectId, policy });
       emitOutput(
         io,
         parsed.json,

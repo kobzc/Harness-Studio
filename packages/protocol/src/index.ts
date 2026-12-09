@@ -6,6 +6,7 @@ export * from './insights.js';
 export * from './model.js';
 export * from './quota.js';
 export * from './routing.js';
+export * from './routing-v2.js';
 export * from './rpc.js';
 export * from './sessions.js';
 export * from './settings.js';

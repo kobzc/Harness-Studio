@@ -8,10 +8,13 @@ import {
   type GeminiDockSettings,
   GeminiDockSettingsSchema,
   GeminiDockSplitPresetSchema,
+  PROVIDER_IDS,
   type ProviderId,
   ProviderIdSchema,
   type QuotaWindow,
   RoutingPolicySchema,
+  RoutingPolicyV2Schema,
+  RoutingSimulationSchema,
   RPC_ERROR_CODES,
   type RpcNotificationName,
   type RpcNotifications,
@@ -1065,6 +1068,73 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       } catch (err) {
         rethrowRoutingRpcError(err);
       }
+    },
+  });
+
+  const RoutingStudioApplyParams = DispatchProjectSchema.extend({
+    baseVersion: z.number().int().nonnegative(),
+    policy: RoutingPolicyV2Schema,
+  });
+  const RoutingVersionParams = DispatchProjectSchema.extend({
+    policyVersion: z.number().int().positive(),
+  });
+  registry.register('routing.studio.get', {
+    paramsSchema: DispatchProjectSchema,
+    handler: async (params) => {
+      try {
+        return await routingService.getStudio(
+          (params as z.infer<typeof DispatchProjectSchema>).projectId,
+        );
+      } catch (err) {
+        rethrowRoutingRpcError(err);
+      }
+    },
+  });
+  registry.register('routing.studio.apply', {
+    paramsSchema: RoutingStudioApplyParams,
+    handler: async (params) => {
+      const { projectId, baseVersion, policy } = params as z.infer<typeof RoutingStudioApplyParams>;
+      try {
+        return await routingService.applyStudio(projectId, policy, baseVersion);
+      } catch (err) {
+        rethrowRoutingRpcError(err);
+      }
+    },
+  });
+  registry.register('routing.history', {
+    paramsSchema: DispatchProjectSchema,
+    handler: (params) => {
+      const { projectId } = params as z.infer<typeof DispatchProjectSchema>;
+      requireProject(projectId);
+      return routingService.history(projectId);
+    },
+  });
+  registry.register('routing.simulate', {
+    paramsSchema: RoutingSimulationSchema,
+    handler: (params) => {
+      const request = params as z.infer<typeof RoutingSimulationSchema>;
+      const current = dispatchContext(request.projectId);
+      return decideRoute(
+        {
+          ...current,
+          policy: request.policy,
+          project: {
+            ...current.project,
+            allowedProviders: PROVIDER_IDS.filter(
+              (provider) => (request.policy.allowed[provider]?.length ?? 0) > 0,
+            ),
+          },
+        },
+        request,
+      );
+    },
+  });
+  registry.register('routing.version', {
+    paramsSchema: RoutingVersionParams,
+    handler: (params) => {
+      const { projectId, policyVersion } = params as z.infer<typeof RoutingVersionParams>;
+      requireProject(projectId);
+      return routingService.version(projectId, policyVersion);
     },
   });
 
