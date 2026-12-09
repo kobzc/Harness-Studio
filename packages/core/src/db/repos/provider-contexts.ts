@@ -1,0 +1,199 @@
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import {
+  type ProviderId,
+  ProviderIdSchema,
+  type QuotaSnapshotValue,
+  type QuotaWindow,
+} from '@hs/protocol';
+import {
+  type ContextEvidence,
+  ContextEvidenceSchema,
+  type ProviderContext,
+  ProviderContextSchema,
+  type ProviderIdentity,
+  ProviderIdentitySchema,
+} from '../../billing/provider-context.js';
+import type { DatabaseHandle } from '../sqlite.js';
+import { asString, type DbRow } from './shared.js';
+
+const DISCOVERY_TTL_MS = 5 * 60_000;
+const DISCOVERY_DEADLINE_MS = 30_000;
+const NO_EVIDENCE: ContextEvidence = {
+  capabilities: [],
+  coverage: [],
+  quota: [],
+  attestations: [],
+};
+
+interface Discovery {
+  provider: ProviderId;
+  revision: string;
+}
+
+type ContextRevision = Pick<ProviderContext, 'provider' | 'generation' | 'revision'>;
+
+function snapshot(window: QuotaWindow): QuotaSnapshotValue {
+  return {
+    readAt: window.readAt,
+    resetsAt: window.resetsAt,
+    remainingFraction: window.remainingFraction,
+    usedPct: window.usedPct,
+  };
+}
+
+/** Trusted adapter boundary. Legacy telemetry and unauthenticated RPC input never enter this store. */
+export class ProviderContextsRepo {
+  private readonly pending = new Map<ProviderId, { revision: string; startedAt: number }>();
+  private readonly verifiedHere = new Map<ProviderId, string>();
+
+  constructor(
+    private readonly handle: DatabaseHandle,
+    private readonly now = Date.now,
+  ) {}
+
+  beginDiscovery(provider: ProviderId): Discovery {
+    const key = ProviderIdSchema.parse(provider);
+    const revision = randomUUID();
+    this.pending.set(key, { revision, startedAt: this.now() });
+    return { provider: key, revision };
+  }
+
+  finishDiscovery(discovery: Discovery, raw: ProviderIdentity): ProviderContext | null {
+    const { provider, revision } = discovery;
+    const pending = this.pending.get(provider);
+    const elapsed = pending ? this.now() - pending.startedAt : -1;
+    if (pending?.revision !== revision || elapsed < 0 || elapsed > DISCOVERY_DEADLINE_MS)
+      return null;
+    const observation = ProviderIdentitySchema.parse(raw);
+    const context = this.handle.transaction(() => {
+      const current = this.latest(provider);
+      const secret = this.identityKey();
+      const ref = (kind: string, value: string | null) =>
+        value === null
+          ? null
+          : createHmac('sha256', secret)
+              .update(JSON.stringify([provider, kind, value]))
+              .digest('hex');
+      const accountRef = ref('account', observation.nativeAccountId);
+      const workspaceRef = ref('workspace', observation.nativeWorkspaceId);
+      const observedAt = this.now();
+      const same =
+        current !== null &&
+        accountRef !== null &&
+        workspaceRef !== null &&
+        current.accountRef === accountRef &&
+        current.workspaceRef === workspaceRef &&
+        current.mode === observation.mode &&
+        current.plan === observation.plan &&
+        current.planRaw === observation.planRaw &&
+        current.expiresAt > observedAt &&
+        this.verifiedHere.get(provider) === current.revision;
+      const next = ProviderContextSchema.parse({
+        provider,
+        revision,
+        accountRef,
+        workspaceRef,
+        generation: same ? current.generation : (current?.generation ?? 0) + 1,
+        generationStartedAt: same ? current.generationStartedAt : observedAt,
+        observedAt,
+        expiresAt: observedAt + DISCOVERY_TTL_MS,
+        mode: observation.mode,
+        plan: observation.plan,
+        planRaw: observation.planRaw,
+        source: observation.source,
+        evidence: same ? current.evidence : NO_EVIDENCE,
+        evidenceRevision: same ? current.evidenceRevision : null,
+        revokedAttestations: same ? current.revokedAttestations : {},
+      });
+      this.persist(next);
+      return next;
+    });
+    this.verifiedHere.set(provider, revision);
+    this.pending.delete(provider);
+    return context;
+  }
+
+  current(provider: ProviderId): ProviderContext | null {
+    if (this.pending.has(provider)) return null;
+    const latest = this.latest(provider);
+    return latest &&
+      latest.expiresAt > this.now() &&
+      latest.revision === this.verifiedHere.get(provider) &&
+      latest.accountRef &&
+      latest.workspaceRef
+      ? latest
+      : null;
+  }
+
+  revokeAttestation(provider: ProviderId, name: string): void {
+    this.handle.transaction(() => {
+      const latest = this.latest(provider);
+      if (!latest) return;
+      this.persist({
+        ...latest,
+        revokedAttestations: { ...latest.revokedAttestations, [name]: this.now() },
+      });
+    });
+  }
+
+  /** Accepts a full snapshot produced under this discovery. lastValid only comes from this generation. */
+  recordEvidence(ref: ContextRevision, raw: ContextEvidence): boolean {
+    return this.handle.transaction(() => {
+      const current = this.current(ref.provider);
+      if (
+        !current ||
+        current.generation !== ref.generation ||
+        current.revision !== ref.revision ||
+        current.evidenceRevision === current.revision
+      )
+        return false;
+      const incoming = ContextEvidenceSchema.parse(raw);
+      const quota = incoming.quota.map((window) => {
+        if (window.providerId !== current.provider || window.plan !== current.plan) {
+          throw new Error('Quota identity does not match the active subscription');
+        }
+        const previous = current.evidence.quota.find(
+          (entry) => entry.bucket === window.bucket && entry.window === window.window,
+        );
+        if (window.state === 'observed') return { ...window, lastValid: snapshot(window) };
+        return { ...window, lastValid: previous?.lastValid ?? null };
+      });
+      this.persist({
+        ...current,
+        evidenceRevision: ref.revision,
+        evidence: { ...incoming, quota },
+      });
+      return true;
+    });
+  }
+
+  private latest(provider: ProviderId): ProviderContext | null {
+    const row = this.handle.db
+      .prepare(
+        'SELECT context_json FROM provider_contexts WHERE provider = ? ORDER BY generation DESC LIMIT 1',
+      )
+      .get(provider) as DbRow | undefined;
+    return row
+      ? ProviderContextSchema.parse(JSON.parse(asString(row.context_json, 'context_json')))
+      : null;
+  }
+
+  private identityKey(): string {
+    const row = this.handle.db
+      .prepare('SELECT secret FROM provider_context_keys WHERE id = 1')
+      .get() as DbRow | undefined;
+    if (row) return asString(row.secret, 'secret');
+    const key = randomBytes(32).toString('hex');
+    this.handle.db.prepare('INSERT INTO provider_context_keys (id, secret) VALUES (1, ?)').run(key);
+    return key;
+  }
+
+  private persist(context: ProviderContext): void {
+    this.handle.db
+      .prepare(
+        `INSERT INTO provider_contexts (provider, generation, context_json) VALUES (?, ?, ?)
+      ON CONFLICT (provider, generation) DO UPDATE SET context_json = excluded.context_json`,
+      )
+      .run(context.provider, context.generation, JSON.stringify(context));
+  }
+}

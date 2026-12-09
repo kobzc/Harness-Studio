@@ -5,6 +5,7 @@ import { DraftsRepo } from './drafts.js';
 import { EventsRepo } from './events.js';
 import { PricingRepo } from './pricing.js';
 import { ProjectsRepo, type RoutingPoliciesRepo } from './projects.js';
+import { ProviderContextsRepo } from './provider-contexts.js';
 import { QuotaRepo } from './quota.js';
 import { ScriptsRepo } from './scripts.js';
 import { SettingsRepo } from './settings.js';
@@ -34,6 +35,7 @@ export interface Repositories {
   attestations: AttestationsRepo;
   events: EventsRepo;
   capabilities: CapabilitiesRepo;
+  providerContexts: ProviderContextsRepo;
   drafts: DraftsRepo;
   scripts: ScriptsRepo;
 }
@@ -52,6 +54,7 @@ export function createRepositories(handle: DatabaseHandle): Repositories {
     attestations: new AttestationsRepo(handle),
     events: new EventsRepo(handle),
     capabilities: new CapabilitiesRepo(handle),
+    providerContexts: new ProviderContextsRepo(handle),
     drafts: new DraftsRepo(handle),
     scripts: new ScriptsRepo(handle),
   };

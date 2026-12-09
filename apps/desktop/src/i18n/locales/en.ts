@@ -571,6 +571,13 @@ export const en = {
   'dispatcher.preview.review_requires_independence': 'Review requires an independent session.',
   'dispatcher.preview.review_requires_different_provider':
     'No allowed harness meets the requirement for review in a different harness.',
+  'dispatcher.preview.capability_unverified':
+    'The effective model, effort, and tier need current evidence.',
+  'dispatcher.preview.quota_unverified': 'The required quota is unverified in this context.',
+  'dispatcher.preview.attestation_required':
+    'The action requires a valid attestation for this account, workspace, and project.',
+  'dispatcher.preview.target_verified':
+    'The current context has evidence for the selected combination.',
   'dispatcher.preview.no_route': 'No targets available in the project policy.',
   'dispatcher.preview.class': 'Class',
   'dispatcher.preview.scope': 'Scope',

@@ -53,6 +53,10 @@ export type DispatchReason =
   | 'review_requires_independence'
   | 'review_requires_different_provider'
   | 'coverage_unverified'
+  | 'capability_unverified'
+  | 'quota_unverified'
+  | 'attestation_required'
+  | 'target_verified'
   | 'no_route';
 
 export interface DispatchOption {

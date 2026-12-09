@@ -149,6 +149,7 @@ export function TargetPicker({
                   <option key={key} value={key}>
                     {option.target.effort ?? t('dispatcher.target.default')}
                     {option.target.speed === 'standard' ? '' : ` · ${option.target.speed}`}
+                    {option.target.serviceTier ? ` · ${option.target.serviceTier}` : ''}
                     {' · '}
                     {t(`dispatcher.availability.${option.availability}`)}
                   </option>

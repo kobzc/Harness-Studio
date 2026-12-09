@@ -584,6 +584,14 @@ export const es: Record<MessageKey, string> = {
   'dispatcher.preview.review_requires_independence': 'La revisión exige una sesión independiente.',
   'dispatcher.preview.review_requires_different_provider':
     'Ningún harness autorizado cumple el requisito de revisión con otro harness.',
+  'dispatcher.preview.capability_unverified':
+    'El modelo efectivo, el esfuerzo y el nivel de servicio requieren evidencia vigente.',
+  'dispatcher.preview.quota_unverified':
+    'La cuota requerida aún no se ha verificado en este contexto.',
+  'dispatcher.preview.attestation_required':
+    'La acción exige una declaración válida para esta cuenta, espacio de trabajo y proyecto.',
+  'dispatcher.preview.target_verified':
+    'El contexto actual tiene evidencia para la combinación elegida.',
   'dispatcher.preview.no_route': 'La política del proyecto no ofrece destinos.',
   'dispatcher.preview.class': 'Clase',
   'dispatcher.preview.scope': 'Ámbito',

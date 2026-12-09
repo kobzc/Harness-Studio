@@ -1,8 +1,9 @@
 import { MIGRATION_001_SQL } from './migrations/001_init.js';
 import { MIGRATION_002_SQL } from './migrations/002_projects_recent.js';
+import { MIGRATION_003_SQL } from './migrations/003_provider_contexts.js';
 import type { DatabaseHandle } from './sqlite.js';
 
-export { MIGRATION_001_SQL, MIGRATION_002_SQL };
+export { MIGRATION_001_SQL, MIGRATION_002_SQL, MIGRATION_003_SQL };
 
 export interface Migration {
   version: number;
@@ -30,6 +31,7 @@ export const CORE_MIGRATIONS: readonly Migration[] = [
     name: '002_projects_recent',
     sql: MIGRATION_002_SQL,
   },
+  { version: 3, name: '003_provider_contexts', sql: MIGRATION_003_SQL },
 ];
 
 function hasSchemaMigrationsTable(handle: DatabaseHandle): boolean {

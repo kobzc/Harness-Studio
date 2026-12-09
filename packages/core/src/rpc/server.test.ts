@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RPC_ERROR_CODES } from '@hs/protocol';
+import { type DispatchTarget, RPC_ERROR_CODES } from '@hs/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { resolveHarnessPaths } from '../config/paths.js';
@@ -439,6 +439,72 @@ describe('rpc/server', () => {
       error: { code: RPC_ERROR_CODES.INVALID_PARAMS },
     });
     expect(await call('dispatch.send', request)).toMatchObject({
+      error: { code: RPC_ERROR_CODES.METHOD_NOT_FOUND },
+    });
+
+    const now = Date.now();
+    const exact = { ...target, serviceTier: 'standard' } as DispatchTarget & {
+      serviceTier: string;
+    };
+    const contexts = server.repos.providerContexts;
+    const account = contexts.finishDiscovery(contexts.beginDiscovery('codex'), {
+      mode: 'subscription',
+      nativeAccountId: 'account-fixture',
+      nativeWorkspaceId: 'workspace-fixture',
+      plan: 'codex:team',
+      planRaw: 'team',
+      source: 'fixture',
+    });
+    if (!account) throw new Error('Missing authenticated fixture');
+    const stamp = { observedAt: Date.now(), expiresAt: now + 60_000, source: 'fixture' };
+    expect(
+      contexts.recordEvidence(account, {
+        capabilities: [
+          { ...stamp, target: exact, effectiveTarget: exact, action: 'read_only_session' },
+        ],
+        coverage: [
+          {
+            ...stamp,
+            projectId: project.id,
+            projectRoot: project.rootPath,
+            target: exact,
+            action: 'read_only_session',
+            verdict: 'included',
+            quotaWindows: [{ bucket: 'general', window: '5h' }],
+          },
+        ],
+        attestations: [],
+        quota: [
+          {
+            providerId: 'codex',
+            plan: 'codex:team',
+            bucket: 'general',
+            window: '5h',
+            state: 'observed',
+            usedPct: 20,
+            remainingFraction: 0.8,
+            readAt: new Date(stamp.observedAt).toISOString(),
+            resetsAt: new Date(now + 60_000).toISOString(),
+            reason: null,
+            lastValid: null,
+            rawRef: null,
+            source: 'fixture',
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(await call('dispatch.preview', { ...request, target: exact })).toMatchObject({
+      result: { accepted: true, target: { target: exact }, reason: 'target_verified' },
+    });
+    expect(await call('dispatch.preview', request)).toMatchObject({
+      result: { accepted: false, reason: 'capability_unverified' },
+    });
+    expect(
+      await call('dispatch.preview', { ...request, taskClass: 'N3', target: exact }),
+    ).toMatchObject({
+      result: { accepted: false, reason: 'target_not_allowed' },
+    });
+    expect(await call('dispatch.send', { ...request, target: exact })).toMatchObject({
       error: { code: RPC_ERROR_CODES.METHOD_NOT_FOUND },
     });
   });

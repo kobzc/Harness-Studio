@@ -463,6 +463,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     paramsSchema: AttestationsSetParamsSchema,
     handler: (rawParams) => {
       const { provider, name, value } = rawParams as z.infer<typeof AttestationsSetParamsSchema>;
+      if (!value) deps.repos.providerContexts.revokeAttestation(provider, name);
       deps.repos.attestations.set(provider, name, value);
       return {};
     },
@@ -1041,6 +1042,10 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     policy: routingService.readPolicy(projectId),
     capabilities: deps.repos.capabilities.list(),
     quota: deps.repos.quota.listLatestWindows(),
+    providerContexts: Object.fromEntries(
+      PROVIDER_IDS.map((provider) => [provider, deps.repos.providerContexts.current(provider)]),
+    ),
+    now: Date.now(),
   });
 
   registry.register('dispatch.options', {

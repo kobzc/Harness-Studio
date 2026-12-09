@@ -15,12 +15,15 @@ import {
   type TaskClass,
 } from '@hs/protocol';
 import { checkCoverage } from '../billing/guard.js';
+import { authorizeReadOnlyTarget, type ProviderContext } from '../billing/provider-context.js';
 
 export interface RouteContext {
   project: Project;
   policy: RoutingPolicyV2;
   capabilities: readonly CapabilityRow[];
   quota: readonly QuotaWindow[];
+  providerContexts?: Partial<Record<ProviderId, ProviderContext | null>>;
+  now?: number;
 }
 
 interface Candidate extends RouteTarget {
@@ -61,6 +64,17 @@ function isSameChoice(a: DispatchTarget, b: DispatchTarget): boolean {
   );
 }
 
+function observedTargets(context: RouteContext, candidate: Candidate): DispatchTarget[] {
+  const declared = asTarget(candidate);
+  const targets =
+    context.providerContexts?.[candidate.provider]?.evidence.capabilities
+      .map((proof) => proof.target)
+      .filter((target) => isSameChoice(declared, target)) ?? [];
+  return targets.length === 0
+    ? [declared]
+    : [...new Map(targets.map((target) => [target.serviceTier, target])).values()];
+}
+
 function projectAllows(
   context: RouteContext,
   { provider, model }: Pick<DispatchTarget, 'provider' | 'model'>,
@@ -81,6 +95,33 @@ function inspectTarget(
   if (!candidate || !projectAllows(context, target)) {
     return { target, availability: 'blocked', reason: 'target_not_allowed' };
   }
+  if (access === 'write') {
+    return { target, availability: 'blocked', reason: 'write_requires_isolation' };
+  }
+  const authenticated = context.providerContexts?.[provider];
+  if (authenticated && context.now !== undefined) {
+    const verdict = authorizeReadOnlyTarget(
+      authenticated,
+      context.project,
+      target,
+      context.policy.budget.quota_floor_pct,
+      context.now,
+    );
+    if (verdict.allowed) {
+      if (candidate.requires_confirmation)
+        return { target, availability: 'confirm', reason: 'route_requires_confirmation' };
+      if (candidate.requires_justification)
+        return { target, availability: 'confirm', reason: 'route_requires_justification' };
+      return { target, availability: 'ok', reason: 'target_verified' };
+    }
+    const { reason } = verdict;
+    if (reason === 'tier_requires_confirmation') return { target, availability: 'confirm', reason };
+    if (reason === 'billing_blocked' || reason === 'attestation_required')
+      return { target, availability: 'blocked', reason };
+    if (reason === 'quota_exhausted' || reason === 'quota_floor')
+      return { target, availability: 'warn', reason };
+    return { target, availability: 'unverified', reason };
+  }
   const keys = target.effort === null ? ['modelSelection'] : ['modelSelection', 'reasoningEffort'];
   const unavailable = keys.some((key) => {
     const rows = context.capabilities.filter(
@@ -92,9 +133,6 @@ function inspectTarget(
     );
   });
   if (unavailable) return { target, availability: 'blocked', reason: 'runtime_unavailable' };
-  if (access === 'write') {
-    return { target, availability: 'blocked', reason: 'write_requires_isolation' };
-  }
   // Policy plans can exclude a target in a simulation. They cannot prove current coverage.
   const plan = context.policy.plans[provider] ?? 'unknown';
   const guard = checkCoverage({
@@ -129,7 +167,9 @@ function inspectTarget(
     return { target, availability: 'confirm', reason: 'route_requires_justification' };
   const observed = context.quota.filter(
     (window) =>
-      window.providerId === provider && window.state === 'observed' && window.bucket === 'general',
+      window.providerId === provider &&
+      window.state === 'observed' &&
+      window.bucket === (provider === 'antigravity' ? 'gemini' : provider),
   );
   const remaining = Math.min(
     ...observed.map((window) =>
@@ -171,7 +211,11 @@ function allCandidates(context: RouteContext): Candidate[] {
 export function listDispatchOptions(context: RouteContext): DispatchOption[] {
   return allCandidates(context)
     .filter((candidate) => projectAllows(context, candidate))
-    .map((candidate) => inspectTarget(context, asTarget(candidate), candidate, 'read_only'));
+    .flatMap((candidate) =>
+      observedTargets(context, candidate).map((target) =>
+        inspectTarget(context, target, candidate, 'read_only'),
+      ),
+    );
 }
 
 /** Pure local decision. Availability remains provisional until authenticated evidence exists. */
@@ -229,30 +273,30 @@ export function decideRoute(
             ...candidates.filter((candidate) => candidate.provider === primary),
           ];
   }
-  const options = candidates.map((candidate) =>
-    inspectTarget(context, asTarget(candidate), candidate, request.access),
+  const options = candidates.flatMap((candidate) =>
+    observedTargets(context, candidate).map((target) =>
+      inspectTarget(context, target, candidate, request.access),
+    ),
   );
   const requested = request.target;
   const target =
     requested === undefined
-      ? (options[0] ?? null)
+      ? (options.find((option) => option.availability === 'ok') ?? options[0] ?? null)
       : inspectTarget(
           context,
           requested,
-          candidates.find((candidate) => isSameChoice(asTarget(candidate), requested)) ??
-            (request.taskClass === 'N0'
-              ? undefined
-              : allCandidates(context).find((candidate) =>
-                  isSameChoice(asTarget(candidate), requested),
-                )),
+          candidates.find((candidate) => isSameChoice(asTarget(candidate), requested)),
           request.access,
         );
   return {
-    accepted: false,
+    accepted: target?.availability === 'ok',
     target,
     reason: target?.reason ?? 'no_route',
     alternatives: options.filter(
-      (option) => target === null || !isSameChoice(option.target, target.target),
+      (option) =>
+        target === null ||
+        !isSameChoice(option.target, target.target) ||
+        option.target.serviceTier !== target.target.serviceTier,
     ),
   };
 }

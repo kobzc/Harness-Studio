@@ -580,6 +580,13 @@ export const ptBR: Record<MessageKey, string> = {
   'dispatcher.preview.review_requires_independence': 'A revisão exige uma sessão independente.',
   'dispatcher.preview.review_requires_different_provider':
     'Nenhum harness autorizado atende à exigência de revisão em outro harness.',
+  'dispatcher.preview.capability_unverified':
+    'O modelo efetivo, o esforço e o tier precisam de evidência atual.',
+  'dispatcher.preview.quota_unverified': 'A cota exigida ainda não foi observada neste contexto.',
+  'dispatcher.preview.attestation_required':
+    'A ação exige um atestado válido para esta conta, workspace e projeto.',
+  'dispatcher.preview.target_verified':
+    'O contexto atual tem evidência para a combinação escolhida.',
   'dispatcher.preview.no_route': 'A política do projeto não oferece alvos.',
   'dispatcher.preview.class': 'Classe',
   'dispatcher.preview.scope': 'Escopo',
