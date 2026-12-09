@@ -2,7 +2,7 @@
 
 **Data:** 2026-12-09, America/Sao_Paulo. **Autoridade:** decisões e esclarecimentos do PO para o planejamento do Neon xhigh. Requisitos de produto vigentes; desenho técnico, etapas e cronograma ainda serão propostos e revistos.
 
-**Base inspecionada:** `v0.1-r/stabilize` em `6d10e72`; candidato do app `663ec8d`. Complementa e esclarece o [brief de continuidade por cota](Continuidade-por-Cota-brief-2026-12-09.md). Em caso de ambiguidade sobre a intenção do produto, prevalecem as decisões deste documento. O Gate v0.1-R permanece aberto e o despacho real desativado.
+**Base inspecionada:** `v0.1-r/stabilize` em `6d10e72`, com conferência final de armazenamento/recursos em `504d67e`; candidato do app `663ec8d`. Complementa e esclarece o [brief de continuidade por cota](Continuidade-por-Cota-brief-2026-12-09.md). Em caso de ambiguidade sobre a intenção do produto, prevalecem as decisões deste documento. O Gate v0.1-R permanece aberto e o despacho real desativado.
 
 ## 1. A experiência que o PO quer oferecer
 
@@ -20,6 +20,7 @@ Decisões obrigatórias para o planejamento:
 | DP-C06 | Catálogo e preços atualizáveis | Atualização periódica e ação manual para descobrir novidades e atualizar dados oficiais, respeitando compatibilidade e homologação |
 | DP-C07 | Conectar assinaturas deve ser guiado | Detectar instalação/sessão, iniciar login oficial e acompanhar resultado; ajuda visual e terminal preparado quando necessário |
 | DP-C08 | Preparar expansão além dos três harnesses | Novos adaptadores sem espalhar novos casos fixos pela UI; Openbot, Grok e Cursor são candidatos futuros a pesquisar |
+| DP-C09 | Controlar e tornar visível o consumo de registros e contexto | Gerenciamento de armazenamento por projeto/tarefa, RAM limitada e contexto pontual; retenção configurável que preserva decisões, dependências e retomada |
 
 Esses requisitos entram no planejamento integrado. Não são autorização para reescrever a base, expandir retroativamente o Gate da Fase R ou ativar agentes antes dos controles de execução.
 
@@ -83,6 +84,16 @@ Apresentar primeiro o resumo relevante à decisão. Evidências, eventos e logs 
 O modo Zero-Cota permanece local e determinístico. Perguntas suportadas sobre estado e recomendação usam os dados registrados, com `asOf`/fontes. Uma futura análise por LLM deve ter nome e consumo explícitos, sem acontecer ocultamente nesse modo. O plano deve definir perguntas/intents suportados e o comportamento honesto quando não houver evidência suficiente.
 
 **Aceite central:** uma interrupção no meio de uma ferramenta produz o mesmo estado factual no Zero-Cota, Tarefas, Dock e handoff. Cada superfície mostra a profundidade adequada, preservando o resultado desconhecido onde ele importa.
+
+### 3.4 Armazenamento, memória e retenção
+
+A [política específica](Armazenamento-Memoria-e-Retencao-politica-2026-12-09.md) consolida a última decisão do PO e a verificação dos recursos originalmente planejados. Ela integra este escopo, sem depender de instalar todas as ferramentas candidatas.
+
+O HS deve mostrar quanto seus registros ocupam em disco e onde estão, por projeto, fase, tarefa e categoria. Uma área de gerenciamento permite manter, arquivar, restaurar, exportar e limpar dados elegíveis, mostrando dependências e espaço recuperável. Memória RAM, armazenamento, tokens de contexto e cache do provedor têm medidas e políticas separadas.
+
+Fases concluídas podem sair do contexto ativo e ter seus detalhes arquivados. Idade ou conclusão não autorizam apagar decisões vigentes, evidências referenciadas ou checkpoints de tarefas pausadas. A seleção do contexto continua pontual; a fonte pode permanecer guardada sem ser injetada em todos os prompts.
+
+Reutilizar Script Registry/N0, relatórios e cápsulas. AI Memory continua auxiliar e restrito; CodeGraph, Self Learning e demais experimentos não se tornam dependências obrigatórias desta decisão. Manutenção local sem LLM oculto, armazenamento limitado, prevenção de perda de dados e política configurável devem fazer parte do plano desde a fundação do registro.
 
 ## 4. Inteligência de modelos e recomendações
 
@@ -199,6 +210,7 @@ Preservar a experiência atual de três círculos junto de HS. A representação
 | `routing/decision.ts` | A decisão atual escolhe a primeira alternativa elegível; não existe ainda ranking empírico/inteligência de recomendação operacional |
 | `protocol/ids.ts`; `protocol/insights.ts` | Os três provedores são fixos nos contratos atuais; expansão exige evolução deliberada e migração |
 | Bindings Codex `generated/0.173.0/v2/LoginAccount*` | Há contratos de login gerenciado e notificação; integração de onboarding à UI ainda precisa ser implementada |
+| SQLite/WAL, `raw/ndjson-recorder.ts`, repos de eventos e `insights/metrics.ts` | Há persistência e RSS do core, mas faltam inventário por tarefa, medição da árvore, limites em caminhos de grande volume e política geral de arquivo/retenção. A rotação de stderr do supervisor é uma implementação pontual |
 
 Os caminhos nesta tabela são relativos a `packages/core/src/` ou `packages/protocol/src/`, conforme a área. Conferir o arquivo real no HEAD antes de propor mudanças. Não confundir testes/contratos com funcionalidade operacional.
 
@@ -218,10 +230,11 @@ Os caminhos nesta tabela são relativos a `packages/core/src/` ou `packages/prot
 12. A pessoa conclui o caminho suportado sem digitar comandos. Onde existir limite nativo, o app prepara a alternativa e explica a ação, sem escondê-la atrás de erro genérico.
 13. Testes de relógio, catálogo HTTP, auth e adaptadores usam fixtures/transportes isolados; validação live é gate específico, separado do planejamento.
 14. pt-BR/en/es, teclado e estados de erro/recuperação cobrem os novos fluxos. A instrumentação respeita a meta de leveza.
+15. A gestão de recursos separa RAM/disco/contexto/cache, evita dupla contagem, preserva checkpoints e referências, permite arquivo reversível e explica descarte/limitações. Aplicam-se os critérios da política específica; nenhuma limpeza real é executada nesta etapa de planejamento.
 
 ## 11. Entrega esperada do Neon
 
-Produzir um plano integrado, organizado em módulos e fases pequenas: (a) registro/projeções/contexto, (b) continuidade entre harnesses, (c) recomendação, (d) custos/catálogo, (e) onboarding, (f) extensibilidade futura. Identificar o caminho crítico, o primeiro recorte útil e o que fica depois, sem adiar tudo até todos os módulos estarem prontos.
+Produzir um plano integrado, organizado em módulos e fases pequenas: (a) registro/projeções/contexto e gestão de armazenamento/retenção, (b) continuidade entre harnesses, (c) recomendação, (d) custos/catálogo, (e) onboarding, (f) extensibilidade futura. Identificar o caminho crítico, o primeiro recorte útil e o que fica depois, sem adiar tudo até todos os módulos estarem prontos.
 
 Cada módulo deve mapear decisão do PO, base reaproveitada, contrato/migração, UX, dependências, testes, aceite, risco e revisão. Propor ADRs complementares e ajustes nas ADRs existentes. Estimar após a decomposição. Preservar a Fase R, os gates de autorização/escrita e a identidade visual aprovada.
 

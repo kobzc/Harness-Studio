@@ -6,6 +6,8 @@
 
 > **Esclarecimento posterior do PO em 2026-12-09:** a transferência principal é entre harnesses, como Antigravity → Codex/Claude. O HS também deve registrar plano/etapas para Zero-Cota/Tarefas, fornecer contexto mínimo suficiente, recomendar modelos homologados, atualizar catálogo/preços e guiar login sem exigir terminal. Ler as [decisões consolidadas de produto](Decisoes-de-Produto-Inteligencia-e-Experiencia-2026-12-09.md), que prevalecem sobre ambiguidades deste brief. As regras de continuidade e proteção abaixo permanecem.
 
+> **Complemento final de recursos:** aplicar a [política de armazenamento, memória e retenção](Armazenamento-Memoria-e-Retencao-politica-2026-12-09.md). Registro persistente não significa histórico inteiro na RAM ou no prompt. Tarefas aguardando cota/transferência e efeitos desconhecidos protegem seus checkpoints contra a limpeza automática; fases concluídas podem ser arquivadas conforme dependências.
+
 ## 1. Resultado desejado
 
 O usuário quer que o HS acompanhe os limites de uso das assinaturas e preserve a continuidade de uma tarefa quando um agente esgotar sua cota. Deve ser possível escolher entre aguardar, retomar automaticamente a sessão original após a recuperação ou transferir o trabalho para outro harness elegível, com recomendação do modelo adequado no destino. A automação só usa destinos, dados e ações autorizados para aquela tarefa/projeto e revalidados no contexto atual, sem ativar cobrança adicional.
@@ -60,6 +62,8 @@ A troca preventiva antes de esgotar a cota é uma evolução posterior. Depende 
 ### 4.2 Checkpoint e transferência
 
 Persistir checkpoints durante o trabalho, em fronteiras confirmadas. Não depender de pedir um resumo ao agente depois que a cota acabou. O registro determinístico deve existir mesmo quando um resumo em linguagem natural estiver ausente.
+
+A retenção acompanha a vida da tarefa, incluindo esperas prolongadas. Não expirar um checkpoint porque a janela de cota passou ou a tarefa ficou inativa. Arquivamento mantém referências resolvíveis e restauração; descarte depende de elegibilidade explícita. A cápsula enviada ao destino e o registro completo em disco têm ciclos de vida e orçamentos distintos.
 
 O plano deve especificar um formato versionado com:
 
@@ -137,6 +141,7 @@ Esta sequência é uma hipótese de planejamento. O Neon deve justificar cortes 
 14. Replay de eventos: ledger e timeline não duplicam consumo/trabalho.
 15. Revisão independente: nenhuma transferência reutiliza silenciosamente a sessão do implementador.
 16. Testes automatizados usam relógio falso, fixtures e transportes isolados; leituras/live turnos são gates separados, com evidência e autorização aplicável.
+17. Limpeza/arquivamento concorrente com espera, retomada ou transferência não remove o checkpoint necessário. Reabertura, cancelamento e mudança de dependências são revalidados antes de descartar; histórico arquivado continua recuperável e detalhe removido aparece como tal.
 
 ## 8. Fontes primárias e limites de compatibilidade
 
