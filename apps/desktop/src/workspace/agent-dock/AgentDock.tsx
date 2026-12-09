@@ -98,17 +98,18 @@ export function AgentDock() {
           })}
         </div>
       )}
-      {!hasSession && (
-        <div
-          className={`grid place-items-center p-6 text-center ${
-            visible.length === 0 ? 'flex-1' : 'shrink-0 border-t border-line'
-          }`}
-        >
+      {!hasSession && visible.length === 0 && (
+        <div className="grid flex-1 place-items-center p-6 text-center">
           <div className="space-y-2">
             <Bot className="mx-auto size-6 text-subtle" aria-hidden="true" />
             <p className="text-xs text-muted">{t('workspace.dock.empty')}</p>
           </div>
         </div>
+      )}
+      {!hasSession && visible.length > 0 && (
+        <p className="shrink-0 border-t border-line px-3 py-2 text-center text-[11px] text-muted">
+          {t('workspace.dock.empty')}
+        </p>
       )}
     </div>
   );
