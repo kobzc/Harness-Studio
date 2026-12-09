@@ -6,13 +6,15 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_POLICY_YAML, type RoutingPolicy } from '@hs/protocol';
+import { DEFAULT_POLICY_YAML, migrateRoutingPolicy, type RoutingPolicy } from '@hs/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   applyRoutingFiles,
+  applyRoutingFilesV2,
   MAX_ACTIVE_ROUTING_CHARS,
   parseRoutingYaml,
   RoutingApplyError,
@@ -308,5 +310,29 @@ describe('packages/scripts/routing-apply', () => {
     expect(existsSync(join(outsideDir, 'routing.yaml'))).toBe(false);
     expect(existsSync(join(outsideDir, 'active-routing.md'))).toBe(false);
     expect(listTmpFiles(outsideDir)).toEqual([]);
+  });
+
+  it('preserves an external Markdown edit and restores the policy if it changes before commit', async () => {
+    const projectRoot = makeTempDir('hs-routing-md-conflict-');
+    const legacy = await applyRoutingFiles({
+      projectRoot,
+      policy: DEFAULT_POLICY_YAML,
+      version: 1,
+    });
+    const external = '# Edited externally\n';
+    await expect(
+      applyRoutingFilesV2({
+        projectRoot,
+        version: 2,
+        policy: migrateRoutingPolicy(legacy.policy),
+        expectedYaml: legacy.routingYaml,
+        beforeRename: (path) => {
+          if (path.endsWith('active-routing.md'))
+            writeFileSync(legacy.activeRoutingMdPath, external);
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'WRITE_FAILED' });
+    expect(readFileSync(legacy.activeRoutingMdPath, 'utf8')).toBe(external);
+    expect(readFileSync(legacy.routingYamlPath, 'utf8')).toBe(legacy.routingYaml);
   });
 });

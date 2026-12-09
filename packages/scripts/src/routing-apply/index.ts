@@ -211,7 +211,7 @@ export async function applyRoutingFiles(
 }
 
 export async function applyRoutingFilesV2(
-  options: Pick<ApplyRoutingFilesOptions, 'projectRoot' | 'version'> & {
+  options: Pick<ApplyRoutingFilesOptions, 'projectRoot' | 'version' | 'beforeRename'> & {
     policy: RoutingPolicyV2;
     expectedYaml: string | null;
     commit?: (files: ApplyRoutingFilesResult<RoutingPolicyV2>) => void;
@@ -428,7 +428,20 @@ async function writeRoutingFiles<Policy extends RoutingPolicy | RoutingPolicyV2>
         mdTmpPath,
       );
     }
-    if (policy.version === 2) await verifyDirectory();
+    if (policy.version === 2) {
+      await verifyDirectory();
+      const current = await assertNotSymlinkEscape(
+        canonicalRoot,
+        activeRoutingMdPath,
+        ACTIVE_ROUTING_MD_FILENAME,
+      );
+      const unchanged =
+        priorMdBytes === null
+          ? current === null
+          : current?.isFile() && (await readFile(activeRoutingMdPath)).equals(priorMdBytes);
+      if (!unchanged)
+        throw new RoutingApplyError('WRITE_FAILED', 'active-routing.md changed before commit');
+    }
     await rename(mdTmpPath, activeRoutingMdPath);
     pendingTemps.delete(mdTmpPath);
     mdRenamed = true;
