@@ -205,8 +205,27 @@ steps:
       status: 'done_unverified',
     });
 
-    // Execute verify.run
-    const verifyResp = await client.call<VerifyResult>('verify.run', { projectId });
+    const inactive = await client.call<VerifyResult>('verify.run', {
+      projectId,
+      requireActiveProject: true,
+    });
+    expect(inactive.error?.data).toMatchObject({ code: 'E_DESKTOP_NOT_AUTHORIZED' });
+    expect(server.repos.verification.listByProject(projectId)).toEqual([]);
+    await client.call('projects.open', { id: projectId });
+    const plan = await client.call<{ digest: string }>('verify.describe', { id: projectId });
+    expect(plan.result?.digest).toMatch(/^[a-f0-9]{64}$/);
+    const changed = await client.call<VerifyResult>('verify.run', {
+      projectId,
+      requireActiveProject: true,
+      expectedConfigDigest: '0'.repeat(64),
+    });
+    expect(changed.error?.data).toMatchObject({ code: 'VERIFY_CONFIG_CHANGED' });
+    expect(server.repos.verification.listByProject(projectId)).toEqual([]);
+    const verifyResp = await client.call<VerifyResult>('verify.run', {
+      projectId,
+      requireActiveProject: true,
+      expectedConfigDigest: plan.result?.digest,
+    });
     expect(verifyResp.error).toBeUndefined();
     expect(verifyResp.result?.status).toBe('passed');
     expect(verifyResp.result?.steps.map((s) => ({ id: s.id, status: s.status }))).toEqual([

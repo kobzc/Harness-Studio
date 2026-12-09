@@ -131,6 +131,8 @@ export const es: Record<MessageKey, string> = {
   'welcome.body': 'Elige la carpeta de un proyecto para empezar.',
   'errors.E_PATH_NOT_FOUND': 'La carpeta {path} no existe.',
   'errors.E_NOT_A_DIRECTORY': '{path} no es una carpeta.',
+  'errors.E_PROJECT_ROOT_CHANGED':
+    'Selecciona la raíz del proyecto en el diálogo de carpetas: {path}.',
   'errors.E_PERMISSION_DENIED': 'Sin permiso para leer {path}.',
   'errors.E_ALREADY_REGISTERED': 'La carpeta {path} ya está registrada, pero no se pudo abrir.',
   'errors.PROJECT_NOT_FOUND': 'Este proyecto ya no está registrado.',

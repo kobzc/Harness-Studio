@@ -23,6 +23,14 @@ O core já tem `projects.add`, `projects.list` e `projects.setActive`, mas a UI 
 - **Positivas:** fecha o defeito mais grave da v0.1 com dois plugins oficiais pequenos.
 - **Negativas:** duas dependências Rust novas (oficiais do Tauri); capabilities precisam de revisão de segurança.
 
+## Fronteira nativa após o S-02
+
+O comando `project_pick_and_register` abre o seletor nativo e recebe o caminho diretamente do callback do sistema. O comando não aceita argumentos de caminho nem emite uma autorização que o JavaScript possa reutilizar. Cancelamento, troca de seleção ou reinício do core antes da admissão descartam a decisão pendente. `projects.open` continua separado e só aceita cadastro existente.
+
+O shell encaminha a raiz selecionada com `exactRoot: true`. O core recusa a expansão silenciosa de uma subpasta à raiz do repositório ou qualquer divergência encontrada na resolução. Nesse caso a interface pede que o usuário selecione explicitamente a raiz. Isso substitui o fluxo que retornava a pasta ao JavaScript e o atalho de build do seletor. O IPC local autenticado continua atendendo clientes nativos com seu contrato anterior.
+
+As ações de abrir no VS Code e revelar um arquivo recebem raiz cadastrada e caminho relativo. O Rust valida o alvo pelo mesmo resolvedor do filesystem e constrói o destino local ou a URI `vscode://file` no shell. A janela não recebe permissões diretas do plugin de diálogo ou do opener.
+
 ## Alternativas rejeitadas
 
 | Alternativa | Motivo |

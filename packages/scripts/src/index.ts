@@ -52,6 +52,7 @@ export {
   VerifyConfigRawSchema,
   type VerifyStepConfig,
   validateVerifyRelativePath,
+  verifyConfigDigest,
 } from './verify-bundle/config.js';
 export {
   buildSafeVerifyEnv,

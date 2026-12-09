@@ -3,7 +3,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, waitFor } from '@testing-library/react';
 import { createElement, type ReactElement } from 'react';
 import { expect, vi } from 'vitest';
-import { type CoreNotificationPayload, type CoreStatus, setCoreTransport } from '../lib/core';
+import {
+  type CoreNotificationPayload,
+  type CoreStatus,
+  coreCall,
+  setCoreTransport,
+} from '../lib/core';
 import { type FileEntry, type FsChangeEvent, type ReadFileResult, setFsTransport } from '../lib/fs';
 import { type NativeTransport, setNativeTransport } from '../lib/native';
 import { layoutKeyFor, useLayoutStore } from '../store/layout';
@@ -46,9 +51,11 @@ export interface FakeNative {
 export function installFakeNative(picked: string | null): FakeNative {
   const pickFolder = vi.fn(async () => picked);
   setNativeTransport({
-    pickFolder,
-    openExternal: vi.fn(async () => {}),
-    revealInFolder: vi.fn(async () => {}),
+    async pickProject() {
+      const rootPath = await pickFolder();
+      return rootPath ? coreCall('projects.add', { rootPath, exactRoot: true }) : null;
+    },
+    openProjectFile: vi.fn(async () => {}),
   } satisfies NativeTransport);
   return { pickFolder };
 }

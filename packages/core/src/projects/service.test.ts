@@ -179,6 +179,19 @@ describe('projects/service', () => {
     });
   });
 
+  it('does not expand a native folder selection to the top-level Git directory', async () => {
+    const { service, sandboxRoot } = createService();
+    const repository = join(sandboxRoot, 'Projeto Ação');
+    const selected = join(repository, 'subpasta');
+    initGitRepo(repository);
+    mkdirSync(selected);
+    await expect(service.add(selected, { exactRoot: true })).rejects.toMatchObject({
+      code: 'E_PROJECT_ROOT_CHANGED',
+    });
+    expect(service.list()).toEqual([]);
+    expect((await service.add(repository, { exactRoot: true })).name).toBe('Projeto Ação');
+  });
+
   it('does not let a bare-repo layout redirect the project root (safe.bareRepository=explicit)', async () => {
     const { service, sandboxRoot } = createService();
     const decoyWorktree = join(sandboxRoot, 'decoy-worktree');

@@ -1,0 +1,233 @@
+use crate::pipe_client::CoreCallError;
+use serde_json::{json, Value};
+use tokio::sync::Mutex;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Access<'a> {
+    Read,
+    Preferences { layout_project: Option<&'a str> },
+    Selection,
+    Workspace,
+    ConfirmVerify { project_id: &'a str },
+}
+
+pub fn denied() -> CoreCallError {
+    CoreCallError::Rpc {
+        rpc_code: -32001,
+        message: "This operation is not authorized for the desktop".into(),
+        data: Some(json!({"code": "E_DESKTOP_NOT_AUTHORIZED"})),
+    }
+}
+
+pub fn invalid_params() -> CoreCallError {
+    CoreCallError::Rpc {
+        rpc_code: -32602,
+        message: "Invalid desktop parameters".into(),
+        data: Some(json!({"code": "E_INVALID_PARAMS"})),
+    }
+}
+
+fn preference<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, CoreCallError> {
+    let key = params
+        .get("key")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid_params)?;
+    let write = method == "settings.set";
+    if write && params.get("value").is_none() {
+        return Err(invalid_params());
+    }
+    if write && key == "active_project_id" && params["value"].is_null() {
+        return Ok(Access::Selection);
+    }
+    let layout_project = match key {
+        "theme" | "theme_name" | "locale" | "gemini_dock" | "quota_orb_mode" | "layout:_none" => {
+            None
+        }
+        "allow_additional_billing" | "active_project_id" if !write => None,
+        _ => match key.strip_prefix("layout:") {
+            Some(id)
+                if !id.is_empty()
+                    && id.len() <= 64
+                    && id
+                        .bytes()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-' || ch == b'_') =>
+            {
+                Some(id)
+            }
+            _ => return Err(denied()),
+        },
+    };
+    Ok(Access::Preferences { layout_project })
+}
+
+/// Authorizes the bundled WebView surface, independently of the TypeScript API or UI state.
+/// The core still validates method-specific types and registered projects before doing work.
+pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, CoreCallError> {
+    let (access, fields): (_, &[&str]) = match method {
+        "projects.list"
+        | "sessions.list"
+        | "insights.summary"
+        | "insights.spendByDay"
+        | "insights.lastTask"
+        | "insights.routingComparison"
+        | "insights.cache"
+        | "insights.operations"
+        | "insights.models" => (Access::Read, &[]),
+        "projects.recent" => (Access::Read, &["limit"]),
+        "quota.list" | "attestations.list" => (Access::Read, &["provider"]),
+        "git.status" | "git.worktrees" | "spec.status" | "tasks.list" | "routing.history"
+        | "dispatch.options" => (Access::Read, &["projectId"]),
+        // Loading Studio may persist a migration within the already registered project.
+        "routing.studio.get" => (Access::Workspace, &["projectId"]),
+        "git.fileVersions" => (Access::Read, &["projectId", "path"]),
+        "routing.version" => (Access::Read, &["projectId", "policyVersion"]),
+        "dispatch.preview" => (Access::Read, &["projectId", "taskClass", "scope", "target"]),
+        "routing.simulate" => (
+            Access::Read,
+            &[
+                "projectId",
+                "policy",
+                "role",
+                "taskClass",
+                "access",
+                "scope",
+                "scenario",
+            ],
+        ),
+        "projects.open" | "projects.clearRecent" => (Access::Selection, &["id"]),
+        "settings.get" => (preference(method, params)?, &["key"]),
+        "settings.set" => (preference(method, params)?, &["key", "value"]),
+        "perf.mark" => (Access::Workspace, &["name", "ms"]),
+        "tasks.create" => (
+            Access::Workspace,
+            &["projectId", "title", "specRef", "class"],
+        ),
+        "report.build" => (
+            Access::Workspace,
+            &["projectId", "taskId", "base", "summary"],
+        ),
+        "routing.studio.apply" => (Access::Workspace, &["projectId", "policy", "baseVersion"]),
+        "chat.ask" => (Access::Workspace, &["projectId", "text", "locale"]),
+        "attestations.set" => (Access::Workspace, &["provider", "name", "value"]),
+        "quota.refresh" => (Access::Workspace, &["provider"]),
+        "verify.run" => {
+            if params
+                .get("taskId")
+                .is_some_and(|task| task.as_str().is_none_or(str::is_empty))
+            {
+                return Err(invalid_params());
+            }
+            let project_id = params
+                .get("projectId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(invalid_params)?;
+            (
+                Access::ConfirmVerify { project_id },
+                &["projectId", "taskId"],
+            )
+        }
+        _ => return Err(denied()),
+    };
+    let params = params.as_object().ok_or_else(invalid_params)?;
+    if params.keys().any(|key| !fields.contains(&key.as_str())) {
+        return Err(invalid_params());
+    }
+    Ok(access)
+}
+
+#[derive(Default)]
+pub struct DesktopSelection {
+    pub revision: Mutex<u64>,
+    pub dialog: Mutex<()>,
+}
+
+impl DesktopSelection {
+    pub async fn current(&self, revision: u64) -> Option<tokio::sync::MutexGuard<'_, u64>> {
+        let guard = self.revision.lock().await;
+        (*guard == revision).then_some(guard)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restricts_the_desktop_to_explicit_methods_and_parameter_shapes() {
+        assert_eq!(
+            authorize("projects.add", &json!({"rootPath":"fixture-directory"})),
+            Err(denied())
+        );
+        for method in [
+            "projects.add",
+            "projects.remove",
+            "scripts.run",
+            "dispatch.send",
+            "unknown",
+        ] {
+            assert_eq!(authorize(method, &json!({})), Err(denied()));
+        }
+        assert_eq!(
+            authorize("git.status", &json!({"projectId":"p1"})),
+            Ok(Access::Read)
+        );
+        assert_eq!(
+            authorize(
+                "git.status",
+                &json!({"projectId":"p1", "worktreePath":"elsewhere"})
+            ),
+            Err(invalid_params())
+        );
+        assert_eq!(
+            authorize("quota.refresh", &json!([])),
+            Err(invalid_params())
+        );
+        assert_eq!(authorize("verify.run", &json!({})), Err(invalid_params()));
+        assert_eq!(
+            authorize("verify.run", &json!({"projectId":"p1"})),
+            Ok(Access::ConfirmVerify { project_id: "p1" })
+        );
+    }
+
+    #[test]
+    fn preferences_cannot_set_billing_project_or_unknown_keys() {
+        for key in [
+            "allow_additional_billing",
+            "active_project_id",
+            "unknown",
+            "layout:../../other",
+        ] {
+            assert_eq!(
+                authorize("settings.set", &json!({"key":key,"value":"p1"})),
+                Err(denied())
+            );
+        }
+        assert_eq!(
+            authorize(
+                "settings.set",
+                &json!({"key":"active_project_id","value":null})
+            ),
+            Ok(Access::Selection)
+        );
+        assert_eq!(
+            authorize("settings.set", &json!({"key":"layout:p1","value":{}})),
+            Ok(Access::Preferences {
+                layout_project: Some("p1")
+            })
+        );
+        assert_eq!(
+            authorize("settings.set", &json!({"key":"locale"})),
+            Err(invalid_params())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_project_change_invalidates_a_pending_native_decision() {
+        let selection = DesktopSelection::default();
+        let pending = *selection.revision.lock().await;
+        assert!(selection.current(pending).await.is_some());
+        *selection.revision.lock().await += 1;
+        assert!(selection.current(pending).await.is_none());
+    }
+}

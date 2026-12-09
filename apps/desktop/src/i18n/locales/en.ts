@@ -126,6 +126,7 @@ export const en = {
   'welcome.body': 'Choose a project folder to start.',
   'errors.E_PATH_NOT_FOUND': 'The folder {path} does not exist.',
   'errors.E_NOT_A_DIRECTORY': '{path} is not a folder.',
+  'errors.E_PROJECT_ROOT_CHANGED': 'Select the project root directly in the folder dialog: {path}.',
   'errors.E_PERMISSION_DENIED': 'No permission to read {path}.',
   'errors.E_ALREADY_REGISTERED':
     'The folder {path} is already registered, but it could not be opened.',

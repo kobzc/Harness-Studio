@@ -217,6 +217,43 @@ try {
   );
   checks.push('Three global quota circles rendered');
 
+  const csp = await execute(`
+    return new Promise(resolve => {
+      const node = document.createElement('script');
+      const timeout = setTimeout(() => resolve(null), 3000);
+      document.addEventListener('securitypolicyviolation', event => {
+        if (event.blockedURI === 'inline' && event.effectiveDirective.startsWith('script-src')) {
+          clearTimeout(timeout);
+          resolve({ directive: event.effectiveDirective, policy: event.originalPolicy });
+        }
+      });
+      node.textContent = 'document.documentElement.dataset.hsCspFixture = "executed"';
+      document.head.append(node);
+      node.remove();
+    });
+  `);
+  assert.ok(csp, 'the bundled policy must block unsigned inline scripts');
+  assert.match(csp.policy, /connect-src\s+ipc:/);
+  assert.doesNotMatch(csp.policy.match(/script-src[^;]*/)?.[0] ?? '', /unsafe-inline|unsafe-eval/);
+  assert.equal(
+    await execute('return document.documentElement.dataset.hsCspFixture ?? null;'),
+    null,
+  );
+  await eventually('bundled fonts loaded under the CSP', () =>
+    execute(`return document.fonts.ready.then(() =>
+      [...document.fonts].some(font => font.family.includes('Inter Tight') && font.status === 'loaded'))`),
+  );
+  checks.push('Release CSP blocked an unsigned inline script and loaded bundled fonts');
+  const desktopError = (method, params) =>
+    execute(
+      'return window.__TAURI_INTERNALS__.invoke("core_call", { method: arguments[0], params: arguments[1] }).then(() => null, error => error.data?.code);',
+      method,
+      params,
+    );
+  assert.equal(await desktopError('desktop.fixture.unknown', {}), 'E_DESKTOP_NOT_AUTHORIZED');
+  assert.equal(await desktopError('settings.get', { key: 1 }), 'E_INVALID_PARAMS');
+  checks.push('The packaged desktop rejected an unlisted method and malformed settings parameters');
+
   const project = await eventually('register Unicode fixture via local IPC', setupProject);
   await command('/refresh', 'POST', {});
   await eventually('Unicode project loaded', () =>
@@ -475,6 +512,7 @@ try {
     webviewVersion: result.capabilities.browserVersion,
     evidence,
     checks,
+    csp,
     providerReadsDisabled: true,
   };
   await writeFile(join(evidence, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);

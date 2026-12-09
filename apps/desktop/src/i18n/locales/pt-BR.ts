@@ -128,6 +128,8 @@ export const ptBR: Record<MessageKey, string> = {
   'welcome.body': 'Escolha a pasta de um projeto para começar.',
   'errors.E_PATH_NOT_FOUND': 'A pasta {path} não existe.',
   'errors.E_NOT_A_DIRECTORY': '{path} não é uma pasta.',
+  'errors.E_PROJECT_ROOT_CHANGED':
+    'Selecione a raiz do projeto diretamente no diálogo de pastas: {path}.',
   'errors.E_PERMISSION_DENIED': 'Sem permissão para ler {path}.',
   'errors.E_ALREADY_REGISTERED': 'A pasta {path} já está cadastrada, mas não foi possível abri-la.',
   'errors.PROJECT_NOT_FOUND': 'Este projeto não está mais cadastrado.',

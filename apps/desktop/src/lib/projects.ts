@@ -1,11 +1,11 @@
 import type { Project } from '@hs/protocol';
-import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import type { Formatters } from '../i18n';
 import { useLayoutStore } from '../store/layout';
 import { type ProjectActionError, useUiStore } from '../store/ui';
 import { coreCall, coreErrorInfo } from './core';
-import { pickFolder } from './native';
+import { pickProject } from './native';
 
 /**
  * Project queries and actions shared by the Welcome screen, the footer switcher and the
@@ -78,13 +78,6 @@ export function relativeTime(
   return null;
 }
 
-function normalizePath(path: string): string {
-  return path
-    .replace(/[\\/]+$/, '')
-    .replace(/\//g, '\\')
-    .toLowerCase();
-}
-
 function toActionError(error: unknown, fallbackPath?: string): ProjectActionError {
   const info = coreErrorInfo(error);
   return { code: info.code, path: info.path ?? fallbackPath, detail: info.message };
@@ -97,34 +90,8 @@ export function projectSelectionGeneration(): number {
   return openSequence;
 }
 
-async function listProjects(qc: QueryClient): Promise<Project[]> {
-  return qc.fetchQuery({
-    queryKey: PROJECTS_KEY,
-    queryFn: () => coreCall('projects.list', {}),
-    staleTime: 0,
-  });
-}
-
-async function existingProjectId(
-  qc: QueryClient,
-  info: ReturnType<typeof coreErrorInfo>,
-  pickedPath: string,
-): Promise<string | null> {
-  const fromData = info.data?.project;
-  if (typeof fromData === 'object' && fromData !== null && 'id' in fromData) {
-    const id = (fromData as { id: unknown }).id;
-    if (typeof id === 'string') {
-      return id;
-    }
-  }
-  // The Tauri proxy flattens RPC errors to text, so the existing project is found by path.
-  const wanted = normalizePath(info.path ?? pickedPath);
-  const projects = await listProjects(qc);
-  return projects.find((project) => normalizePath(project.rootPath) === wanted)?.id ?? null;
-}
-
 export interface ProjectActions {
-  /** Native folder dialog → `projects.add` → `projects.open`. Resolves `true` when a project opened. */
+  /** Native selection and registration → `projects.open`. Resolves `true` when a project opened. */
   openFolder: () => Promise<boolean>;
   /** `projects.open`; the UI's active project changes only after it resolves. */
   openProject: (id: string) => Promise<boolean>;
@@ -183,37 +150,27 @@ export function useProjectActions(): ProjectActions {
       const beforeDialog = openSequence;
       useUiStore.getState().setProjectError(null);
       try {
-        let picked: string | null;
-        try {
-          picked = await pickFolder();
-        } catch (error) {
-          return beforeDialog === openSequence ? fail(error) : false;
-        }
-        if (!picked || beforeDialog !== openSequence) {
+        const project = await pickProject();
+        if (!project || beforeDialog !== openSequence) {
           return false;
         }
-        const sequence = ++openSequence;
-        try {
-          const project = await coreCall('projects.add', { rootPath: picked });
-          return sequence === openSequence
-            ? await openProject(project.id, picked, sequence)
-            : false;
-        } catch (error) {
-          if (sequence !== openSequence) {
-            return false;
-          }
-          const info = coreErrorInfo(error);
-          if (info.code === 'E_ALREADY_REGISTERED') {
-            const id = await existingProjectId(qc, info, picked).catch(() => null);
-            if (sequence !== openSequence) {
-              return false;
-            }
-            if (id) {
-              return await openProject(id, picked, sequence);
-            }
-          }
-          return fail(error, picked);
+        return await openProject(project.id, project.rootPath);
+      } catch (error) {
+        if (beforeDialog !== openSequence) {
+          return false;
         }
+        const info = coreErrorInfo(error);
+        const project = info.data?.project;
+        if (
+          info.code === 'E_ALREADY_REGISTERED' &&
+          typeof project === 'object' &&
+          project !== null &&
+          'id' in project &&
+          typeof project.id === 'string'
+        ) {
+          return await openProject(project.id, info.path);
+        }
+        return fail(error);
       } finally {
         folderDialogOpen = false;
       }

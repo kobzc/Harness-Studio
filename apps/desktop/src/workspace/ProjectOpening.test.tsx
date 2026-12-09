@@ -147,7 +147,9 @@ describe('opening projects from the interface', () => {
 
       await waitFor(() => expect(ui().activeProjectId).toBe(PROJECT_B.id));
       expect(native.pickFolder).toHaveBeenCalledTimes(1);
-      expect(core.calls('projects.add')).toEqual([{ rootPath: PROJECT_B.rootPath }]);
+      expect(core.calls('projects.add')).toEqual([
+        { rootPath: PROJECT_B.rootPath, exactRoot: true },
+      ]);
       expect(core.calls('projects.open')).toEqual([{ id: PROJECT_B.id }]);
       await waitFor(() => expect(layout().sidebar.activity).toBe('explorer'));
       expect(layout().sidebar.visible).toBe(true);
@@ -176,7 +178,7 @@ describe('opening projects from the interface', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
-    it('already registered folder (plain-text error): finds the project by path', async () => {
+    it('does not infer a registered project from an unstructured dialog error', async () => {
       const core = installFakeCore({
         handlers: {
           'projects.add': () => {
@@ -191,9 +193,9 @@ describe('opening projects from the interface', () => {
       renderWithQuery(<WorkspaceShell />);
       await user.click(within(await welcome()).getByRole('button', { name: /abrir pasta/i }));
 
-      await waitFor(() => expect(ui().activeProjectId).toBe(PROJECT_B.id));
-      expect(core.calls('projects.open')).toEqual([{ id: PROJECT_B.id }]);
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      expect(ui().activeProjectId).toBeNull();
+      expect(core.calls('projects.open')).toEqual([]);
     });
 
     it('cancelled dialog: nothing happens', async () => {
@@ -287,7 +289,9 @@ describe('opening projects from the interface', () => {
 
       await user.keyboard('{Control>}o{/Control}');
       await waitFor(() => expect(ui().activeProjectId).toBe(PROJECT_B.id));
-      expect(core.calls('projects.add')).toEqual([{ rootPath: PROJECT_B.rootPath }]);
+      expect(core.calls('projects.add')).toEqual([
+        { rootPath: PROJECT_B.rootPath, exactRoot: true },
+      ]);
     });
   });
 

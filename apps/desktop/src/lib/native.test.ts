@@ -1,17 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  type NativeTransport,
-  openExternal,
-  pickFolder,
-  revealInFolder,
-  setNativeTransport,
-} from './native';
+import { PROJECT_A } from '../workspace/test-utils';
+import { type NativeTransport, openProjectFile, pickProject, setNativeTransport } from './native';
 
 function fakeTransport(overrides: Partial<NativeTransport> = {}): NativeTransport {
   return {
-    pickFolder: vi.fn(async () => 'C:\\Área de Trabalho\\projeto ç'),
-    openExternal: vi.fn(async () => undefined),
-    revealInFolder: vi.fn(async () => undefined),
+    pickProject: vi.fn(async () => PROJECT_A),
+    openProjectFile: vi.fn(async () => undefined),
     ...overrides,
   };
 }
@@ -26,31 +20,42 @@ describe('lib/native', () => {
     const transport = fakeTransport();
     setNativeTransport(transport);
 
-    await expect(pickFolder()).resolves.toBe('C:\\Área de Trabalho\\projeto ç');
-    await openExternal('vscode://file/C:/x');
-    await revealInFolder('C:\\x\\y.md');
+    await expect(pickProject()).resolves.toBe(PROJECT_A);
+    await openProjectFile(PROJECT_A.rootPath, 'src/a.ts', 'vscode');
+    await openProjectFile(PROJECT_A.rootPath, 'docs/spec.md', 'reveal');
 
-    expect(transport.openExternal).toHaveBeenCalledWith('vscode://file/C:/x');
-    expect(transport.revealInFolder).toHaveBeenCalledWith('C:\\x\\y.md');
+    expect(transport.openProjectFile).toHaveBeenNthCalledWith(
+      1,
+      PROJECT_A.rootPath,
+      'src/a.ts',
+      'vscode',
+    );
+    expect(transport.openProjectFile).toHaveBeenNthCalledWith(
+      2,
+      PROJECT_A.rootPath,
+      'docs/spec.md',
+      'reveal',
+    );
   });
 
   it('returns null when the user cancels the dialog', async () => {
-    setNativeTransport(fakeTransport({ pickFolder: vi.fn(async () => null) }));
-    await expect(pickFolder()).resolves.toBeNull();
+    setNativeTransport(fakeTransport({ pickProject: vi.fn(async () => null) }));
+    await expect(pickProject()).resolves.toBeNull();
   });
 
-  it('returns VITE_HS_E2E_PICK_DIR without opening the dialog (E2E hook, ADR-0020)', async () => {
+  it('does not take a project path from the previous frontend fixture variable', async () => {
     const transport = fakeTransport();
     setNativeTransport(transport);
     vi.stubEnv('VITE_HS_E2E_PICK_DIR', 'C:\\e2e\\fixture dir');
 
-    await expect(pickFolder()).resolves.toBe('C:\\e2e\\fixture dir');
-    expect(transport.pickFolder).not.toHaveBeenCalled();
+    await expect(pickProject()).resolves.toBe(PROJECT_A);
+    expect(transport.pickProject).toHaveBeenCalledWith();
   });
 
   it('fails loudly outside Tauri when no transport is injected', async () => {
-    await expect(pickFolder()).rejects.toThrow(/native/i);
-    await expect(openExternal('https://example.com')).rejects.toThrow(/native/i);
-    await expect(revealInFolder('C:\\x')).rejects.toThrow(/native/i);
+    await expect(pickProject()).rejects.toThrow(/native/i);
+    await expect(openProjectFile(PROJECT_A.rootPath, 'src/a.ts', 'reveal')).rejects.toThrow(
+      /native/i,
+    );
   });
 });

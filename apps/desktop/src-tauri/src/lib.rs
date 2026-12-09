@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod core_supervisor;
+mod desktop_access;
 pub mod fs;
 pub mod job_object;
 pub mod pipe_client;
@@ -48,6 +49,7 @@ pub fn run() {
             app.manage(AppState {
                 supervisor,
                 pipe_client,
+                selection: desktop_access::DesktopSelection::default(),
             });
             app.manage(fs_state);
             Ok(())
@@ -56,11 +58,13 @@ pub fn run() {
             commands::core_call,
             commands::core_status,
             commands::core_restart,
+            commands::project_pick_and_register,
             commands::fs_list_files,
             commands::fs_search_files,
             commands::fs_read_file,
             commands::fs_write_file,
-            commands::fs_watch_project
+            commands::fs_watch_project,
+            commands::open_project_file
         ])
         .build(tauri::generate_context!())
         .expect("error while building Harness Studio");

@@ -16,6 +16,7 @@ export type ProjectServiceErrorCode =
   | 'E_PATH_NOT_FOUND'
   | 'E_NOT_A_DIRECTORY'
   | 'E_PERMISSION_DENIED'
+  | 'E_PROJECT_ROOT_CHANGED'
   | 'E_ALREADY_REGISTERED'
   | 'E_PROJECT_IN_USE';
 
@@ -34,6 +35,7 @@ export class ProjectServiceError extends Error {
 
 export interface ProjectClockOptions {
   now?: () => string;
+  exactRoot?: boolean;
 }
 
 const DEFAULT_RECENT_LIMIT = 10;
@@ -91,6 +93,13 @@ export class ProjectsService {
     await this.assertReadableDirectory(resolvedInput);
 
     const canonicalRoot = await this.resolveProjectRoot(resolvedInput);
+    if (options?.exactRoot && !samePath(resolvedInput, canonicalRoot)) {
+      throw new ProjectServiceError(
+        'E_PROJECT_ROOT_CHANGED',
+        'E_PROJECT_ROOT_CHANGED: Select the project root directly in the native folder dialog',
+        { path: canonicalRoot },
+      );
+    }
     const existing =
       this.projectsRepo.getByRootPath(canonicalRoot) ??
       this.projectsRepo.list().find((project) => samePath(project.rootPath, canonicalRoot));

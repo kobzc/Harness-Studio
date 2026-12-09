@@ -9,7 +9,6 @@ import { useUiStore } from '../../store/ui';
 import { installColorSchemeStub, type MediaStub } from '../../theme/test-utils';
 import { applyTheme } from '../../theme/theme';
 import { FileViewer } from './FileViewer';
-import { setUriOpener } from './openInVsCode';
 
 const ROOT = 'C:\\repo';
 
@@ -59,7 +58,6 @@ describe('FileViewer', () => {
   afterEach(() => {
     media.restore();
     setNativeTransport(null);
-    setUriOpener(null);
   });
 
   it('keeps the same CodeMirror instance when the theme changes and styles it with CSS variables', async () => {
@@ -192,16 +190,12 @@ describe('FileViewer', () => {
 
   it('a failing "Abrir no VS Code" or "Revelar na pasta" shows a translated inline notice', async () => {
     const user = userEvent.setup();
-    const revealInFolder = vi.fn(async () => {
+    const openProjectFile = vi.fn(async () => {
       throw new Error('opener denied');
     });
     setNativeTransport({
-      pickFolder: vi.fn(async () => null),
-      openExternal: vi.fn(async () => {}),
-      revealInFolder,
-    });
-    setUriOpener(async () => {
-      throw new Error('no handler for vscode://');
+      pickProject: vi.fn(async () => null),
+      openProjectFile,
     });
     render(<FileViewer path="src/main.ts" rootPath={ROOT} buffer={buffer()} onChange={() => {}} />);
 
@@ -212,7 +206,7 @@ describe('FileViewer', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Não foi possível revelar o arquivo na pasta.',
     );
-    expect(revealInFolder).toHaveBeenCalledWith('C:\\repo\\src\\main.ts');
+    expect(openProjectFile).toHaveBeenCalledWith(ROOT, 'src/main.ts', 'reveal');
 
     await user.click(screen.getByRole('button', { name: 'Fechar aviso' }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();

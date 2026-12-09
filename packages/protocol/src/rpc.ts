@@ -207,7 +207,7 @@ export interface RpcMethods {
     result: Record<string, never>;
   };
   'projects.add': {
-    params: { rootPath: string };
+    params: { rootPath: string; exactRoot?: true };
     result: Project;
   };
   'projects.list': {
@@ -294,8 +294,18 @@ export interface RpcMethods {
     params: { id: string; args: Record<string, unknown> };
     result: ScriptRunResult;
   };
+  'verify.describe': {
+    params: { id: string };
+    result: { digest: string; commands: Array<{ run: string[]; cwd: string; envKeys: string[] }> };
+  };
   'verify.run': {
-    params: { projectId: string; worktreePath?: string; taskId?: string };
+    params: {
+      projectId: string;
+      worktreePath?: string;
+      taskId?: string;
+      requireActiveProject?: true;
+      expectedConfigDigest?: string;
+    };
     result: VerifyResult;
   };
   'report.build': {

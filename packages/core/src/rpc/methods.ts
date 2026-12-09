@@ -20,7 +20,12 @@ import {
   type RpcNotifications,
   TaskClassSchema,
 } from '@hs/protocol';
-import { runVerifyBundle, VerifyConfigError } from '@hs/scripts';
+import {
+  loadVerifyConfig,
+  runVerifyBundle,
+  VerifyConfigError,
+  verifyConfigDigest,
+} from '@hs/scripts';
 import { ulid } from 'ulid';
 import { z } from 'zod';
 import { CAPABILITY_SEED } from '../capabilities/seed.js';
@@ -44,7 +49,11 @@ import {
 } from '../insights/index.js';
 import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
 import { ProjectConfigError } from '../project/config.js';
-import { ProjectServiceError, type ProjectsService } from '../projects/service.js';
+import {
+  ACTIVE_PROJECT_SETTING_KEY,
+  ProjectServiceError,
+  type ProjectsService,
+} from '../projects/service.js';
 import { buildProjectReport, ReportBuildError } from '../report/build.js';
 import { decideRoute, listDispatchOptions } from '../routing/decision.js';
 import { RoutingService, RoutingServiceError } from '../routing/service.js';
@@ -143,6 +152,7 @@ const SettingsSetParamsSchema = z.object({
 
 const ProjectsAddParamsSchema = z.object({
   rootPath: z.string().min(1),
+  exactRoot: z.literal(true).optional(),
 });
 
 const ProjectsSetActiveParamsSchema = z.object({
@@ -220,6 +230,11 @@ const VerifyRunParamsSchema = z.object({
   projectId: z.string().min(1),
   worktreePath: z.string().min(1).optional(),
   taskId: z.string().min(1).optional(),
+  requireActiveProject: z.literal(true).optional(),
+  expectedConfigDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
 });
 
 const ReportBuildParamsSchema = z.object({
@@ -373,9 +388,9 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
   registry.register('projects.add', {
     paramsSchema: ProjectsAddParamsSchema,
     handler: async (rawParams) => {
-      const { rootPath } = rawParams as z.infer<typeof ProjectsAddParamsSchema>;
+      const { rootPath, exactRoot } = rawParams as z.infer<typeof ProjectsAddParamsSchema>;
       try {
-        return await deps.projects.add(rootPath);
+        return await deps.projects.add(rootPath, { exactRoot });
       } catch (err) {
         throwProjectRpcError(err);
       }
@@ -930,13 +945,44 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     },
   });
 
+  registry.register('verify.describe', {
+    paramsSchema: ProjectsIdParamsSchema,
+    handler: async (rawParams) => {
+      const { id } = rawParams as z.infer<typeof ProjectsIdParamsSchema>;
+      const project = requireProject(id);
+      try {
+        const config = await loadVerifyConfig(project.rootPath);
+        return {
+          digest: verifyConfigDigest(config),
+          commands: config.steps.map((step) => ({
+            run: [step.cmd, ...step.args],
+            cwd: step.cwd ?? '.',
+            envKeys: Object.keys(step.env ?? {}),
+          })),
+        };
+      } catch (error) {
+        if (error instanceof VerifyConfigError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, error.message, { code: error.code });
+        }
+        throw error;
+      }
+    },
+  });
+
   registry.register('verify.run', {
     paramsSchema: VerifyRunParamsSchema,
     handler: async (rawParams) => {
-      const { projectId, worktreePath, taskId } = rawParams as z.infer<
-        typeof VerifyRunParamsSchema
-      >;
+      const { projectId, worktreePath, taskId, requireActiveProject, expectedConfigDigest } =
+        rawParams as z.infer<typeof VerifyRunParamsSchema>;
       const project = requireProject(projectId);
+      if (
+        requireActiveProject &&
+        deps.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) !== projectId
+      ) {
+        throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The project is no longer active', {
+          code: 'E_DESKTOP_NOT_AUTHORIZED',
+        });
+      }
 
       if (taskId !== undefined) {
         const task = deps.repos.tasks.getById(taskId);
@@ -960,6 +1006,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       try {
         const result = await runVerifyBundle({
           repoRoot: targetWorktree,
+          expectedConfigDigest,
           runId: ulid(),
           rawDir: deps.rawDir,
           onProgress: (event) => {

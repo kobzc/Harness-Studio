@@ -79,8 +79,8 @@ Valem para todas as tarefas e para toda revisão.
    - `projects.remove { id }`: remove só o cadastro, nunca toca os arquivos.
    - Uma pasta sem Git é aceita; `git.status` nesse projeto responde `E_NOT_A_GIT_REPO`, não uma exceção genérica.
 3. Plugins Tauri v2 `tauri-plugin-dialog` e `tauri-plugin-opener` (Rust + JS `@tauri-apps/plugin-dialog`, `@tauri-apps/plugin-opener`), com permissões mínimas em `capabilities/default.json`: `dialog:allow-open` e `opener:allow-open-url` restrita aos esquemas `vscode:` e `https:`, mais `opener:allow-reveal-item-in-dir`.
-4. `lib/native.ts`: `pickFolder(): Promise<string | null>`, `openExternal(url)`, `revealInFolder(path)`. Em testes e fora do Tauri usa transporte injetável (`setNativeTransport`). Se a variável de build `VITE_HS_E2E_PICK_DIR` estiver definida, `pickFolder` a devolve sem abrir o diálogo (gancho do E2E, ADR-0020).
-5. `openInVsCode` passa a usar `openExternal` (`vscode://file/<caminho>`).
+4. `lib/native.ts`: `pickProject()` solicita o seletor e o cadastro no shell. Testes de componente usam transporte injetável (`setNativeTransport`). A carga de release reserva a escolha de pasta ao seletor nativo.
+5. `openProjectFile(rootPath, relPath, action)` valida no Rust o destino para abrir no VS Code ou revelar no gerenciador de arquivos. [ADR-0016](../adr/0016-ciclo-de-vida-de-projetos.md)
 
 **Testes de aceite:**
 - Core: caminho com espaço e acento (`Área de Trabalho/projeto ç`), caminho inexistente, arquivo em vez de pasta, já cadastrado, pasta sem Git, `projects.recent` ordenado, migration 002 idempotente sobre um banco 001 existente.
@@ -215,7 +215,7 @@ Valem para todas as tarefas e para toda revisão.
 3. **`fs_write_file { rootPath, relPath, content, expectedHash }`** em Rust: mesma validação de caminho de `read.rs` (relativo, sem `..`, sem prefixo de unidade, alvo canônico dentro da raiz — bloqueia *junction*/symlink), rejeita nomes reservados do Windows (`CON`, `NUL`, `COM1`…) e ADS (`:` no nome), limite de 2 MiB, escrita atômica (arquivo temporário no mesmo diretório + rename), `E_CONFLICT` quando o hash atual do disco difere de `expectedHash` (SHA-256 do conteúdo lido). `fs_read_file` passa a devolver o `hash`.
 4. Validar no Rust que `rootPath` de `fs_*` é a raiz de um projeto cadastrado (o comando pergunta ao core via `projects.list` com cache, ou a UI passa o `projectId` e o Rust resolve) — escolher a opção mais simples e documentar no relatório.
 5. Editor: CodeMirror editável com o tema da Task 3, indicador de sujo na aba, `Ctrl+S` salva, conflito mostra opções "Recarregar do disco" / "Sobrescrever" / "Cancelar"; fechar aba suja pede confirmação; arquivo binário ou acima do limite abre somente leitura com aviso.
-6. "Abrir no VS Code" via `openExternal` (Task 2); "Revelar na pasta" via `revealInFolder`.
+6. “Abrir no VS Code” e “Revelar na pasta” via `openProjectFile`, com a ação correspondente.
 
 **Testes de aceite:**
 - Rust: travessia (`..`), absoluto, *junction* para fora da raiz, nome reservado, ADS, 2 MiB + 1, atomicidade (falha no meio não corrompe), `E_CONFLICT`.

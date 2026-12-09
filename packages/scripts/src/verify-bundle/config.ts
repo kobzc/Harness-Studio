@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import yaml from 'yaml';
@@ -11,6 +12,7 @@ const WINDOWS_DRIVE_REGEX = /^[A-Za-z]:/;
 export type VerifyConfigErrorCode =
   | 'VERIFY_CONFIG_MISSING'
   | 'INVALID_VERIFY_CONFIG'
+  | 'VERIFY_CONFIG_CHANGED'
   | 'PATH_ESCAPES';
 
 /** Domain error thrown when `.harness-studio/verify.yaml` is missing, malformed, or escapes repo root. */
@@ -45,6 +47,10 @@ export interface VerifyConfig {
   steps: VerifyStepConfig[];
   acceptance?: Record<string, VerifyAcceptanceMapping>;
   configPath: string;
+}
+
+export function verifyConfigDigest(config: VerifyConfig): string {
+  return createHash('sha256').update(JSON.stringify(config)).digest('hex');
 }
 
 const VerifyStepRawSchema = z

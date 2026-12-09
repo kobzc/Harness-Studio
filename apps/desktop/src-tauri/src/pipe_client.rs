@@ -299,12 +299,42 @@ struct ActiveConnection {
     writer_task: JoinHandle<()>,
 }
 
+pub struct PendingReply {
+    id: u64,
+    method: String,
+    pending: PendingMap,
+    receiver: oneshot::Receiver<Result<Value, PipeClientError>>,
+}
+
+impl PendingReply {
+    pub async fn wait(self) -> Result<Value, PipeClientError> {
+        match tokio::time::timeout(REQUEST_TIMEOUT, self.receiver).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(PipeClientError::ConnectionClosed),
+            Err(_) => {
+                self.pending.lock().await.remove(&self.id);
+                Err(PipeClientError::Timeout {
+                    method: self.method,
+                })
+            }
+        }
+    }
+}
+
 impl ActiveConnection {
     fn is_closed(&self) -> bool {
         !self.lease.is_live() || self.write_tx.is_closed()
     }
 
     async fn send_request(&self, method: &str, params: Value) -> Result<Value, PipeClientError> {
+        self.enqueue_request(method, params).await?.wait().await
+    }
+
+    async fn enqueue_request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<PendingReply, PipeClientError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let payload = json!({
             "jsonrpc": "2.0",
@@ -328,17 +358,12 @@ impl ActiveConnection {
             return Err(PipeClientError::ConnectionClosed);
         }
 
-        match tokio::time::timeout(REQUEST_TIMEOUT, rx).await {
-            Ok(Ok(res)) => res,
-            Ok(Err(_)) => Err(PipeClientError::ConnectionClosed),
-            Err(_) => {
-                let mut guard = self.pending.lock().await;
-                guard.remove(&id);
-                Err(PipeClientError::Timeout {
-                    method: method.to_string(),
-                })
-            }
-        }
+        Ok(PendingReply {
+            id,
+            method: method.into(),
+            pending: self.pending.clone(),
+            receiver: rx,
+        })
     }
 
     fn abort(&self) {
@@ -463,6 +488,18 @@ impl PipeClient {
     pub async fn ensure_connected(&self) -> Result<(), PipeClientError> {
         let _ = self.get_or_connect().await?;
         Ok(())
+    }
+
+    /// Queues the call before releasing the desktop selection lock, without blocking it on the reply.
+    pub async fn begin_call(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<PendingReply, PipeClientError> {
+        self.get_or_connect()
+            .await?
+            .enqueue_request(method, params)
+            .await
     }
 
     async fn get_or_connect(&self) -> Result<Arc<ActiveConnection>, PipeClientError> {

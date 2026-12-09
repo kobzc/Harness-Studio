@@ -18,6 +18,7 @@ import {
   isPathInsideRepo,
   loadVerifyConfig,
   VerifyConfigError,
+  verifyConfigDigest,
 } from './config.js';
 import { type JunitTotals, mergeJunitTotals, parseJunitXml } from './junit.js';
 
@@ -123,6 +124,7 @@ export interface VerifyProgressEvent {
 }
 
 export interface RunVerifyBundleOptions {
+  expectedConfigDigest?: string;
   repoRoot: string;
   runId?: string;
   rawDir?: string;
@@ -769,6 +771,12 @@ function buildBoundedTail(
 export async function runVerifyBundle(options: RunVerifyBundleOptions): Promise<VerifyResult> {
   const canonicalRoot = await canonicalizePath(options.repoRoot);
   const config = await loadVerifyConfig(canonicalRoot);
+  if (options.expectedConfigDigest && verifyConfigDigest(config) !== options.expectedConfigDigest) {
+    throw new VerifyConfigError(
+      'VERIFY_CONFIG_CHANGED',
+      'Verification configuration changed after confirmation',
+    );
+  }
 
   const deps = options.deps ?? {};
   const runCommand = deps.runCommand ?? defaultRunCommand;
