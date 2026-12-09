@@ -211,7 +211,7 @@ try {
   );
   checks.push('Three global quota circles rendered');
 
-  await eventually('register Unicode fixture via local IPC', setupProject);
+  const project = await eventually('register Unicode fixture via local IPC', setupProject);
   await command('/refresh', 'POST', {});
   await eventually('Unicode project loaded', () =>
     execute('return document.body.innerText.includes("Projeto Árvore sem Git")'),
@@ -231,6 +231,20 @@ try {
   await screenshot('explorer-editor');
 
   const activeEditor = '[data-tab-panel]:not([hidden]) .cm-content';
+  await execute(
+    'return window.__TAURI_INTERNALS__.invoke("fs_watch_project", { rootPath: arguments[0] });',
+    project.rootPath,
+  );
+  const watcherChange = '// alteração externa com editor limpo\n';
+  await writeFile(sample, watcherChange);
+  await eventually('watcher reloads the clean editor', () =>
+    execute(
+      'return document.querySelector(arguments[0])?.textContent.includes(arguments[1]);',
+      activeEditor,
+      watcherChange.trim(),
+    ),
+  );
+  checks.push('The packaged watcher refreshed the clean editor after an external change');
   await command(`/element/${await findElement(activeEditor)}/value`, 'POST', {
     text: '// local draft',
   });

@@ -13,7 +13,6 @@ use thiserror::Error;
 
 pub use index::{build_file_index, FileIndex};
 pub use read::{read_scoped_file, sha256_hex, DEFAULT_MAX_READ_BYTES, MAX_READ_BYTES_CEILING};
-pub use roots::RegisteredRoots;
 pub use search::{search_files, DEFAULT_SEARCH_LIMIT};
 pub use watch::{ProjectWatcher, DEBOUNCE_MS};
 pub use write::{write_scoped_file, MAX_WRITE_BYTES};
@@ -160,17 +159,11 @@ struct WatcherSlot {
 pub struct FsState {
     indexes: Arc<Mutex<HashMap<PathBuf, Arc<FileIndex>>>>,
     watcher_slot: Arc<Mutex<WatcherSlot>>,
-    registered_roots: Arc<RegisteredRoots>,
 }
 
 impl FsState {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Canonical roots of the registered projects (cached `projects.list`).
-    pub fn registered_roots(&self) -> &RegisteredRoots {
-        &self.registered_roots
     }
 
     pub fn get_or_build_index(&self, root: &Path) -> Result<Arc<FileIndex>, FsError> {
@@ -200,9 +193,21 @@ impl FsState {
         Ok(built)
     }
 
+    /// Orders watch requests before the caller awaits authorization from the core.
+    pub fn reserve_watch_request(&self) -> Result<u64, FsError> {
+        let mut slot = self
+            .watcher_slot
+            .lock()
+            .map_err(|_| FsError::Watch("watcher state lock poisoned".to_string()))?;
+        slot.generation = slot.generation.wrapping_add(1);
+        Ok(slot.generation)
+    }
+
     pub fn watch_project(
         &self,
         root: &Path,
+        project_root: String,
+        request_generation: u64,
         on_change: Arc<dyn Fn(FsChangeEvent) + Send + Sync>,
     ) -> Result<(), FsError> {
         let canonical = std::fs::canonicalize(root)
@@ -211,20 +216,16 @@ impl FsState {
             return Err(FsError::InvalidRoot(root.display().to_string()));
         }
 
-        // Claim a new watcher generation and detach any previous watcher under the lock,
-        // then drop the previous watcher outside the lock to prevent lock-order deadlocks.
-        let (my_gen, previous) = {
+        // Detach the previous watcher under the lock and drop it outside to avoid deadlocks.
+        let previous = {
             let mut slot = self
                 .watcher_slot
                 .lock()
                 .map_err(|_| FsError::Watch("watcher state lock poisoned".to_string()))?;
-            if slot.shut_down {
+            if slot.shut_down || slot.generation != request_generation {
                 return Ok(());
             }
-            slot.generation = slot.generation.wrapping_add(1);
-            let generation = slot.generation;
-            let previous = slot.watcher.take();
-            (generation, previous)
+            slot.watcher.take()
         };
         drop(previous);
 
@@ -236,7 +237,6 @@ impl FsState {
 
         let indexes_for_cb = Arc::clone(&self.indexes);
         let root_for_cb = canonical.clone();
-        let display_root = root.to_string_lossy().into_owned();
 
         let watcher = ProjectWatcher::start(
             &canonical,
@@ -247,14 +247,14 @@ impl FsState {
                     }
                 }
                 on_change(FsChangeEvent {
-                    root_path: display_root.clone(),
+                    root_path: project_root.clone(),
                     changed_paths,
                 });
             }),
         )?;
 
         // Install the newly created watcher only if no newer `watch_project` or `shutdown`
-        // superseded `my_gen`. Drop any stale or displaced watcher outside the lock.
+        // superseded this request. Drop any stale or displaced watcher outside the lock.
         let candidate = ActiveWatcher {
             _root: canonical,
             _watcher: watcher,
@@ -264,7 +264,7 @@ impl FsState {
                 .watcher_slot
                 .lock()
                 .map_err(|_| FsError::Watch("watcher state lock poisoned".to_string()))?;
-            if !slot.shut_down && slot.generation == my_gen {
+            if !slot.shut_down && slot.generation == request_generation {
                 slot.watcher.replace(candidate)
             } else {
                 Some(candidate)
@@ -318,6 +318,19 @@ mod tests {
     use std::thread;
     use std::time::Duration;
     use tempfile::TempDir;
+
+    fn start_watch(
+        state: &FsState,
+        root: &Path,
+        on_change: Arc<dyn Fn(FsChangeEvent) + Send + Sync>,
+    ) -> Result<(), FsError> {
+        state.watch_project(
+            root,
+            root.display().to_string(),
+            state.reserve_watch_request()?,
+            on_change,
+        )
+    }
 
     #[test]
     fn fs_errors_serialize_as_code_path_and_detail() {
@@ -375,9 +388,13 @@ mod tests {
         let events: Arc<Mutex<Vec<FsChangeEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_clone = Arc::clone(&events);
 
+        let project_root = dir.path().display().to_string();
+        let canonical = fs::canonicalize(dir.path()).unwrap();
         state
             .watch_project(
-                dir.path(),
+                &canonical,
+                project_root.clone(),
+                state.reserve_watch_request().unwrap(),
                 Arc::new(move |evt| {
                     events_clone.lock().unwrap().push(evt);
                 }),
@@ -400,6 +417,7 @@ mod tests {
         assert!(recorded
             .iter()
             .any(|evt| evt.changed_paths.iter().any(|p| p == "added.md")));
+        assert!(recorded.iter().all(|evt| evt.root_path == project_root));
         drop(recorded);
 
         state.shutdown();
@@ -416,19 +434,29 @@ mod tests {
         let events_b: Arc<Mutex<Vec<FsChangeEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_b_cb = Arc::clone(&events_b);
 
+        start_watch(
+            &state,
+            dir_a.path(),
+            Arc::new(move |evt| events_a_cb.lock().unwrap().push(evt)),
+        )
+        .expect("watch project A");
+
+        let delayed_request = state.reserve_watch_request().unwrap();
+        start_watch(
+            &state,
+            dir_b.path(),
+            Arc::new(move |evt| events_b_cb.lock().unwrap().push(evt)),
+        )
+        .expect("watch project B");
+        let delayed_events = Arc::clone(&events_a);
         state
             .watch_project(
                 dir_a.path(),
-                Arc::new(move |evt| events_a_cb.lock().unwrap().push(evt)),
+                dir_a.path().display().to_string(),
+                delayed_request,
+                Arc::new(move |evt| delayed_events.lock().unwrap().push(evt)),
             )
-            .expect("watch project A");
-
-        state
-            .watch_project(
-                dir_b.path(),
-                Arc::new(move |evt| events_b_cb.lock().unwrap().push(evt)),
-            )
-            .expect("watch project B");
+            .expect("late authorization must not restore A's watcher");
 
         fs::write(dir_a.path().join("ignored_a.txt"), "a").unwrap();
         fs::write(dir_b.path().join("seen_b.txt"), "b").unwrap();
@@ -459,12 +487,12 @@ mod tests {
         let events: Arc<Mutex<Vec<FsChangeEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_cb = Arc::clone(&events);
 
-        state
-            .watch_project(
-                dir.path(),
-                Arc::new(move |evt| events_cb.lock().unwrap().push(evt)),
-            )
-            .expect("watch_project after shutdown should return cleanly");
+        start_watch(
+            &state,
+            dir.path(),
+            Arc::new(move |evt| events_cb.lock().unwrap().push(evt)),
+        )
+        .expect("watch_project after shutdown should return cleanly");
 
         assert!(
             !state.has_active_watcher(),
@@ -495,7 +523,7 @@ mod tests {
                 dir_b.path().to_path_buf()
             };
             handles.push(thread::spawn(move || {
-                let _ = state_clone.watch_project(&target, Arc::new(|_| {}));
+                let _ = start_watch(&state_clone, &target, Arc::new(|_| {}));
             }));
         }
 
@@ -508,7 +536,8 @@ mod tests {
         // After shutdown, no watcher should fire for writes in either directory.
         let post_events: Arc<Mutex<Vec<FsChangeEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let post_cb = Arc::clone(&post_events);
-        let _ = state.watch_project(
+        let _ = start_watch(
+            &state,
             dir_a.path(),
             Arc::new(move |evt| post_cb.lock().unwrap().push(evt)),
         );

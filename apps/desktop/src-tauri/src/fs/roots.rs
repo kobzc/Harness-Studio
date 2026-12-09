@@ -1,59 +1,29 @@
 use crate::fs::FsError;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-/// Cache of the canonical roots of the projects registered in the core (`projects.list`).
-///
-/// Every `fs_*` command checks its `rootPath` here, so the webview can never widen file access
-/// beyond the registered projects: a miss refreshes the cache once, then fails `NotRegistered`.
-#[derive(Default)]
-pub struct RegisteredRoots {
-    roots: Mutex<Option<Vec<PathBuf>>>,
-}
-
-impl RegisteredRoots {
-    /// Returns the canonical form of `root` when it is (canonically) the root of a registered
-    /// project. `fetch` lists the registered roots; it runs at most once, and only on a miss.
-    pub async fn ensure<F, Fut>(&self, root: &Path, fetch: F) -> Result<PathBuf, FsError>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<Vec<String>, String>>,
-    {
-        let not_registered = || FsError::NotRegistered(root.display().to_string());
-        // An unreadable root cannot canonically equal any registered root (and probing paths
-        // outside the projects must not reveal whether they exist).
-        let canonical = std::fs::canonicalize(root).map_err(|_| not_registered())?;
-        if self.contains(&canonical) {
-            return Ok(canonical);
-        }
-
-        let listed = fetch().await.map_err(|_| not_registered())?;
-        let refreshed: Vec<PathBuf> = listed
+/// Resolves a root against the current project registry for one filesystem operation.
+pub async fn require_registered_root<F, Fut>(root: &Path, fetch: F) -> Result<PathBuf, FsError>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<Vec<String>, String>>,
+{
+    let not_registered = || FsError::NotRegistered(root.display().to_string());
+    let listed = fetch().await.map_err(|_| not_registered())?;
+    let candidate = root.to_path_buf();
+    // Canonicalizing a registered directory can block on an offline volume.
+    tokio::task::spawn_blocking(move || {
+        let canonical = std::fs::canonicalize(candidate).ok()?;
+        listed
             .iter()
             .filter_map(|path| std::fs::canonicalize(path).ok())
-            .collect();
-        if let Ok(mut guard) = self.roots.lock() {
-            *guard = Some(refreshed);
-        }
-
-        if self.contains(&canonical) {
-            Ok(canonical)
-        } else {
-            Err(not_registered())
-        }
-    }
-
-    fn contains(&self, canonical: &Path) -> bool {
-        self.roots
-            .lock()
-            .map(|guard| {
-                guard
-                    .as_ref()
-                    .is_some_and(|roots| roots.iter().any(|root| same_path(root, canonical)))
-            })
-            .unwrap_or(false)
-    }
+            .any(|path| same_path(&path, &canonical))
+            .then_some(canonical)
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or_else(not_registered)
 }
 
 /// Canonical paths compare case-insensitively on Windows (NTFS is case-insensitive).
@@ -94,36 +64,50 @@ mod tests {
     }
 
     #[test]
-    fn accepts_a_registered_root_and_serves_later_checks_from_the_cache() {
+    fn checks_the_current_registry_once_per_operation() {
         let dir = TempDir::new().unwrap();
-        let roots = RegisteredRoots::default();
         let calls = AtomicUsize::new(0);
         let registered = vec![as_string(dir.path())];
 
         for _ in 0..3 {
             let list = registered.clone();
-            let canonical = block_on(roots.ensure(dir.path(), || {
+            let canonical = block_on(require_registered_root(dir.path(), || {
                 calls.fetch_add(1, Ordering::SeqCst);
                 async move { Ok(list) }
             }))
             .expect("registered root");
             assert_eq!(canonical, std::fs::canonicalize(dir.path()).unwrap());
         }
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            1,
-            "only the first miss fetches"
-        );
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 
     #[test]
-    fn a_miss_refreshes_once_then_fails_not_registered() {
+    fn a_root_must_still_be_registered_for_each_operation() {
+        let dir = TempDir::new().unwrap();
+        let listed = vec![as_string(dir.path())];
+        block_on(require_registered_root(dir.path(), || async { Ok(listed) }))
+            .expect("registered root");
+
+        let unavailable = block_on(require_registered_root(dir.path(), || async {
+            Err("core unavailable".to_string())
+        }));
+        assert!(matches!(unavailable, Err(FsError::NotRegistered(_))));
+
+        let after_removal = block_on(require_registered_root(dir.path(), || async { Ok(vec![]) }));
+        assert!(matches!(after_removal, Err(FsError::NotRegistered(_))));
+
+        let listed = vec![as_string(dir.path())];
+        block_on(require_registered_root(dir.path(), || async { Ok(listed) }))
+            .expect("registered again");
+    }
+
+    #[test]
+    fn a_missing_registration_fails_after_one_lookup() {
         let registered = TempDir::new().unwrap();
         let other = TempDir::new().unwrap();
-        let roots = RegisteredRoots::default();
         let calls = AtomicUsize::new(0);
 
-        let err = block_on(roots.ensure(other.path(), || {
+        let err = block_on(require_registered_root(other.path(), || {
             calls.fetch_add(1, Ordering::SeqCst);
             let list = vec![as_string(registered.path())];
             async move { Ok(list) }
@@ -131,23 +115,13 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, FsError::NotRegistered(_)), "got {err:?}");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-
-        // A project registered after the cache was filled is found by the refresh on miss.
-        let list = vec![as_string(registered.path()), as_string(other.path())];
-        block_on(roots.ensure(other.path(), || {
-            calls.fetch_add(1, Ordering::SeqCst);
-            async move { Ok(list) }
-        }))
-        .expect("refreshed cache now holds the new root");
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[test]
-    fn subfolders_parents_missing_paths_and_fetch_failures_are_not_registered() {
+    fn subfolders_parents_and_missing_paths_are_not_registered() {
         let parent = TempDir::new().unwrap();
         let repo = parent.path().join("repo");
         std::fs::create_dir_all(repo.join("sub")).unwrap();
-        let roots = RegisteredRoots::default();
         let registered = vec![as_string(&repo)];
 
         for candidate in [
@@ -157,7 +131,10 @@ mod tests {
             repo.join("sub").join(".."),
         ] {
             let list = registered.clone();
-            let result = block_on(roots.ensure(&candidate, || async move { Ok(list) }));
+            let result = block_on(require_registered_root(
+                &candidate,
+                || async move { Ok(list) },
+            ));
             match candidate.ends_with("..") {
                 // `repo/sub/..` canonically IS the registered root.
                 true => assert!(result.is_ok(), "{candidate:?} should resolve to the root"),
@@ -167,13 +144,6 @@ mod tests {
                 ),
             }
         }
-
-        let fresh = RegisteredRoots::default();
-        let err = block_on(fresh.ensure(&repo, || async {
-            Err::<Vec<String>, String>("core unavailable".to_string())
-        }))
-        .unwrap_err();
-        assert!(matches!(err, FsError::NotRegistered(_)), "got {err:?}");
     }
 
     #[test]
@@ -194,11 +164,10 @@ mod tests {
     #[test]
     fn compares_roots_case_insensitively_on_windows() {
         let dir = TempDir::new().unwrap();
-        let roots = RegisteredRoots::default();
         let upper = as_string(dir.path()).to_uppercase();
         let list = vec![upper];
         let lower = PathBuf::from(as_string(dir.path()).to_lowercase());
-        block_on(roots.ensure(&lower, || async move { Ok(list) }))
+        block_on(require_registered_root(&lower, || async move { Ok(list) }))
             .expect("case-only differences are the same root on Windows");
     }
 }

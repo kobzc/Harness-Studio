@@ -1,12 +1,12 @@
 use crate::core_supervisor::{CoreStatus, CoreSupervisor};
-use crate::fs::roots::project_roots_from_list;
+use crate::fs::roots::{project_roots_from_list, require_registered_root};
 use crate::fs::{
     read_scoped_file, search_files, write_scoped_file, FileEntry, FsCommandError, FsState,
     ReadFileResult, SearchHit, WriteFileResult,
 };
 use crate::pipe_client::{CoreCallError, PipeClient};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 
@@ -42,27 +42,21 @@ pub async fn core_restart(app: AppHandle, state: State<'_, AppState>) -> Result<
     supervisor.restart(app, pipe_client).await
 }
 
-/// Every `fs_*` command first checks that `root_path` is canonically the root of a project
-/// registered in the core (`projects.list`, cached in `FsState`), so the webview cannot widen
-/// file access to arbitrary folders.
+/// Uses the core's current project registry for each filesystem command.
 async fn ensure_registered_root(
     app_state: &AppState,
-    fs_state: &FsState,
     root_path: &str,
-) -> Result<(), FsCommandError> {
-    let pipe_client = Arc::clone(&app_state.pipe_client);
-    fs_state
-        .registered_roots()
-        .ensure(&PathBuf::from(root_path), || async move {
-            let listed = pipe_client
-                .call("projects.list", json!({}))
-                .await
-                .map_err(|err| err.to_string())?;
-            project_roots_from_list(&listed)
-        })
-        .await
-        .map(|_| ())
-        .map_err(FsCommandError::from)
+) -> Result<PathBuf, FsCommandError> {
+    require_registered_root(Path::new(root_path), || async {
+        let listed = app_state
+            .pipe_client
+            .call("projects.list", json!({}))
+            .await
+            .map_err(|err| err.to_string())?;
+        project_roots_from_list(&listed)
+    })
+    .await
+    .map_err(FsCommandError::from)
 }
 
 fn task_failed(command: &str, err: tokio::task::JoinError) -> FsCommandError {
@@ -75,9 +69,8 @@ pub async fn fs_list_files(
     state: State<'_, FsState>,
     root_path: String,
 ) -> Result<Vec<FileEntry>, FsCommandError> {
-    ensure_registered_root(&app_state, &state, &root_path).await?;
+    let root = ensure_registered_root(&app_state, &root_path).await?;
     let fs_state = state.inner().clone();
-    let root = PathBuf::from(root_path);
     tokio::task::spawn_blocking(move || {
         fs_state
             .get_or_build_index(&root)
@@ -96,9 +89,8 @@ pub async fn fs_search_files(
     query: String,
     limit: Option<usize>,
 ) -> Result<Vec<SearchHit>, FsCommandError> {
-    ensure_registered_root(&app_state, &state, &root_path).await?;
+    let root = ensure_registered_root(&app_state, &root_path).await?;
     let fs_state = state.inner().clone();
-    let root = PathBuf::from(root_path);
     tokio::task::spawn_blocking(move || {
         let index = fs_state.get_or_build_index(&root)?;
         Ok(search_files(&index, &query, limit))
@@ -110,13 +102,11 @@ pub async fn fs_search_files(
 #[tauri::command]
 pub async fn fs_read_file(
     app_state: State<'_, AppState>,
-    state: State<'_, FsState>,
     root_path: String,
     rel_path: String,
     max_bytes: Option<usize>,
 ) -> Result<ReadFileResult, FsCommandError> {
-    ensure_registered_root(&app_state, &state, &root_path).await?;
-    let root = PathBuf::from(root_path);
+    let root = ensure_registered_root(&app_state, &root_path).await?;
     tokio::task::spawn_blocking(move || {
         read_scoped_file(&root, &rel_path, max_bytes).map_err(FsCommandError::from)
     })
@@ -129,14 +119,12 @@ pub async fn fs_read_file(
 #[tauri::command]
 pub async fn fs_write_file(
     app_state: State<'_, AppState>,
-    state: State<'_, FsState>,
     root_path: String,
     rel_path: String,
     content: String,
     expected_hash: Option<String>,
 ) -> Result<WriteFileResult, FsCommandError> {
-    ensure_registered_root(&app_state, &state, &root_path).await?;
-    let root = PathBuf::from(root_path);
+    let root = ensure_registered_root(&app_state, &root_path).await?;
     tokio::task::spawn_blocking(move || {
         write_scoped_file(&root, &rel_path, &content, expected_hash.as_deref())
             .map_err(FsCommandError::from)
@@ -152,14 +140,16 @@ pub async fn fs_watch_project(
     state: State<'_, FsState>,
     root_path: String,
 ) -> Result<(), FsCommandError> {
-    ensure_registered_root(&app_state, &state, &root_path).await?;
+    let request_generation = state.reserve_watch_request()?;
+    let root = ensure_registered_root(&app_state, &root_path).await?;
     let fs_state = state.inner().clone();
-    let root = PathBuf::from(root_path);
     tokio::task::spawn_blocking(move || {
         let app_handle = app.clone();
         fs_state
             .watch_project(
                 &root,
+                root_path,
+                request_generation,
                 Arc::new(move |event| {
                     let _ = app_handle.emit("fs://changed", event);
                 }),
