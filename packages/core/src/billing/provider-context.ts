@@ -11,7 +11,10 @@ import { checkDispatch } from './guard.js';
 
 const Timestamp = z.number().int().nonnegative();
 const EvidenceStamp = { observedAt: Timestamp, expiresAt: Timestamp, source: z.string().min(1) };
-const ExecutionTarget = DispatchTargetSchema.extend({ serviceTier: z.string().min(1).max(40) });
+const ExecutionTarget = DispatchTargetSchema.extend({
+  effort: z.string().min(1).max(40),
+  serviceTier: z.enum(['standard', 'priority', 'flex', 'fast', 'ultrafast']),
+});
 
 export const ProviderIdentitySchema = z.strictObject({
   nativeAccountId: z.string().min(1).nullable(),
@@ -133,11 +136,7 @@ export function authorizeReadOnlyTarget(
   const proofs = evidence.capabilities.filter(
     (proof) => fresh(proof) && sameTarget(proof.target, target),
   );
-  if (
-    target.serviceTier === 'default' ||
-    proofs.length === 0 ||
-    proofs.some((proof) => !sameTarget(proof.effectiveTarget, target))
-  ) {
+  if (proofs.length === 0 || proofs.some((proof) => !sameTarget(proof.effectiveTarget, target))) {
     return { allowed: false, reason: 'capability_unverified' };
   }
 

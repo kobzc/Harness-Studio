@@ -18,13 +18,13 @@ const identity: ProviderIdentity = {
   planRaw: 'Pro',
   source: 'fixture',
 };
-const target: DispatchTarget & { serviceTier: string } = {
+const target = {
   provider: 'claude',
   model: 'claude-sonnet-5-5',
   effort: 'high',
   speed: 'standard',
   serviceTier: 'standard',
-};
+} as const satisfies DispatchTarget;
 const project: Pick<Project, 'id' | 'rootPath' | 'allowedProviders'> = {
   id: 'p1',
   rootPath: 'C:/Projeto Árvore',
@@ -135,8 +135,12 @@ describe('authenticated provider evidence', () => {
       expect(contexts.recordEvidence(first, evidence())).toBe(true);
       const context = contexts.current('claude');
       if (!context) throw new Error('Missing verified context');
-      const decide = (copy = context, exact = target, selected = project, time = clock) =>
-        authorizeReadOnlyTarget(copy, selected, exact, 15, time);
+      const decide = (
+        copy = context,
+        exact: DispatchTarget = target,
+        selected = project,
+        time = clock,
+      ) => authorizeReadOnlyTarget(copy, selected, exact, 15, time);
 
       expect(decide()).toEqual({ allowed: true });
       expect(decide(context, { ...target, effort: 'max' })).toMatchObject({
@@ -144,6 +148,14 @@ describe('authenticated provider evidence', () => {
         reason: 'capability_unverified',
       });
       expect(decide(context, { ...target, serviceTier: 'priority' })).toMatchObject({
+        allowed: false,
+        reason: 'capability_unverified',
+      });
+      expect(decide(context, { ...target, serviceTier: ' DEFAULT ' })).toMatchObject({
+        allowed: false,
+        reason: 'capability_unverified',
+      });
+      expect(decide(context, { ...target, effort: null })).toMatchObject({
         allowed: false,
         reason: 'capability_unverified',
       });

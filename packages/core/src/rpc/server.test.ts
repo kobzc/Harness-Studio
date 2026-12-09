@@ -412,7 +412,7 @@ describe('rpc/server', () => {
     await call('core.hello', { token: server.token, client: 'vitest', protocolVersion: 1 });
 
     const options = (await call('dispatch.options', { projectId: project.id })).result as Array<{
-      target: { provider: string; model: string; effort: string };
+      target: DispatchTarget;
     }>;
     expect(options.length).toBeGreaterThan(0);
     expect(options.every(({ target }) => target.provider === 'codex')).toBe(true);
@@ -443,9 +443,8 @@ describe('rpc/server', () => {
     });
 
     const now = Date.now();
-    const exact = { ...target, serviceTier: 'standard' } as DispatchTarget & {
-      serviceTier: string;
-    };
+    if (!target?.effort) throw new Error('Missing effort in preview fixture');
+    const exact = { ...target, effort: target.effort, serviceTier: 'standard' as const };
     const contexts = server.repos.providerContexts;
     const account = contexts.finishDiscovery(contexts.beginDiscovery('codex'), {
       mode: 'subscription',
