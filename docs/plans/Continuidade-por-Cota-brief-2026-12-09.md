@@ -4,9 +4,11 @@
 
 **Base consultada:** `v0.1-r/stabilize` em `46ce6a0`; candidato empacotado `663ec8d`. [Gate atual](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md), seção “Continuação após a revisão independente”.
 
+> **Esclarecimento posterior do PO em 2026-12-09:** a transferência principal é entre harnesses, como Antigravity → Codex/Claude. O HS também deve registrar plano/etapas para Zero-Cota/Tarefas, fornecer contexto mínimo suficiente, recomendar modelos homologados, atualizar catálogo/preços e guiar login sem exigir terminal. Ler as [decisões consolidadas de produto](Decisoes-de-Produto-Inteligencia-e-Experiencia-2026-12-09.md), que prevalecem sobre ambiguidades deste brief. As regras de continuidade e proteção abaixo permanecem.
+
 ## 1. Resultado desejado
 
-O usuário quer que o HS acompanhe os limites de uso das assinaturas e preserve a continuidade de uma tarefa quando um agente esgotar sua cota. Deve ser possível escolher entre aguardar, retomar automaticamente a sessão original após a recuperação ou transferir o trabalho para outro modelo/harness elegível. A automação só usa destinos, dados e ações autorizados para aquela tarefa/projeto e revalidados no contexto atual, sem ativar cobrança adicional.
+O usuário quer que o HS acompanhe os limites de uso das assinaturas e preserve a continuidade de uma tarefa quando um agente esgotar sua cota. Deve ser possível escolher entre aguardar, retomar automaticamente a sessão original após a recuperação ou transferir o trabalho para outro harness elegível, com recomendação do modelo adequado no destino. A automação só usa destinos, dados e ações autorizados para aquela tarefa/projeto e revalidados no contexto atual, sem ativar cobrança adicional.
 
 O compromisso de produto é **continuar do último estado verificável do trabalho**. Na mesma sessão, aproveitar a retomada nativa quando comprovada. Entre harnesses, transferir uma cápsula de contexto e os artefatos, preservando a linhagem da tarefa. Não prometer transportar raciocínio interno, cache, estado privado do provedor ou executar novamente um comando sem risco de duplicação.
 
@@ -86,6 +88,8 @@ A cápsula deve ser sanitizada e dimensionada à capacidade real de contexto do 
 “Equivalente” significa aprovado para aquele papel e classe de tarefa, com ferramentas, modalidade, contexto suficiente e critérios de qualidade definidos. Não estabelecer equivalência global por preço, marca ou rótulo de esforço.
 
 O Routing Studio deve permitir definir alternativas, piso de adequação, esforço mínimo, limites, revisão exigida e conjuntos de destinos autorizados. Se não houver candidato elegível, esperar ou pedir escolha; nunca reduzir qualidade ou proteção silenciosamente. Independência de revisão continua exigindo sessão nova.
+
+O próprio HS deve oferecer recomendações iniciais explicáveis com perfis homologados e versionados, capacidades observadas e política da tarefa. O usuário não precisa construir a inteligência do catálogo manualmente. A inteligência local, seu nível de evidência e os critérios de atualização estão nas decisões consolidadas.
 
 Trocar de modelo no mesmo pool não resolve uma cota já esgotada. O catálogo e a decisão precisam representar esse compartilhamento. A identidade/plano do PO não é um padrão global: Plus, Team, Max ou outros planos entram por evidências da conta. Fable continua condicionado a capacidade e cobertura verificadas, como qualquer modelo futuro.
 
