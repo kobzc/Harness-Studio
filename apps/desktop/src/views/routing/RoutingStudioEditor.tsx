@@ -258,7 +258,7 @@ export function RoutingStudioEditor({
     <>
       <section className={cardClass}>
         <h2 className="mb-3 text-sm font-semibold text-fg">{t('routing.studio.allowlist')}</h2>
-        <div className="grid gap-3 lg:grid-cols-3">
+        <div className="grid gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
           {PROVIDER_IDS.map((provider) => {
             const models = policy.allowed[provider] ?? [];
             const input = modelInput[provider] ?? '';
@@ -289,7 +289,7 @@ export function RoutingStudioEditor({
                 <ul className="space-y-1">
                   {models.map((model) => (
                     <li key={model} className="flex items-center justify-between gap-2 text-xs">
-                      <span className="break-all">{model}</span>
+                      <span className="min-w-0 break-words">{model}</span>
                       <button
                         className={actionClass}
                         type="button"

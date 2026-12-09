@@ -45,7 +45,7 @@ export function InsightsView() {
         >
           {t('insights.section.quota')}
         </h3>
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 @2xl:grid-cols-2 @4xl:grid-cols-3">
           {PROVIDER_IDS.map((providerId) => (
             <QuotaCard
               key={providerId}

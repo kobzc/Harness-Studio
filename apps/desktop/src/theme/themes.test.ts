@@ -208,11 +208,17 @@ describe('themes.css', () => {
   });
 
   it.each(PAIRS)(
-    '$name/$mode: code comments reach 3.8:1 on the editor background',
+    '$name/$mode: comments remain legible in the editor and on both diff backgrounds',
     ({ name, mode }) => {
       const t = resolveTokens(name, mode);
-      const ratio = contrast(t['--syn-comment'] as string, t['--ed-bg'] as string);
-      expect(ratio, `syn-comment on ed-bg = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(3.8);
+      const background = t['--ed-bg'] as string;
+      const comment = t['--syn-comment'] as string;
+      expect(contrast(t['--ed-gutter'] as string, background)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(comment, background)).toBeGreaterThanOrEqual(3.8);
+      for (const tint of ['--crit-soft', '--ok-soft']) {
+        const ratio = contrast(comment, composite(t[tint] as string, background));
+        expect(ratio, `syn-comment on ${tint} = ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(3.8);
+      }
     },
   );
 

@@ -80,14 +80,15 @@ export function DiskCompare({
           {diskText === null ? ` (${t('editor.compare.deleted')})` : ''}
         </span>
         <div className="flex min-w-0 items-center gap-2 border-l border-line px-3">
-          <span className="truncate">{t('editor.compare.mine')}</span>
+          <span className="min-w-0 break-words">{t('editor.compare.mine')}</span>
           <button
             type="button"
             onClick={onClose}
-            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-line-strong px-2 py-0.5 font-sans text-xs text-fg hover:bg-hover"
+            title={t('editor.compare.close')}
+            aria-label={t('editor.compare.close')}
+            className="ml-auto grid size-7 shrink-0 place-items-center rounded-md border border-line-strong text-fg hover:bg-hover"
           >
             <X className="size-3" aria-hidden="true" />
-            {t('editor.compare.close')}
           </button>
         </div>
       </div>
