@@ -112,3 +112,20 @@ Três execuções do executável extraído registraram mediana de **236,71 MiB d
 ### Revisão independente de segurança
 
 A revisão estática confirmou as regressões da trava de cobrança, da migração v2 e da avaliação por geração após os ajustes. Continuam abertos S-01 e S-02, a autenticação do endpoint IPC e suas ACLs, e as janelas residuais de mudança de namespace ou encerramento abrupto entre gravações e SQLite. A aprovação de filesystem, IPC e autorização operacional depende da resolução e da verificação dessas fronteiras. Nenhuma reprodução ofensiva ou leitura live foi executada.
+
+## S-01 — Revalidação da raiz nas novas operações de arquivo
+
+Incremento `14e803750567124c7e53561622dc0e1321002b68` em `v0.1-r/stabilize`, a partir de `89e46c3`. A branch de planejamento `plan/neon-integrated-continuity-2026-12-09` foi consultada em `cda0a813`. A direção de implementação da v0.2 continua condicionada ao Gate.
+
+- Listagem, busca, leitura, gravação e abertura de watcher consultam o cadastro do core a cada operação. A falha da consulta ou a ausência de cadastro recusam acesso com `E_NOT_REGISTERED`. O I/O usa a raiz canônica retornada e a canonicalização ocorre em tarefa bloqueante, fora do executor assíncrono.
+- A revisão independente encontrou uma divergência entre a representação canônica do Windows e o `rootPath` comparado pela interface. O evento conserva o identificador de cadastro. O pedido de abrir o watcher reserva a geração antes de consultar o core. Uma resposta tardia de uma seleção anterior deixa a inscrição mais recente intacta.
+- A regressão com consulta simulada falhou antes da correção. Após a alteração, os testes cobriram recusa após remoção, falha fechada quando o core está indisponível, novo cadastro, identidade no evento e ordem das inscrições. Lint, typecheck, Clippy, 979 testes JavaScript e 76 testes Rust passaram nesta rodada.
+- A revalidação independente é estática e circunscrita às novas operações. Continuam em aberto a revogação e a retomada de watchers já ativos, operações em voo, S-02, identidade e ACLs do endpoint IPC e riscos residuais de concorrência no filesystem.
+
+O candidato `14e8037` foi empacotado em `Harness Studio_0.1.0_x64-setup-14e8037.exe` com 5.354.702 bytes e SHA-256 `5D71174861CDAE96C2000213A34E07D06D397CAA1987147AF3701E8515E5DE2B`. O executável extraído tem SHA-256 `597B0B0D3F943A5FE078D0CB3ED7CBDBC4933000757A4E185F26786E665AE674`.
+
+O WebDriver 158.0.4370.61 executou oito verificações sobre a carga extraída. O cenário novo aguardou a abertura do watcher nativo, alterou um arquivo de fixture e verificou a recarga automática do editor limpo. O teste usa dados, pipe e perfil temporários, com leituras de provedores desativadas. Instalação limpa, seletor nativo, ícones em janela/taskbar/Alt+Tab e Snap continuam pendentes.
+
+O benchmark executou a mesma carga três vezes no Windows 11 com WebView2 158.0.4370.61. Após 60 segundos de espera em cada rodada, a mediana da árvore foi de **225,41 MiB de memória privada** e **497,89 MiB de working set**. Cada rodada registrou nove processos e zero órfãos no encerramento. Com leituras de provedores desativadas, as três amostras atingiram o limite de espera do marcador `first-useful-data` (5 segundos), sem valor registrado para a métrica. A primeira cota observada continua sem validação. O aceite da meta de memória depende do PO.
+
+Os documentos 05 e 08 do planejamento em `cda0a813` confirmam o Dispatcher no painel inferior em WS-05/06. O candidato ainda usa encaixe lateral. O próximo incremento recomendado é invalidar watchers já ativos quando a raiz sair do cadastro e restabelecer a observação autorizada após a recuperação do core.

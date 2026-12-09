@@ -5,9 +5,9 @@
 ## Estado corrente
 
 - Repositório: `C:\Users\PrgLu\Projetos\Harness Studio`.
-- Branch de estabilização: `v0.1-r/stabilize`. Base lida nesta atualização: `504d67e`, já enviada ao origin; commits posteriores de documentação/publicação devem ser conferidos no Git.
+- Branch de estabilização: `v0.1-r/stabilize`. O incremento `14e8037` parte de `89e46c3`. O planejamento consultado está em `cda0a813` na branch `plan/neon-integrated-continuity-2026-12-09`.
 - `origin`: `https://github.com/kobzc/Harness-Studio.git`.
-- Candidato empacotado: `663ec8dca45d8909524361bda660f301f56bbd18`. NSIS SHA-256: `1153FFCC8769BC54935A10177457264CDCFCD2EA659AD5B8C5EF0211F5BB28DB`.
+- Candidato empacotado: `14e803750567124c7e53561622dc0e1321002b68`. NSIS SHA-256: `5D71174861CDAE96C2000213A34E07D06D397CAA1987147AF3701E8515E5DE2B`.
 - A instalação existente do usuário foi preservada. O candidato foi testado por extração do NSIS, não por instalação limpa.
 - `main` em `04908d3` é a integração histórica da M0, não a entrega da Fase R. Não usar `main` como base das próximas tarefas.
 
@@ -23,13 +23,15 @@ O handoff anterior Opus → Sol está preservado no histórico (`git show 767bef
 
 ## Entrega atual e pendências
 
-O relatório do Sol registra 979 testes JS, 75 Rust, lint, typecheck e Clippy aprovados. `pnpm test` fixa quatro workers e o smoke de bundle usa leitores injetados. Esta atualização de documentação não repetiu essas suítes nem constitui nova aprovação de segurança.
+O incremento S-01 passou em 979 testes JS, 76 Rust, lint, typecheck e Clippy. `pnpm test` fixa quatro workers e o smoke de bundle usa leitores injetados. O WebDriver também exercitou recarga do editor limpo após uma alteração externa no executável extraído. O Gate registra o escopo da revisão independente.
 
 `dispatch.options` e `dispatch.preview` locais e o Routing Studio com schema v2 estão implementados. O protótipo de autorização possui fixtures por conta/workspace/geração/alvo. Descoberta nativa confiável e revalidação no lançamento permanecem necessárias. Não existe despacho real habilitado; tabelas e contratos de sessões/handoffs não equivalem ao runtime pronto.
 
-Pendências do Gate: instalação limpa isolada, seleção de pasta no diálogo nativo, ícones na janela/taskbar/Alt+Tab, Snap, job `tauri-driver` e Radar com fixture, estados visuais de carregamento/erro/recuperação, teclado/rolagem, primeira cota observada, RAM e a divergência entre encaixe lateral e painel inferior de WS-05/06. A medição relatada de 236,71 MiB privados usou espera de 15 s; não substituir silenciosamente uma metodologia de 60 s por essa amostra.
+Pendências do Gate: instalação limpa isolada, seleção de pasta no diálogo nativo, ícones na janela/taskbar/Alt+Tab, Snap, job `tauri-driver` e Radar com fixture, estados visuais de carregamento/erro/recuperação, teclado/rolagem, primeira cota observada e parecer sobre a meta de RAM. Os documentos 05 e 08 do plano em `cda0a813` confirmam o painel inferior para o Dispatcher em WS-05/06. O pacote testado ainda usa encaixe lateral.
 
-Antes de despacho real: resolver e revisar S-01/S-02, identidade/ACLs do IPC, autorização contextual efetiva e concorrência residual do filesystem, conforme os gates de leitura e escrita aplicáveis.
+Em três amostras do candidato com 60 s de espera, a mediana foi de 225,41 MiB de memória privada e 497,89 MiB de working set. `first-useful-data` ficou sem amostra com leituras de provedores desativadas. Os detalhes estão no [relatório do Gate](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md).
+
+As novas operações `fs_*` consultam o cadastro corrente (S-01). Ainda faltam revogação e retomada de watchers já instalados, além de S-02, identidade/ACLs do IPC, autorização contextual efetiva e concorrência residual do filesystem, conforme os gates de leitura e escrita aplicáveis.
 
 ## Distribuição do próximo trabalho
 
