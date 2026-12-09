@@ -1,7 +1,9 @@
-# 02 — Contratos de Protocolo, Migrações SQLite (`004`–`007`) e Exemplos Concretos
+# 02 — Contratos de Protocolo, Migrações SQLite e Exemplos Concretos
 
 - **Escopo:** Entregável #5 do planejamento integrado (`DP-C01`..`DP-C09`).
-- **Invariante de numeração de migrações:** `001_init.sql`, `002_projects_recent.sql` e **`003_provider_contexts.sql`** já existem em `v0.1-r/stabilize` (`89e46c3`). Todas as migrações propostas começam estritamente em **`004`**.
+- **Invariante de numeração de migrações:** `001_init.sql`, `002_projects_recent.sql` e **`003_provider_contexts.sql`** já existem em `v0.1-r/stabilize` (`89e46c3`). A sequência proposta é **004 planos/sessões → 005 armazenamento → 006 catálogo → 007 continuidade**; feedback recebe migração aditiva posterior no próximo número livre. Confirmar sequência e dependências no checkout de implementação. Nenhuma migração foi aplicada nesta atualização documental.
+
+**Revisão de produto:** prevalece o [registro 08](08-decisoes-aprovadas-e-recomendacao-personalizada.md). Schemas/SQL abaixo são propostas, não contratos de runtime já aprovados ou executados. A mudança de numeração não resolve por si só dependências ou integridade.
 
 ---
 
@@ -178,23 +180,42 @@ export const TaskCheckpointSchema = z.strictObject({
 
 ### 1.4 Catálogo Imutável, Perfis de Modelo e Semântica Financeira (`packages/protocol/src/catalog.ts`)
 ```ts
-export const ModelConfidenceSchema = z.enum([
-  'curated_baseline',
-  'locally_calibrated',
-  'insufficient_evidence',
-]);
-
+// Proposta v2: separa pesquisa, preferência pessoal e verificação.
 export const ModelRecommendationSchema = z.strictObject({
+  schemaVersion: z.literal(2),
   providerId: ProviderSlugSchema,
-  model: z.string().min(1),
-  effort: z.string().min(1),
+  model: z.string().min(1), // alvo efetivo/versão quando disponível
+  effort: z.string().nullable(), // desconhecido não vira esforço fictício
+  taskType: z.string().min(1),
+  taskTaxonomyVersion: z.string().min(1),
   eligibility: z.enum(['eligible', 'blocked_billing', 'blocked_quota', 'blocked_context', 'blocked_access']),
-  adequacyTier: z.enum(['recommended', 'viable', 'overkill', 'underpowered']),
-  confidence: ModelConfidenceSchema,
-  sampleSize: z.number().int().nonnegative(),
-  rationaleKey: z.string().min(1), // chave i18n
+  adequacyTier: z.enum(['recommended', 'viable', 'overkill', 'underpowered', 'unassessed']),
+  basis: z.enum(['research_only', 'personalized', 'insufficient_evidence']),
+  research: z.strictObject({
+    profileVersion: z.string().nullable(),
+    catalogSnapshotId: z.string().nullable(),
+    evidenceIds: z.array(z.string()),
+    comparability: z.enum(['supported', 'limited', 'unknown']),
+    missingEvidenceReasons: z.array(z.string()),
+  }),
+  personal: z.strictObject({
+    enabled: z.boolean(),
+    profileVersion: z.string().nullable(),
+    scope: z.enum(['user', 'project']),
+    positiveCount: z.number().int().nonnegative(),
+    negativeCount: z.number().int().nonnegative(),
+    distinctContributionCount: z.number().int().nonnegative(),
+    adjustmentApplied: z.boolean(),
+    // Unidade/metodo do ajuste pertence à versão do algoritmo, não ao benchmark.
+    adjustmentIndex: z.number().nullable(),
+  }),
+  verificationEvidenceIds: z.array(z.string()), // não são votos nem amostra pública
+  algorithmVersion: z.string().min(1),
+  routingPolicyVersion: z.string().min(1),
+  rationaleKey: z.string().min(1),
   rationaleParams: z.record(z.string(), z.union([z.string(), z.number()])),
   warmChatTiebreakApplied: z.boolean(),
+  asOf: z.iso.datetime(),
 });
 
 export const TaskFinancialBreakdownSchema = z.strictObject({
@@ -215,7 +236,8 @@ export const TaskFinancialBreakdownSchema = z.strictObject({
     labelKind: z.literal('api_reference_not_subscription_billing'),
   }),
   providerCreditsDelta: z.number().nullable(),
-  actualBilledExtraUsd: z.number().nonnegative(), // invariante 0 sob allow_additional_billing=false
+  actualBilledExtraUsd: z.number().nonnegative().nullable(), // somente evidência de cobrança; política não prova zero
+  actualBilledExtraState: z.enum(['observed', 'unavailable', 'not_attributable']),
   overageAnomalyDetected: z.boolean(),
   subscriptionAllocationEstimateUsd: z.number().nonnegative().nullable(), // apenas se opt-in manual
   observedAccountQuotaDelta: z.strictObject({
@@ -311,7 +333,7 @@ ALTER TABLE quota_snapshots ADD COLUMN account_ref TEXT;
 ALTER TABLE quota_snapshots ADD COLUMN provider_generation INTEGER;
 CREATE INDEX idx_quota_provider_account ON quota_snapshots (provider, account_ref, bucket, quota_window, read_at DESC);
 
--- Planos versionados e etapas verificaveis (DP-C03 / ADR-0025)
+-- Planos versionados e etapas verificaveis (DP-C02 / ADR-0025)
 CREATE TABLE plan_versions (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id),
@@ -383,145 +405,7 @@ CREATE TABLE zero_cota_queries (
 CREATE INDEX idx_zero_cota_created ON zero_cota_queries (created_at DESC);
 ```
 
-### 2.2 `005_continuity_queue_and_checkpoints.sql`
-```sql
-CREATE TABLE task_checkpoints (
-  id TEXT PRIMARY KEY,
-  schema_version INTEGER NOT NULL DEFAULT 2,
-  task_id TEXT NOT NULL REFERENCES tasks(id),
-  plan_version_id TEXT REFERENCES plan_versions(id),
-  active_step_id TEXT REFERENCES plan_steps(id),
-  source_attempt_id TEXT NOT NULL REFERENCES task_attempts(id),
-  fencing_token INTEGER NOT NULL,
-  reason TEXT NOT NULL,
-  worktree_path TEXT NOT NULL,
-  base_sha TEXT NOT NULL,
-  head_sha TEXT NOT NULL,
-  tree_state_hash TEXT NOT NULL,
-  tool_effect_state TEXT NOT NULL CHECK (
-    tool_effect_state IN ('clean','unknown_requires_reconciliation','reconciled_by_user')
-  ),
-  checkpoint_json TEXT NOT NULL,
-  capsule_v2_json TEXT NOT NULL,
-  capsule_char_count INTEGER NOT NULL,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX idx_checkpoints_task ON task_checkpoints (task_id, created_at DESC);
-
-CREATE TABLE continuity_queue (
-  id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL REFERENCES tasks(id),
-  checkpoint_id TEXT NOT NULL REFERENCES task_checkpoints(id),
-  project_id TEXT NOT NULL REFERENCES projects(id),
-  target_provider TEXT NOT NULL,
-  expected_account_ref TEXT NOT NULL,
-  expected_generation INTEGER NOT NULL,
-  target_bucket TEXT NOT NULL,
-  required_windows_json TEXT NOT NULL,
-  resume_action TEXT NOT NULL CHECK (resume_action IN ('notify_and_confirm','auto_resume_read_only')),
-  status TEXT NOT NULL CHECK (status IN (
-    'waiting','revalidating','ready_to_confirm','dispatched',
-    'blocked_account_changed','blocked_policy','expired_needs_review','cancelled'
-  )),
-  cancel_requested INTEGER NOT NULL DEFAULT 0,
-  earliest_revalidate_at TEXT NOT NULL,
-  last_revalidated_at TEXT,
-  blocked_window TEXT,
-  blocked_reason TEXT,
-  expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE INDEX idx_continuity_queue_due ON continuity_queue (status, earliest_revalidate_at ASC);
-
-CREATE TABLE transfer_records (
-  id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL REFERENCES tasks(id),
-  checkpoint_id TEXT NOT NULL REFERENCES task_checkpoints(id),
-  from_attempt_id TEXT NOT NULL REFERENCES task_attempts(id),
-  to_attempt_id TEXT REFERENCES task_attempts(id),
-  from_provider TEXT NOT NULL,
-  to_provider TEXT NOT NULL,
-  to_model TEXT NOT NULL,
-  to_effort TEXT,
-  permission_profile TEXT NOT NULL CHECK (permission_profile IN ('read-only','workspace-write')),
-  authorization_mode TEXT NOT NULL CHECK (
-    authorization_mode IN ('explicit_user_confirm','preauthorized_read_only_policy')
-  ),
-  status TEXT NOT NULL CHECK (status IN ('proposed','approved','launched','aborted','rejected')),
-  abort_reason TEXT,
-  created_at TEXT NOT NULL,
-  launched_at TEXT
-);
-
--- Fencing token explicito em worktree_locks para v0.3 single-writer
-ALTER TABLE worktree_locks ADD COLUMN fencing_token INTEGER NOT NULL DEFAULT 1;
-```
-
-### 2.3 `006_catalog_snapshots_and_profiles.sql`
-```sql
-CREATE TABLE catalog_snapshots (
-  snapshot_id TEXT PRIMARY KEY,
-  source_kind TEXT NOT NULL CHECK (source_kind IN ('bundled_seed','official_sync','user_imported')),
-  effective_from TEXT NOT NULL,
-  checked_at TEXT NOT NULL,
-  content_sha256 TEXT NOT NULL,
-  sources_json TEXT NOT NULL,
-  diff_summary_json TEXT,
-  status TEXT NOT NULL CHECK (status IN ('active','superseded','rolled_back','failed_validation')),
-  created_at TEXT NOT NULL
-);
--- Garante no maximo um snapshot ativo por vez
-CREATE UNIQUE INDEX idx_catalog_single_active
-  ON catalog_snapshots (status) WHERE status = 'active';
-
--- Tarifas IMUTAVEIS por snapshot_id (elimina bug de sobrescrita de PricingRepo.upsertRates)
-CREATE TABLE catalog_price_rates (
-  snapshot_id TEXT NOT NULL REFERENCES catalog_snapshots(snapshot_id),
-  provider TEXT NOT NULL,
-  native_model_id TEXT NOT NULL,
-  context_tier TEXT NOT NULL,
-  tier_max_tokens INTEGER,
-  op_type TEXT NOT NULL,
-  unit TEXT NOT NULL CHECK (unit IN ('usd_per_mtok','credits_per_mtok')),
-  price REAL NOT NULL CHECK (price >= 0),
-  source_url TEXT NOT NULL,
-  PRIMARY KEY (snapshot_id, provider, native_model_id, context_tier, op_type, unit)
-);
-
--- Perfis versionados de adequacao de modelos (DP-C05)
-CREATE TABLE catalog_model_profiles (
-  snapshot_id TEXT NOT NULL REFERENCES catalog_snapshots(snapshot_id),
-  provider TEXT NOT NULL,
-  native_model_id TEXT NOT NULL,
-  effort TEXT NOT NULL,
-  task_class TEXT NOT NULL,
-  work_nature TEXT NOT NULL,
-  adequacy_tier TEXT NOT NULL CHECK (adequacy_tier IN ('recommended','viable','overkill','underpowered')),
-  bucket_name TEXT NOT NULL,
-  required_windows_json TEXT NOT NULL,
-  rationale_key TEXT NOT NULL,
-  PRIMARY KEY (snapshot_id, provider, native_model_id, effort, task_class, work_nature)
-);
-
-CREATE TABLE catalog_sync_runs (
-  id TEXT PRIMARY KEY,
-  trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('manual','scheduled')),
-  status TEXT NOT NULL CHECK (status IN ('no_change','updated','failed_network','failed_validation','offline_skipped')),
-  produced_snapshot_id TEXT REFERENCES catalog_snapshots(snapshot_id),
-  error_code TEXT,
-  error_detail TEXT,
-  started_at TEXT NOT NULL,
-  ended_at TEXT NOT NULL
-);
-
--- Vinculo historico imutavel no ledger de tokens
-ALTER TABLE token_ledger ADD COLUMN attempt_id TEXT;
-ALTER TABLE token_ledger ADD COLUMN price_snapshot_id TEXT;
-CREATE INDEX idx_token_ledger_attempt ON token_ledger (attempt_id);
-```
-
-### 2.4 `007_storage_artifacts_and_retention.sql`
+### 2.2 `005_storage_artifacts_and_retention.sql`
 ```sql
 CREATE TABLE storage_artifacts (
   artifact_id TEXT PRIMARY KEY,
@@ -609,6 +493,166 @@ CREATE TABLE retention_operation_items (
 ```
 
 ---
+
+### 2.3 `006_catalog_snapshots_and_profiles.sql` — pesquisa pública e feedback separado
+
+O DDL resumido abaixo preserva a primeira proposta estrutural e não substitui os contratos do [registro 08 §5](08-decisoes-aprovadas-e-recomendacao-personalizada.md#5-contratos-e-persistência-a-planejar). C1a deve acrescentar `taskType` com taxonomia própria (separado de `task_class/work_nature`) e representar esforço desconhecido sem inventar esforço; rever a chave de unicidade ao admitir valor ausente. C1a/C1b devem completar a integridade entre os registros, sem guardar votos em snapshots públicos:
+
+| Entidade proposta | Persistência e invariantes |
+|---|---|
+| `benchmark_evidence` | Imutável por snapshot/ID; fonte, benchmark/versão, categoria, métrica/valor/unidade/direção, modelo/configuração/esforço, datas, amostra e limitações. Campos não publicados permanecem ausentes. |
+| `task_research_profiles` / `catalog_model_profiles` | Mapeamento explícito por tipo de tarefa e versão da taxonomia/método; referências verificadas às evidências. Sem média automática entre escalas incompatíveis. |
+| `personal_preference_profiles` | Identidade local de usuário, escopo opcional de projeto, habilitação, versão/generation de reset. Sem credenciais do provedor. |
+| `task_feedback` e revisões | Modelo/harness/esforço efetivos, tarefa/contribuição/entrega/tentativa, tipo/taxonomia, voto/motivo, escopo e revisão. Uma linha ativa por perfil+tarefa+contribuição lógica; idempotência e concorrência. Voto de fluxo sem atribuição não entra em score de modelo. |
+| `recommendation_decisions` | Snapshot dos motivos, catálogo, perfil pessoal/contagens aplicadas, algoritmo, política e asOf usados; separado do agregado atual. |
+
+A migração pública proposta `006` prepara catálogo e pesquisa; feedback usa migração aditiva no próximo número livre em C1b. Verificar ordem real: não criar dependência futura sem teste de banco novo, upgrade e rollback aplicável. Dados legados não geram votos fictícios. Remoção/reset deve invalidar agregados e impedir replay antigo; não reaplicar uma preferência removida a partir de decisões históricas.
+
+`ModelRecommendationSchema` substitui o único `confidence/sampleSize` da proposta anterior. Ao faltar pesquisa, `basis='insufficient_evidence'`; o histórico pessoal pode ser mostrado separadamente sem inventar baseline. `adjustmentIndex` é um índice interno com método/unidade versionados, nunca a pontuação publicada. Autorização de feedback depende de identidade/canal confiável do usuário e não de um campo autodeclarado pelo chamador; sessões de agentes/bridge não recebem essa permissão.
+
+```sql
+CREATE TABLE catalog_snapshots (
+  snapshot_id TEXT PRIMARY KEY,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('bundled_seed','official_sync','user_imported')),
+  effective_from TEXT NOT NULL,
+  checked_at TEXT NOT NULL,
+  content_sha256 TEXT NOT NULL,
+  sources_json TEXT NOT NULL,
+  diff_summary_json TEXT,
+  status TEXT NOT NULL CHECK (status IN ('active','superseded','rolled_back','failed_validation')),
+  created_at TEXT NOT NULL
+);
+-- Garante no maximo um snapshot ativo por vez
+CREATE UNIQUE INDEX idx_catalog_single_active
+  ON catalog_snapshots (status) WHERE status = 'active';
+
+-- Tarifas IMUTAVEIS por snapshot_id (elimina bug de sobrescrita de PricingRepo.upsertRates)
+CREATE TABLE catalog_price_rates (
+  snapshot_id TEXT NOT NULL REFERENCES catalog_snapshots(snapshot_id),
+  provider TEXT NOT NULL,
+  native_model_id TEXT NOT NULL,
+  context_tier TEXT NOT NULL,
+  tier_max_tokens INTEGER,
+  op_type TEXT NOT NULL,
+  unit TEXT NOT NULL CHECK (unit IN ('usd_per_mtok','credits_per_mtok')),
+  price REAL NOT NULL CHECK (price >= 0),
+  source_url TEXT NOT NULL,
+  PRIMARY KEY (snapshot_id, provider, native_model_id, context_tier, op_type, unit)
+);
+
+-- Perfis publicos pesquisados de adequacao (DP-C04); votos ficam separados
+CREATE TABLE catalog_model_profiles (
+  snapshot_id TEXT NOT NULL REFERENCES catalog_snapshots(snapshot_id),
+  profile_version TEXT NOT NULL,
+  taxonomy_version TEXT NOT NULL,
+  ranking_method_version TEXT NOT NULL,
+  benchmark_evidence_ids_json TEXT NOT NULL,
+  comparability TEXT NOT NULL CHECK (comparability IN ('supported','limited','unknown')),
+  provider TEXT NOT NULL,
+  native_model_id TEXT NOT NULL,
+  effort TEXT NOT NULL,
+  task_class TEXT NOT NULL,
+  work_nature TEXT NOT NULL,
+  adequacy_tier TEXT NOT NULL CHECK (adequacy_tier IN ('recommended','viable','overkill','underpowered','unassessed')),
+  bucket_name TEXT NOT NULL,
+  required_windows_json TEXT NOT NULL,
+  rationale_key TEXT NOT NULL,
+  PRIMARY KEY (snapshot_id, provider, native_model_id, effort, task_class, work_nature)
+);
+
+CREATE TABLE catalog_sync_runs (
+  id TEXT PRIMARY KEY,
+  trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('manual','scheduled')),
+  status TEXT NOT NULL CHECK (status IN ('no_change','updated','failed_network','failed_validation','offline_skipped')),
+  produced_snapshot_id TEXT REFERENCES catalog_snapshots(snapshot_id),
+  error_code TEXT,
+  error_detail TEXT,
+  started_at TEXT NOT NULL,
+  ended_at TEXT NOT NULL
+);
+
+-- Vinculo historico imutavel no ledger de tokens
+ALTER TABLE token_ledger ADD COLUMN attempt_id TEXT;
+ALTER TABLE token_ledger ADD COLUMN price_snapshot_id TEXT;
+CREATE INDEX idx_token_ledger_attempt ON token_ledger (attempt_id);
+```
+
+
+### 2.4 `007_continuity_queue_and_checkpoints.sql`
+```sql
+CREATE TABLE task_checkpoints (
+  id TEXT PRIMARY KEY,
+  schema_version INTEGER NOT NULL DEFAULT 2,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  plan_version_id TEXT REFERENCES plan_versions(id),
+  active_step_id TEXT REFERENCES plan_steps(id),
+  source_attempt_id TEXT NOT NULL REFERENCES task_attempts(id),
+  fencing_token INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  worktree_path TEXT NOT NULL,
+  base_sha TEXT NOT NULL,
+  head_sha TEXT NOT NULL,
+  tree_state_hash TEXT NOT NULL,
+  tool_effect_state TEXT NOT NULL CHECK (
+    tool_effect_state IN ('clean','unknown_requires_reconciliation','reconciled_by_user')
+  ),
+  checkpoint_json TEXT NOT NULL,
+  capsule_v2_json TEXT NOT NULL,
+  capsule_char_count INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_checkpoints_task ON task_checkpoints (task_id, created_at DESC);
+
+CREATE TABLE continuity_queue (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  checkpoint_id TEXT NOT NULL REFERENCES task_checkpoints(id),
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  target_provider TEXT NOT NULL,
+  expected_account_ref TEXT NOT NULL,
+  expected_generation INTEGER NOT NULL,
+  target_bucket TEXT NOT NULL,
+  required_windows_json TEXT NOT NULL,
+  resume_action TEXT NOT NULL CHECK (resume_action IN ('notify_and_confirm','auto_resume_read_only')),
+  status TEXT NOT NULL CHECK (status IN (
+    'waiting','revalidating','ready_to_confirm','dispatched',
+    'blocked_account_changed','blocked_policy','expired_needs_review','cancelled'
+  )),
+  cancel_requested INTEGER NOT NULL DEFAULT 0,
+  earliest_revalidate_at TEXT NOT NULL,
+  last_revalidated_at TEXT,
+  blocked_window TEXT,
+  blocked_reason TEXT,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_continuity_queue_due ON continuity_queue (status, earliest_revalidate_at ASC);
+
+CREATE TABLE transfer_records (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  checkpoint_id TEXT NOT NULL REFERENCES task_checkpoints(id),
+  from_attempt_id TEXT NOT NULL REFERENCES task_attempts(id),
+  to_attempt_id TEXT REFERENCES task_attempts(id),
+  from_provider TEXT NOT NULL,
+  to_provider TEXT NOT NULL,
+  to_model TEXT NOT NULL,
+  to_effort TEXT,
+  permission_profile TEXT NOT NULL CHECK (permission_profile IN ('read-only','workspace-write')),
+  authorization_mode TEXT NOT NULL CHECK (
+    authorization_mode IN ('explicit_user_confirm','preauthorized_read_only_policy')
+  ),
+  status TEXT NOT NULL CHECK (status IN ('proposed','approved','launched','aborted','rejected')),
+  abort_reason TEXT,
+  created_at TEXT NOT NULL,
+  launched_at TEXT
+);
+
+-- Fencing token explicito em worktree_locks para v0.3 single-writer
+ALTER TABLE worktree_locks ADD COLUMN fencing_token INTEGER NOT NULL DEFAULT 1;
+```
+
 
 ## 3. Reconciliação: `TaskCheckpoint` Completo × `HandoffCapsule v1` (2.500 chars) → `HandoffCapsule v2`
 

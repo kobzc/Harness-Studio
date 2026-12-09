@@ -1,6 +1,6 @@
 # Harness Studio — Decisões de produto para inteligência e experiência
 
-**Data:** 2026-12-09, America/Sao_Paulo. **Autoridade:** decisões e esclarecimentos do PO para o planejamento do Neon xhigh. Requisitos de produto vigentes; desenho técnico, etapas e cronograma ainda serão propostos e revistos.
+**Data:** 2026-12-09, America/Sao_Paulo. **Autoridade:** decisões e esclarecimentos do PO para o planejamento do Neon xhigh. Requisitos de produto vigentes; o pacote do Neon recebeu os ajustes aprovados no registro 08, incluindo a decisão de recomendação por pesquisas e avaliações pessoais. Implementação, revisões técnicas e gates continuam pendentes.
 
 **Base inspecionada:** `v0.1-r/stabilize` em `6d10e72`, com conferência final de armazenamento/recursos em `504d67e`; candidato do app `663ec8d`. Complementa e esclarece o [brief de continuidade por cota](Continuidade-por-Cota-brief-2026-12-09.md). Em caso de ambiguidade sobre a intenção do produto, prevalecem as decisões deste documento. O Gate v0.1-R permanece aberto e o despacho real desativado.
 
@@ -15,7 +15,7 @@ Decisões obrigatórias para o planejamento:
 | DP-C01 | Transferir principalmente **entre harnesses** | Se o Antigravity esgotar a cota, recomendar e preparar continuação no Codex ou Claude, quando autorizados e elegíveis |
 | DP-C02 | Registrar o trabalho enquanto acontece | Plano, etapas, tentativas, evidências e interrupções alimentam o estado do projeto, Zero-Cota, Tarefas e Insights |
 | DP-C03 | Transmitir somente o contexto necessário | O próximo harness recebe um pacote pontual e suficiente; detalhes adicionais são recuperados por referências quando necessários |
-| DP-C04 | O próprio HS recomenda modelos | A recomendação vem de conhecimento versionado sobre modelos homologados e da tarefa/conta atuais, com explicação |
+| DP-C04 | O próprio HS recomenda modelos e aprende com a avaliação do usuário | Na instalação, pesquisas/benchmarks por tipo de tarefa fundamentam a sugestão; votos positivos/negativos ajustam gradualmente a recomendação pessoal para aquele tipo, sem alterar notas públicas ou elegibilidade |
 | DP-C05 | Routing Studio possui modo detalhado de custos | Preços, consumo e estimativas ficam disponíveis com fonte, data e significado, sem confundir assinatura com cobrança por API |
 | DP-C06 | Catálogo e preços atualizáveis | Atualização periódica e ação manual para descobrir novidades e atualizar dados oficiais, respeitando compatibilidade e homologação |
 | DP-C07 | Conectar assinaturas deve ser guiado | Detectar instalação/sessão, iniciar login oficial e acompanhar resultado; ajuda visual e terminal preparado quando necessário |
@@ -97,23 +97,36 @@ Reutilizar Script Registry/N0, relatórios e cápsulas. AI Memory continua auxil
 
 ## 4. Inteligência de modelos e recomendações
 
-O HS deve oferecer uma recomendação inicial útil; o usuário não precisa montar uma matriz vazia nem decorar capacidades dos modelos. Perfis curados e versionados fornecem a base inicial, com refinamento por evidências comparáveis do próprio HS quando houver amostra suficiente.
+**Decisão refinada pelo PO em 2026-12-09:** o HS deve recomendar modelos desde a instalação com base em pesquisas e notas de benchmarks pertinentes ao tipo de tarefa. Após cada entrega, avaliações opcionais positivas/negativas permitem aumentar ou reduzir a recomendação daquele modelo para aquele usuário e tipo de trabalho. Os contratos, critérios de aceite e limites estão no [registro 08](plano-integrado-2026-12-09/08-decisoes-aprovadas-e-recomendacao-personalizada.md).
 
-O planejador deve separar três tipos de conhecimento:
+### 4.1 Base inicial pesquisada
 
-| Tipo | Exemplo | Limite |
+Fornecer uma base versionada e utilizável offline, com fonte primária, benchmark/versão, métrica e nota originais, categoria avaliada, modelo/versão, esforço e configuração do agente quando informados, data e limitações. O mapeamento para tipos de tarefa do HS também é versionado e explicado. Não transformar uma classificação genérica de modelos ou uma matriz nominal sem fontes em evidência de desempenho.
+
+Separar tipo de trabalho, classe de risco e papel do agente. Se não houver pesquisa pertinente ou equivalência demonstrada com a integração efetiva, mostrar evidência insuficiente; nunca inventar uma nota. Comparações entre configurações distintas ou normalização de escalas exigem método explícito.
+
+### 4.2 Ajuste pessoal após a entrega
+
+Oferecer 👍/👎 opcionais, com edição/retirada, motivo opcional e opção de zerar/desativar a personalização. Ausência de voto é neutra. O efeito começa gradualmente no primeiro voto válido, com influência limitada para amostra pequena, sem regra que declare calibração após cinco tarefas.
+
+O voto se vincula ao usuário, tipo de trabalho, tarefa/contribuição e modelo/harness/esforço efetivos. Não duplicar amostra com cliques repetidos, retentativas ou revisão da mesma entrega. Em tarefas com vários modelos, não atribuir uma avaliação geral a todos: identificar contribuição ou registrar somente avaliação do fluxo. Motivos exclusivamente operacionais (cota/login/conexão) ficam separados de qualidade do modelo.
+
+A preferência pessoal pode valer entre projetos do mesmo usuário, com opção de restringir ao projeto, sem exposição a outros usuários. Trocar a conta do provedor ou atualizar o catálogo não apaga os votos; uma nova versão de modelo não herda avaliações indiscriminadamente. Nenhum agente pode votar em nome do usuário.
+
+### 4.3 Sinais distintos e limites
+
+| Sinal | Uso | Limite |
 |---|---|---|
-| Informação publicada | Modalidades, ferramentas, contexto, preço e condições documentadas | Não prova qualidade para uma tarefa nem acesso na conta atual |
-| Evidência observada | Modelo retornado pela CLI, versão do adaptador, conta, cota, cobertura | Não prova equivalência de qualidade |
-| Adequação homologada | Avaliações por papel/classe, sucesso verificado, falhas e amostra | Exige versão, método, confiança e validade; amostra pequena não sustenta ranking definitivo |
+| Pesquisa e benchmarks | Base pública inicial, com notas e metodologia preservadas | Não prova acesso na conta nem qualidade universal para qualquer tarefa |
+| Feedback pessoal | Ajuste da sugestão para o usuário e tipo de trabalho | Não altera a nota publicada, não é teste aprovado nem probabilidade de sucesso |
+| Resultados verificados | Aceite, testes, retrabalho, regressões e eficiência medidos | Não geram votos implícitos; amostra pequena não comprova equivalência |
+| Evidência de execução | Conta, capacidade, cobertura, cota, permissões e política atuais | Pré-requisitos aplicados antes de ordenar candidatos; não são superados pelo feedback |
 
-A recomendação considera papel/classe/risco da tarefa, contexto necessário, ferramentas, modalidade, esforço, disponibilidade, cobertura e política. Apresenta o alvo recomendado, motivos objetivos, alternativas e incertezas. Pode oferecer perspectivas como qualidade, equilíbrio e preservação de cota, sem rebaixar um requisito obrigatório.
+A recomendação considera tipo/papel/classe/risco, contexto, ferramentas, modalidade, esforço, disponibilidade, cobertura e política. Mostra fonte da sugestão, alvo, motivos, votos aplicáveis, alternativas e incertezas. Perspectivas de qualidade, equilíbrio e preservação de cota não reduzem requisito obrigatório. Um voto não muda o executor de uma tarefa em andamento nem sobrepõe escolha manual ou regra fixada.
 
-O usuário pode escolher outra alternativa elegível e consultar os motivos de bloqueio. Explicar “ainda não há evidência suficiente” quando necessário. Novidade, preço alto, marketing ou o rótulo `high` não comprovam adequação. Não gerar porcentagens de confiança sem método.
+Reutilizar `decideRoute`, prévia e simulador. Registrar voto, recalcular o ajuste e explicar pelo Zero-Cota são operações locais sem LLM. Pesquisa de catálogo ocorre em atualização limitada, não a cada mensagem. Classificação semântica opcional por LLM, se futura, deve ter consumo e autorização explícitos; não executar benchmarks pagos em segundo plano.
 
-Reutilizar `decideRoute`, prévia e simulador. A recomendação local não exige chamar outro modelo a cada decisão. Uma classificação semântica opcional por LLM, se proposta, deve ser separada, autorizada e contabilizada. Não fazer benchmarks de modelos consumindo assinaturas em segundo plano sem política explícita para isso.
-
-Qualidade homologada, preço e configuração recomendada são dados versionados. A decisão tomada para uma tarefa conserva as versões e os motivos, para permitir auditoria após futuras atualizações.
+Conservar as versões da base, algoritmo, taxonomia, preferências e política na decisão histórica. O usuário deve conseguir saber por que a sugestão foi feita, inclusive depois de atualização do catálogo ou reset pessoal. Reset remove a influência futura dos votos, sem reescrever fatos históricos da execução.
 
 ## 5. Routing Studio: visão simples e detalhada
 

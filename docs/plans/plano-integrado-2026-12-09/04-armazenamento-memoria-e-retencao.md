@@ -1,7 +1,7 @@
 # 04 — Armazenamento, Memória, Recursos e Política de Retenção (DP-C09)
 
 - **Escopo:** Entregável #10 do planejamento integrado, integrando integralmente [Armazenamento-Memoria-e-Retencao-politica-2026-12-09.md](../../plans/Armazenamento-Memoria-e-Retencao-politica-2026-12-09.md) à arquitetura de registro operacional ([ADR-0025](../../adr/0025-registro-operacional-projecoes-e-retencao.md)).
-- **Regra de honestidade sobre defaults:** todos os valores numéricos propostos na seção 5 são **propostas justificadas pendentes de aprovação do PO**, nunca tratados como decisão já fechada.
+- **Direção aprovada com limites:** o [registro 08 §2](08-decisoes-aprovadas-e-recomendacao-personalizada.md#2-ajustes-aceitos-sobre-o-relatório-do-neon) aceita a política conservadora e os pontos de partida configuráveis. Valores técnicos adicionais e protocolos de crash/retenção ainda exigem validação; aprovação de produto não declara este desenho seguro por si só.
 
 ---
 
@@ -10,7 +10,7 @@
 | Dimensão | O que Mede | Onde Mora no Core / Protocolo | Impacto Direto | Como Aparece na UI |
 |---|---|---|---|---|
 | **1. Disco (Armazenamento Local)** | Bytes reais ocupados sob `dataDir` (SQLite + WAL/SHM + NDJSON + logs + arquivos comprimidos + caches/índices + não indexados) | `storage.audit` (`storage_artifacts` + varredura física de `dataDir`) | Espaço em disco do usuário e tempo de backup/startup | Configurações → **Armazenamento e memória** + alerta discreto no rodapé se cruzar orçamento |
-| **2. RAM (Memória de Processos)** | RSS do `harness-core`, RSS da janela Tauri/WebView2 e RSS somado dos processos filhos gerenciados pelo HS (CLIs ativos) | `perf.snapshot` estendido (`coreRssBytes`, `desktopRssBytes`, `managedChildrenRssBytes`, `unmeasuredExternalNote`) | Leveza percebida e estabilidade no Windows | Cartão **Memória (RAM)** em Armazenamento e memória + Insights de performance, informando explicitamente processos externos não medidos (ex.: navegador do Gemini Dock) |
+| **2. RAM (Memória de Processos)** | Memória privada e working set/RSS por processo e árvore, com método/escopo explícitos; páginas compartilhadas não representam uso físico exclusivo quando somadas | `perf.snapshot` estendido (`coreRssBytes`, `desktopRssBytes`, `managedChildrenRssBytes`, `unmeasuredExternalNote`) | Leveza percebida e estabilidade no Windows | Cartão **Memória (RAM)** em Armazenamento e memória + Insights de performance, informando explicitamente processos externos não medidos (ex.: navegador do Gemini Dock) |
 | **3. Contexto da Sessão** | Tokens usados vs. janela máxima da sessão ativa de cada harness | `sessions.list` (`context_used_tokens` / `context_max_tokens`) | Qualidade de resposta, compactação e consumo por turno | **`ContextRing`** individual em cada painel do Agent Dock (nunca misturado com disco ou cota) |
 | **4. Prompt Cache** | Reaproveitamento de prefixo na sessão (`warm`, `cooling`, `cold`, `unknown`) | `sessions.list` (`warmth_state`, `warmth_expires_at`) + `insights.cache` | Economia de tokens de entrada e latência (ADR-0021) | Indicador de temperatura no Agent Dock e cartão Cache no Insights (com ícone + rótulo + `≈` quando heurístico) |
 
@@ -26,7 +26,9 @@ Para impedir que um arquivo compartilhado (como `harness.db`, `harness.db-wal` o
    - `owner_scope = 'shared_global'` (`project_id = NULL`): arquivos estruturalmente compartilhados (`harness.db`, `harness.db-wal`, `harness.db-shm`, `perf.ndjson`, caches globais de catálogo, logs de diagnóstico do core).
 2. Qualquer arquivo presente em `dataDir` que não conste em `storage_artifacts` (ex.: arquivo temporário órfão, resto de crash ou pasta antiga) é descoberto pela varredura física e contabilizado na classe **`unindexed_other`** dentro de `shared_global` (com aviso acionável).
 3. **Equação de reconciliação obrigatória (verificada por teste automatizado):**
-   $$\text{Total Físico}(\text{dataDir}) = \sum_{p \in \text{Projetos}} \text{physicalBytes}(p) + \text{physicalBytes}(\text{shared\_global}) + \text{unindexedBytes}$$
+   $$\text{Total Físico}(\text{dataDir}) = \sum_{p \in \text{Projetos}} \text{physicalBytes}(p) + \text{physicalBytes}(\text{shared\_global})$$
+**`unindexed_other` já está incluído em `shared_global`; não somá-lo novamente.** Exibir bytes temporários/duplicatas durante arquivamento no inventário físico enquanto existirem.
+
 4. **Visão secundária informativa (nunca somada ao total físico):** para o SQLite (`harness.db`), o auditor pode opcionalmente mostrar uma estimativa proporcional de *linhas/páginas por projeto* (via contagem de registros nas tabelas indexadas por `project_id`) com rótulo explícito **"Estimativa lógica dentro do banco compartilhado (já incluída em Compartilhado/Global)"** — jamais somada duas vezes ao total de disco.
 
 ### 2.2 Atribuição por Sessão e por Categoria
@@ -68,9 +70,9 @@ Um artefato **NUNCA** é elegível para arquivamento ou expiração enquanto exi
 
 ---
 
-## 5. Limites, Orçamentos e Defaults Propostos *(Pendentes de Aprovação do PO)*
+## 5. Limites, Orçamentos e Defaults Configuráveis
 
-> **Aviso explícito:** nenhum valor abaixo está aprovado ainda; são pontos de partida tecnicamente justificados para revisão independente e ratificação do PO.
+> O PO aceitou os pontos de partida conservadores descritos no registro 08, não tetos rígidos de descarte nem garantia de capacidade para todos os usuários. Medir e ajustar os demais parâmetros técnicos sem reduzir proteções. A meta de RAM do aplicativo completo no Gate permanece uma decisão/metodologia própria.
 
 ### 5.1 Retenção e Ciclo de Vida (Proposta Inicial)
 | Parâmetro | Default Proposto | Justificativa Técnica | Comportamento |
@@ -78,7 +80,7 @@ Um artefato **NUNCA** é elegível para arquivamento ou expiração enquanto exi
 | **Arquivamento automático em background** | **Desligado (`false`) por padrão** | Respeita rigorosamente "nenhuma limpeza automática silenciosa"; usuário opta por ativar após ver o primeiro alerta ou prévia | Em v0.2, começa em modo **observação + alertas + prévia em 1 clique** |
 | **Expiração automática definitiva** | **Desligado (`false`) por padrão** | Evita qualquer remoção irreversível sem consentimento explícito | Exige opt-in dedicado + confirmação dupla |
 | **Janela de proteção pós-conclusão (`recent_review_or_report`)** | **14 dias** | Cobre um ciclo típico de PR, revisão e regressão pós-merge | Protege artefatos mesmo após `completed_verified` |
-| **Idade sugerida para arquivar NDJSON / logs sem proteção** | **14 dias após liberação de referências** | Reduz ~80%–90% do volume de JSONL/texto via gzip mantendo restauração íntegra | Só sugere/executa em artefatos desprotegidos |
+| **Idade sugerida para arquivar NDJSON / logs sem proteção** | **14 dias após liberação de referências** | Economia depende do conteúdo; medir bytes antes/depois e validar restauração íntegra, sem prometer percentual | Só sugere/executa em artefatos desprotegidos |
 | **Idade sugerida para expirar pacotes arquivados (se opt-in habilitado)** | **90 dias após arquivamento** | Preserva 1 trimestre completo de auditoria comprimida; após expiração, mantém ponteiro + `sha256` + relatório no SQLite | Sempre precedido de contagem de itens e respeito a `pinned` |
 | **Rotação de `perf.ndjson` e diagnósticos** | **30 dias ou 20 MB** | Evita crescimento silencioso de telemetria local de startup | Rotaciona mantendo os últimos 30 dias |
 
@@ -87,9 +89,9 @@ Um artefato **NUNCA** é elegível para arquivamento ou expiração enquanto exi
 |---|---|---|---|
 | **Orçamento global `dataDir`** | **1,5 GB** | **3,0 GB** (exibe alerta persistente com atalho para prévia; nunca apaga sozinho) | Suficiente para meses de desenvolvimento multi-projeto sem surpresas em SSDs de notebook |
 | **Orçamento por projeto** | **500 MB** | **1,0 GB** (destaca projeto no topo do inventário) | Isola rapidamente qual repositório gerou logs ou streams pesados |
-| **Teto por segmento NDJSON (`NdjsonRecorder`)** | **25 MB por segmento** (rotaciona para segmento seguinte indexado) | **100 MB por tentativa** (trunca corpo de stream bruto futuro com marcador explícito `stream_truncated_budget`, preservando eventos críticos de `usage`, `quota`, `error` e `result`!) | Impede que um comando verboso gere arquivo de gigabytes sem perder métricas |
+| **Teto por segmento NDJSON (`NdjsonRecorder`)** | **25 MB por segmento** (rotaciona para segmento seguinte indexado) | **100 MB por tentativa** como limiar configurável de pressão, não autorização para truncamento cego; reduzir detalhes reconstruíveis com marcador de parcialidade e preservar fatos indispensáveis. Se não houver durabilidade mínima, bloquear novas execuções e parar a atual com segurança | Controla volume sem perder restrições, estado de ferramentas/efeitos desconhecidos, checkpoint, métricas ou evidências obrigatórias |
 | **SQLite WAL (`journal_size_limit` / `wal_autocheckpoint`)** | `wal_autocheckpoint = 1000` páginas (~4 MB) | `journal_size_limit = 67108864` (64 MB) | Mantém WAL enxuto sem travar escrita |
-| **Buffer de eventos em memória (UI / Core)** | **2.000 eventos** em ring buffer por sessão na UI (histórico completo fica no SQLite/disco sob paginação) | **512 MB RSS** no `harness-core` → aviso de pressão de memória na UI + sugestão de fechar sessões ociosas | Protege leveza de RAM sem perder histórico persistido |
+| **Buffer de eventos em memória (UI / Core)** | **2.000 eventos** em ring buffer por sessão na UI (histórico completo fica no SQLite/disco sob paginação) | **512 MB RSS** no core como alerta técnico inicial a validar, não meta do app inteiro; informar também memória privada/working set da árvore e seus limites de medição | Protege leveza de RAM sem perder histórico persistido |
 
 ---
 
@@ -152,3 +154,10 @@ Todos os 14 cenários exigidos em [Armazenamento-Memoria-e-Retencao-politica-202
 | **12** | Simulação de pressão de disco (`ENOSPC`) / WAL grande trata erro sem corromper SQLite | `NdjsonRecorder` `ENOSPC` handler + `VACUUM` pré-checagem `2.2×` + `wal_autocheckpoint` | `A7` |
 | **13** | UI separa claramente disco, RAM, contexto da sessão e prompt cache | 4 cartões/indicadores distintos sem soma cruzada (`05-fluxos-ux` §5) | `A8` |
 | **14** | Consultas Zero-Cota sobre armazenamento respondem sem LLM com timestamp e fonte | Nova intenção `storage_status` em `chat-l0` (`answerChatLayer0`) | `A3`, `A8` |
+
+
+## 9. Pesquisa e avaliações pessoais na política de dados
+
+Catálogo/pesquisa pública, votos pessoais e decisões históricas de recomendação são registros distintos ([08 §5](08-decisoes-aprovadas-e-recomendacao-personalizada.md#5-contratos-e-persistência-a-planejar)). Mostrar sua ocupação no inventário sem somar linhas lógicas novamente ao tamanho físico do SQLite. Arquivar logs de uma tarefa não remove implicitamente seu feedback; reset/retirada explícitos removem a influência dos votos e invalidam agregados/caches. Uma decisão histórica pode conservar suas versões e motivos, mas nunca ressuscitar um voto excluído.
+
+O protocolo de arquivamento desta proposta ainda precisa da revisão de concorrência, recovery e integridade antes de implementação; estado `archived` no SQLite sozinho não prova que a cópia durável foi verificada. Sob pressão de disco, priorizar fatos mínimos indispensáveis e parada segura. Limites de RAM, buffers e WAL são medidos; números de configuração não são garantia de limite físico absoluto.
