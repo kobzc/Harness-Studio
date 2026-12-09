@@ -128,11 +128,12 @@ describe('packages/core/routing/service', () => {
     }
   });
 
-  it('rejects fable on claude:pro with exact fable_on_pro reason and writes zero files', async () => {
+  it('rejects fable on claude:pro and writes zero files even with a legacy billing opt-in', async () => {
     const repoDir = await initTempGitRepo(makeTempDir('hs-routing-fable-'));
     const db = openDatabase(':memory:');
     dbs.push(db);
     const { repos } = initializeCoreDatabase(db);
+    repos.settings.set('allow_additional_billing', true);
     const project = repos.projects.add({ rootPath: repoDir, name: 'fable-check' });
 
     const updatedEvents: Array<{ projectId: string; policyVersion: number }> = [];

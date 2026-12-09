@@ -320,9 +320,6 @@ export class RoutingService {
         throw err;
       }
 
-      const allowAdditionalBilling =
-        this.settingsRepo?.get<boolean>('allow_additional_billing') === true;
-
       const latest = this.routingPoliciesRepo.getLatest(project.id);
       const nextVersion = (latest?.policyVersion ?? 0) + 1;
 
@@ -335,7 +332,6 @@ export class RoutingService {
           validateCoverage: (policyToCheck) => {
             const evaluation = evaluateRoutingPolicyCoverage(policyToCheck, {
               projectRoot: project.rootPath,
-              allowAdditionalBilling,
             });
             if (!evaluation.ok) {
               const primary = evaluation.violations[0];
