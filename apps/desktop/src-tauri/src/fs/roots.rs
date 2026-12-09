@@ -1,6 +1,14 @@
 use crate::fs::FsError;
+use serde::Deserialize;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredProject {
+    pub id: String,
+    pub root_path: String,
+}
 
 /// Resolves a root against the current project registry for one filesystem operation.
 pub async fn require_registered_root<F, Fut>(root: &Path, fetch: F) -> Result<PathBuf, FsError>
@@ -99,6 +107,21 @@ mod tests {
         let listed = vec![as_string(dir.path())];
         block_on(require_registered_root(dir.path(), || async { Ok(listed) }))
             .expect("registered again");
+    }
+
+    #[test]
+    fn a_read_admitted_before_revocation_can_finish_without_admitting_new_reads() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("fixture.txt"), "in flight").unwrap();
+        let admitted = block_on(require_registered_root(dir.path(), || async {
+            Ok(vec![as_string(dir.path())])
+        }))
+        .unwrap();
+
+        let later = block_on(require_registered_root(dir.path(), || async { Ok(vec![]) }));
+        assert!(matches!(later, Err(FsError::NotRegistered(_))));
+        let completed = crate::fs::read_scoped_file(&admitted, "fixture.txt", None).unwrap();
+        assert_eq!(completed.content.as_deref(), Some("in flight"));
     }
 
     #[test]

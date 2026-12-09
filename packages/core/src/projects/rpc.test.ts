@@ -9,6 +9,7 @@ import { type RpcServerHandle, startServer } from '../rpc/server.js';
 
 interface TestRpcClient {
   call(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>>;
+  notifications: Record<string, unknown>[];
   close(): Promise<void>;
 }
 
@@ -20,7 +21,7 @@ function createUniquePipePath(): string {
   return join(tmpdir(), `hs-projects-rpc-test-${id}.sock`);
 }
 
-async function connectTestClient(pipePath: string, token: string): Promise<TestRpcClient> {
+async function connectTestClient(pipePath: string, token?: string): Promise<TestRpcClient> {
   const socket = await new Promise<Socket>((resolve, reject) => {
     const sock = connect(pipePath);
     sock.once('error', reject);
@@ -28,6 +29,7 @@ async function connectTestClient(pipePath: string, token: string): Promise<TestR
   });
 
   const pending = new Map<number, (msg: Record<string, unknown>) => void>();
+  const notifications: Record<string, unknown>[] = [];
   let nextId = 1;
   let buffer = '';
 
@@ -47,6 +49,8 @@ async function connectTestClient(pipePath: string, token: string): Promise<TestR
             pending.delete(id);
             resolve(msg);
           }
+        } else if (typeof msg.method === 'string') {
+          notifications.push(msg);
         }
       }
       idx = buffer.indexOf('\n');
@@ -71,15 +75,18 @@ async function connectTestClient(pipePath: string, token: string): Promise<TestR
     });
   };
 
-  const hello = await call('core.hello', {
-    token,
-    client: 'projects-rpc-test',
-    protocolVersion: 1,
-  });
-  expect(hello.error).toBeUndefined();
+  if (token) {
+    const hello = await call('core.hello', {
+      token,
+      client: 'projects-rpc-test',
+      protocolVersion: 1,
+    });
+    expect(hello.error).toBeUndefined();
+  }
 
   return {
     call,
+    notifications,
     close(): Promise<void> {
       return new Promise((resolve) => {
         if (socket.destroyed) {
@@ -117,7 +124,11 @@ describe('projects lifecycle RPC methods', () => {
     }
   });
 
-  async function setup(): Promise<{ client: TestRpcClient; sandbox: string }> {
+  async function setup(): Promise<{
+    client: TestRpcClient;
+    sandbox: string;
+    server: RpcServerHandle;
+  }> {
     const sandbox = mkdtempSync(join(tmpdir(), 'hs-projects-rpc-'));
     tempDirs.push(sandbox);
     const server = await startServer({
@@ -127,7 +138,7 @@ describe('projects lifecycle RPC methods', () => {
     servers.push(server);
     const client = await connectTestClient(server.pipePath, server.token);
     clients.push(client);
-    return { client, sandbox };
+    return { client, sandbox, server };
   }
 
   function errorOf(res: Record<string, unknown>): { code: number; data: Record<string, unknown> } {
@@ -218,5 +229,29 @@ describe('projects lifecycle RPC methods', () => {
 
     const missing = errorOf(await client.call('projects.clearRecent', { id: 'nope' }));
     expect(missing.data.code).toBe('PROJECT_NOT_FOUND');
+  });
+
+  it('announces only committed registry removals to authenticated peers', async () => {
+    const { client, sandbox, server } = await setup();
+    const observer = await connectTestClient(server.pipePath, server.token);
+    const guest = await connectTestClient(server.pipePath);
+    clients.push(observer, guest);
+    const root = join(sandbox, 'projeto removido');
+    mkdirSync(root);
+    const { id, rootPath } = (await client.call('projects.add', { rootPath: root })).result as {
+      id: string;
+      rootPath: string;
+    };
+
+    expect((await client.call('projects.clearRecent', { id })).error).toBeUndefined();
+    expect((await client.call('projects.remove', { id: 'missing' })).error).toBeDefined();
+    expect(client.notifications).toEqual([]);
+    expect((await client.call('projects.remove', { id })).error).toBeUndefined();
+    await observer.call('projects.list', {});
+    await guest.call('core.hello', { token: server.token, client: 'late', protocolVersion: 1 });
+    const expected = [{ jsonrpc: '2.0', method: 'projects.removed', params: { id, rootPath } }];
+    expect(client.notifications).toEqual(expected);
+    expect(observer.notifications).toEqual(expected);
+    expect(guest.notifications).toEqual([]);
   });
 });

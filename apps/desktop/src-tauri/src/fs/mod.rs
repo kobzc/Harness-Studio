@@ -5,10 +5,11 @@ pub mod search;
 pub mod watch;
 pub mod write;
 
+use crate::pipe_client::ConnectionLease;
+use roots::RegisteredProject;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use thiserror::Error;
 
 pub use index::{build_file_index, FileIndex};
@@ -70,6 +71,8 @@ pub enum FsError {
     PathEscapes(String),
     #[error("root is not a registered project: {0}")]
     NotRegistered(String),
+    #[error("core connection is unavailable")]
+    CoreUnavailable,
     #[error("reserved name in path: {0}")]
     ReservedName(String),
     #[error("path is protected from editing: {0}")]
@@ -123,6 +126,7 @@ impl From<FsError> for FsCommandError {
         let (code, path) = match err {
             FsError::PathEscapes(path) => ("E_PATH_ESCAPES", Some(path)),
             FsError::NotRegistered(path) => ("E_NOT_REGISTERED", Some(path)),
+            FsError::CoreUnavailable => ("E_CORE_UNAVAILABLE", None),
             FsError::ReservedName(path) => ("E_RESERVED_NAME", Some(path)),
             FsError::ProtectedPath(path) => ("E_PROTECTED_PATH", Some(path)),
             FsError::InvalidName(path) => ("E_INVALID_NAME", Some(path)),
@@ -144,20 +148,51 @@ impl From<FsError> for FsCommandError {
 }
 
 struct ActiveWatcher {
-    _root: PathBuf,
-    _watcher: ProjectWatcher,
+    root: PathBuf,
+    project_id: String,
+    request: u64,
+    connection: ConnectionLease,
+    index: Arc<FileIndex>,
+    watcher: ProjectWatcher,
 }
 
 #[derive(Default)]
 struct WatcherSlot {
     watcher: Option<ActiveWatcher>,
-    generation: u64,
+    request: u64,
+    registry_revision: u64,
     shut_down: bool,
+}
+
+impl WatcherSlot {
+    fn active(&mut self, request: u64) -> Option<&mut ActiveWatcher> {
+        self.watcher
+            .as_mut()
+            .filter(|watch| watch.request == request && watch.connection.is_live())
+    }
+
+    fn retire(&mut self) -> Option<ProjectWatcher> {
+        self.watcher.take().map(|watch| watch.watcher)
+    }
+
+    fn publish(
+        &mut self,
+        request: u64,
+        index: Option<Arc<FileIndex>>,
+        event: FsChangeEvent,
+        on_change: &dyn Fn(FsChangeEvent),
+    ) {
+        if let Some(watch) = self.active(request) {
+            if let Some(index) = index {
+                watch.index = index;
+            }
+            on_change(event);
+        }
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct FsState {
-    indexes: Arc<Mutex<HashMap<PathBuf, Arc<FileIndex>>>>,
     watcher_slot: Arc<Mutex<WatcherSlot>>,
 }
 
@@ -166,134 +201,160 @@ impl FsState {
         Self::default()
     }
 
-    pub fn get_or_build_index(&self, root: &Path) -> Result<Arc<FileIndex>, FsError> {
-        let canonical = std::fs::canonicalize(root)
-            .map_err(|_| FsError::InvalidRoot(root.display().to_string()))?;
+    fn slot(&self) -> Result<MutexGuard<'_, WatcherSlot>, FsError> {
+        self.watcher_slot
+            .lock()
+            .map_err(|_| FsError::Watch("watcher state lock poisoned".to_string()))
+    }
 
-        if let Ok(guard) = self.indexes.lock() {
-            if let Some(existing) = guard.get(&canonical) {
-                return Ok(Arc::clone(existing));
+    /// The cache is confined to the active watch. Callers authorize separately.
+    pub fn get_or_build_index(&self, canonical: &Path) -> Result<Arc<FileIndex>, FsError> {
+        if let Some(watch) = self.slot()?.watcher.as_ref() {
+            if watch.connection.is_live() && watch.root == canonical {
+                return Ok(Arc::clone(&watch.index));
             }
         }
+        build_file_index(canonical).map(Arc::new)
+    }
 
-        let built = Arc::new(build_file_index(&canonical)?);
-        if let Ok(mut guard) = self.indexes.lock() {
-            guard.insert(canonical, Arc::clone(&built));
+    /// Order selections before awaiting authorization. Return the previous watcher for
+    /// teardown outside the lock, since dropping it waits for the debounce worker.
+    pub fn reserve_watch_request(&self) -> Result<(u64, Option<ProjectWatcher>), FsError> {
+        let mut slot = self.slot()?;
+        slot.request = slot.request.wrapping_add(1);
+        Ok((slot.request, slot.retire()))
+    }
+
+    pub fn watch_revision(&self, request: u64) -> Result<Option<u64>, FsError> {
+        let slot = self.slot()?;
+        Ok((!slot.shut_down && slot.request == request).then_some(slot.registry_revision))
+    }
+
+    /// Called in wire order. Bump the revision even if a waiting request does not know
+    /// the project ID yet. A removal of another project preserves the installed watcher.
+    pub fn revoke_project(
+        &self,
+        connection: &ConnectionLease,
+        project_id: &str,
+    ) -> Option<ProjectWatcher> {
+        let mut slot = self.slot().ok()?;
+        if !connection.is_live() {
+            return None;
         }
-        Ok(built)
-    }
-
-    pub fn refresh_index(&self, root: &Path) -> Result<Arc<FileIndex>, FsError> {
-        let canonical = std::fs::canonicalize(root)
-            .map_err(|_| FsError::InvalidRoot(root.display().to_string()))?;
-        let built = Arc::new(build_file_index(&canonical)?);
-        if let Ok(mut guard) = self.indexes.lock() {
-            guard.insert(canonical, Arc::clone(&built));
+        slot.registry_revision = slot.registry_revision.wrapping_add(1);
+        let watch = slot.watcher.as_ref()?;
+        if watch.connection.same_connection(connection) && watch.project_id == project_id {
+            slot.retire()
+        } else {
+            None
         }
-        Ok(built)
     }
 
-    /// Orders watch requests before the caller awaits authorization from the core.
-    pub fn reserve_watch_request(&self) -> Result<u64, FsError> {
-        let mut slot = self
-            .watcher_slot
-            .lock()
-            .map_err(|_| FsError::Watch("watcher state lock poisoned".to_string()))?;
-        slot.generation = slot.generation.wrapping_add(1);
-        Ok(slot.generation)
+    pub fn disconnect(&self, connection: &ConnectionLease) -> Option<(String, ProjectWatcher)> {
+        let mut slot = self.slot().ok()?;
+        if slot
+            .watcher
+            .as_ref()?
+            .connection
+            .same_connection(connection)
+        {
+            slot.watcher
+                .take()
+                .map(|watch| (watch.project_id, watch.watcher))
+        } else {
+            None
+        }
     }
 
+    /// Returns false if a removal crossed the lookup and this request must reauthorize.
     pub fn watch_project(
         &self,
-        root: &Path,
-        project_root: String,
-        request_generation: u64,
+        root: PathBuf,
+        project: RegisteredProject,
+        request: u64,
+        revision: u64,
+        connection: ConnectionLease,
         on_change: Arc<dyn Fn(FsChangeEvent) + Send + Sync>,
-    ) -> Result<(), FsError> {
-        let canonical = std::fs::canonicalize(root)
-            .map_err(|_| FsError::InvalidRoot(root.display().to_string()))?;
-        if !canonical.is_dir() {
-            return Err(FsError::InvalidRoot(root.display().to_string()));
+    ) -> Result<bool, FsError> {
+        let current_revision = self.watch_revision(request)?;
+        if current_revision.is_none() {
+            return Ok(true);
+        }
+        if current_revision != Some(revision) {
+            return Ok(false);
+        }
+        if !connection.is_live() {
+            return Err(FsError::CoreUnavailable);
         }
 
-        // Detach the previous watcher under the lock and drop it outside to avoid deadlocks.
-        let previous = {
-            let mut slot = self
-                .watcher_slot
-                .lock()
-                .map_err(|_| FsError::Watch("watcher state lock poisoned".to_string()))?;
-            if slot.shut_down || slot.generation != request_generation {
-                return Ok(());
-            }
-            slot.watcher.take()
-        };
-        drop(previous);
-
-        // Build and cache a fresh index immediately.
-        let fresh_index = Arc::new(build_file_index(&canonical)?);
-        if let Ok(mut guard) = self.indexes.lock() {
-            guard.insert(canonical.clone(), fresh_index);
-        }
-
-        let indexes_for_cb = Arc::clone(&self.indexes);
-        let root_for_cb = canonical.clone();
-
+        let index = Arc::new(build_file_index(&root)?);
+        let slot_for_cb = Arc::downgrade(&self.watcher_slot);
+        let root_for_cb = root.clone();
+        let event_root = project.root_path.clone();
         let watcher = ProjectWatcher::start(
-            &canonical,
+            &root,
             Arc::new(move |changed_paths| {
-                if let Ok(updated) = build_file_index(&root_for_cb) {
-                    if let Ok(mut guard) = indexes_for_cb.lock() {
-                        guard.insert(root_for_cb.clone(), Arc::new(updated));
-                    }
+                let Some(slot) = slot_for_cb.upgrade() else {
+                    return;
+                };
+                // A scan underway at revocation may finish. Check the slot before scanning
+                // and again before committing the index and emitting to the webview.
+                if !slot
+                    .lock()
+                    .is_ok_and(|mut slot| slot.active(request).is_some())
+                {
+                    return;
                 }
-                on_change(FsChangeEvent {
-                    root_path: project_root.clone(),
-                    changed_paths,
-                });
+                let updated = build_file_index(&root_for_cb).ok().map(Arc::new);
+                if let Ok(mut slot) = slot.lock() {
+                    slot.publish(
+                        request,
+                        updated,
+                        FsChangeEvent {
+                            root_path: event_root.clone(),
+                            changed_paths,
+                        },
+                        on_change.as_ref(),
+                    );
+                };
             }),
         )?;
 
-        // Install the newly created watcher only if no newer `watch_project` or `shutdown`
-        // superseded this request. Drop any stale or displaced watcher outside the lock.
-        let candidate = ActiveWatcher {
-            _root: canonical,
-            _watcher: watcher,
-        };
-        let to_drop = {
-            let mut slot = self
-                .watcher_slot
-                .lock()
-                .map_err(|_| FsError::Watch("watcher state lock poisoned".to_string()))?;
-            if !slot.shut_down && slot.generation == request_generation {
-                slot.watcher.replace(candidate)
-            } else {
-                Some(candidate)
-            }
-        };
-        drop(to_drop);
-
-        Ok(())
+        // On an early return, the guard drops before the watcher is joined.
+        let mut slot = self.slot()?;
+        if slot.shut_down || slot.request != request {
+            return Ok(true);
+        }
+        if !connection.is_live() {
+            return Err(FsError::CoreUnavailable);
+        }
+        if slot.registry_revision != revision {
+            return Ok(false);
+        }
+        let previous = slot.watcher.replace(ActiveWatcher {
+            root,
+            project_id: project.id,
+            request,
+            connection,
+            index,
+            watcher,
+        });
+        drop(slot);
+        drop(previous);
+        Ok(true)
     }
 
     pub fn shutdown(&self) {
-        let previous = {
-            if let Ok(mut slot) = self.watcher_slot.lock() {
-                slot.shut_down = true;
-                slot.generation = slot.generation.wrapping_add(1);
-                slot.watcher.take()
-            } else {
-                None
-            }
-        };
+        let previous = self.slot().ok().and_then(|mut slot| {
+            slot.shut_down = true;
+            slot.retire()
+        });
         drop(previous);
     }
 
     #[cfg(test)]
     fn has_active_watcher(&self) -> bool {
-        self.watcher_slot
-            .lock()
-            .map(|slot| slot.watcher.is_some())
-            .unwrap_or(false)
+        self.slot().is_ok_and(|slot| slot.watcher.is_some())
     }
 }
 
@@ -319,17 +380,34 @@ mod tests {
     use std::time::Duration;
     use tempfile::TempDir;
 
+    fn fixture_project(root: &Path) -> RegisteredProject {
+        let root_path = root.display().to_string();
+        RegisteredProject {
+            id: root_path.clone(),
+            root_path,
+        }
+    }
+
     fn start_watch(
         state: &FsState,
         root: &Path,
         on_change: Arc<dyn Fn(FsChangeEvent) + Send + Sync>,
     ) -> Result<(), FsError> {
-        state.watch_project(
-            root,
-            root.display().to_string(),
-            state.reserve_watch_request()?,
-            on_change,
-        )
+        let (request, previous) = state.reserve_watch_request()?;
+        drop(previous);
+        let Some(revision) = state.watch_revision(request)? else {
+            return Ok(());
+        };
+        state
+            .watch_project(
+                fs::canonicalize(root)?,
+                fixture_project(root),
+                request,
+                revision,
+                ConnectionLease::default(),
+                on_change,
+            )
+            .map(|_| ())
     }
 
     #[test]
@@ -390,25 +468,23 @@ mod tests {
 
         let project_root = dir.path().display().to_string();
         let canonical = fs::canonicalize(dir.path()).unwrap();
-        state
-            .watch_project(
-                &canonical,
-                project_root.clone(),
-                state.reserve_watch_request().unwrap(),
-                Arc::new(move |evt| {
-                    events_clone.lock().unwrap().push(evt);
-                }),
-            )
-            .expect("watch project");
+        start_watch(
+            &state,
+            dir.path(),
+            Arc::new(move |evt| {
+                events_clone.lock().unwrap().push(evt);
+            }),
+        )
+        .expect("watch project");
 
-        let initial_index = state.get_or_build_index(dir.path()).expect("cached index");
+        let initial_index = state.get_or_build_index(&canonical).expect("cached index");
         assert!(initial_index.files().any(|f| f.path == "initial.md"));
 
         fs::write(dir.path().join("added.md"), "# Added\n").unwrap();
         thread::sleep(Duration::from_millis(650));
 
         let updated_index = state
-            .get_or_build_index(dir.path())
+            .get_or_build_index(&canonical)
             .expect("refreshed index");
         assert!(updated_index.files().any(|f| f.path == "added.md"));
 
@@ -441,7 +517,9 @@ mod tests {
         )
         .expect("watch project A");
 
-        let delayed_request = state.reserve_watch_request().unwrap();
+        let (delayed_request, previous) = state.reserve_watch_request().unwrap();
+        drop(previous);
+        let delayed_revision = state.watch_revision(delayed_request).unwrap().unwrap();
         start_watch(
             &state,
             dir_b.path(),
@@ -451,9 +529,11 @@ mod tests {
         let delayed_events = Arc::clone(&events_a);
         state
             .watch_project(
-                dir_a.path(),
-                dir_a.path().display().to_string(),
+                fs::canonicalize(dir_a.path()).unwrap(),
+                fixture_project(dir_a.path()),
                 delayed_request,
+                delayed_revision,
+                ConnectionLease::default(),
                 Arc::new(move |evt| delayed_events.lock().unwrap().push(evt)),
             )
             .expect("late authorization must not restore A's watcher");
@@ -476,6 +556,54 @@ mod tests {
                 .any(|e| e.changed_paths.iter().any(|p| p == "seen_b.txt")),
             "new project watcher should emit changes"
         );
+    }
+
+    #[test]
+    fn removal_discards_a_pending_batch_and_a_stale_install_without_disrupting_other_projects() {
+        let dir = TempDir::new().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let state = FsState::new();
+        let connection = ConnectionLease::default();
+        let (request, _) = state.reserve_watch_request().unwrap();
+        let revision = state.watch_revision(request).unwrap().unwrap();
+        let project = fixture_project(dir.path());
+        let emit = Arc::new(|_| panic!("a retired watcher must not emit"));
+        assert!(state
+            .watch_project(
+                root.clone(),
+                fixture_project(dir.path()),
+                request,
+                revision,
+                connection.clone(),
+                emit.clone()
+            )
+            .unwrap());
+
+        assert!(state.revoke_project(&connection, "unrelated").is_none());
+        assert!(state.has_active_watcher());
+        let old_index = state.get_or_build_index(&root).unwrap();
+        let retired = state
+            .revoke_project(&connection, &project.id)
+            .expect("watch revoked");
+        assert!(!state.has_active_watcher());
+        state.slot().unwrap().publish(
+            request,
+            Some(old_index.clone()),
+            FsChangeEvent {
+                root_path: project.root_path.clone(),
+                changed_paths: vec!["late.txt".into()],
+            },
+            emit.as_ref(),
+        );
+        assert!(!Arc::ptr_eq(
+            &old_index,
+            &state.get_or_build_index(&root).unwrap()
+        ));
+        assert!(!state
+            .watch_project(root, project, request, revision, connection, emit)
+            .unwrap());
+        assert!(!state.has_active_watcher());
+        drop(retired);
     }
 
     #[test]

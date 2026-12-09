@@ -63,6 +63,7 @@ test('ModelRefSchema, HarnessEventSchema, and CapabilitySchema validate D.1 shap
 
 test('RpcMethods and notifications expose v0.1 JSON-RPC 2.0 contracts', () => {
   expect(RPC_NOTIFICATION_NAMES).toEqual([
+    'projects.removed',
     'quota.updated',
     'verify.progress',
     'policy.updated',
@@ -71,6 +72,7 @@ test('RpcMethods and notifications expose v0.1 JSON-RPC 2.0 contracts', () => {
     'core.status',
   ]);
   expectTypeOf<RpcNotificationName>().toEqualTypeOf<
+    | 'projects.removed'
     | 'quota.updated'
     | 'verify.progress'
     | 'policy.updated'

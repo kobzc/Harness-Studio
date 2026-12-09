@@ -4,6 +4,7 @@ import { basename, resolve } from 'node:path';
 import type { Project } from '@hs/protocol';
 import type { ProjectsRepo } from '../db/repos/projects.js';
 import type { SettingsRepo } from '../db/repos/settings.js';
+import type { DatabaseHandle } from '../db/sqlite.js';
 import { buildChildEnv } from '../proc/env.js';
 import { resolveCommand } from '../proc/resolve-command.js';
 import { spawnSafe } from '../proc/run.js';
@@ -39,6 +40,7 @@ const DEFAULT_RECENT_LIMIT = 10;
 const defaultNow = (): string => new Date().toISOString();
 
 export interface ProjectsServiceDeps {
+  db: DatabaseHandle;
   projectsRepo: ProjectsRepo;
   settingsRepo: SettingsRepo;
   env?: NodeJS.ProcessEnv;
@@ -65,11 +67,13 @@ function samePath(a: string, b: string): boolean {
  * and persisting the active project selection in `settings`.
  */
 export class ProjectsService {
+  private readonly db: DatabaseHandle;
   private readonly projectsRepo: ProjectsRepo;
   private readonly settingsRepo: SettingsRepo;
   private readonly env: NodeJS.ProcessEnv;
 
   constructor(deps: ProjectsServiceDeps) {
+    this.db = deps.db;
     this.projectsRepo = deps.projectsRepo;
     this.settingsRepo = deps.settingsRepo;
     this.env = deps.env ?? process.env;
@@ -136,20 +140,23 @@ export class ProjectsService {
    * tasks, runs, routing policies, verification runs or drafts still reference the project, so user
    * data is never cascade-deleted silently.
    */
-  remove(id: string): void {
-    const project = this.projectsRepo.getById(id);
-    if (!project) {
-      throw new ProjectServiceError('PROJECT_NOT_FOUND', `Project not found: ${id}`);
-    }
-    if (this.projectsRepo.hasReferences(id)) {
-      throw new ProjectServiceError(
-        'E_PROJECT_IN_USE',
-        `E_PROJECT_IN_USE: Project has recorded data and cannot be removed: ${project.rootPath}`,
-        { path: project.rootPath, project },
-      );
-    }
-    this.projectsRepo.remove(id);
-    this.clearActiveIf(id);
+  remove(id: string): Project {
+    return this.db.transaction(() => {
+      const project = this.projectsRepo.getById(id);
+      if (!project) {
+        throw new ProjectServiceError('PROJECT_NOT_FOUND', `Project not found: ${id}`);
+      }
+      if (this.projectsRepo.hasReferences(id)) {
+        throw new ProjectServiceError(
+          'E_PROJECT_IN_USE',
+          `E_PROJECT_IN_USE: Project has recorded data and cannot be removed: ${project.rootPath}`,
+          { path: project.rootPath, project },
+        );
+      }
+      this.projectsRepo.remove(id);
+      this.clearActiveIf(id);
+      return project;
+    });
   }
 
   private clearActiveIf(id: string): void {

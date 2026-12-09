@@ -178,7 +178,10 @@ impl ProjectWatcher {
             let _ = tx.send(WatchSignal::Stop);
         }
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            // The last watcher-state reference can be held by the callback during teardown.
+            if worker.thread().id() != thread::current().id() {
+                let _ = worker.join();
+            }
         }
     }
 }

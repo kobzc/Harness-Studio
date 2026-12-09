@@ -9,7 +9,7 @@ import {
   subscribeCoreNotification,
   subscribeCoreStatus,
 } from '../lib/core';
-import { projectSelectionGeneration } from '../lib/projects';
+import { PROJECTS_KEY, projectSelectionGeneration } from '../lib/projects';
 import { isQuotaOrbMode, useUiStore } from '../store/ui';
 import { DEFAULT_THEME, isThemeMode, isThemeName } from '../theme/theme';
 
@@ -71,6 +71,8 @@ export function useCoreBootstrap(): boolean {
       } else if (notification.method === 'policy.updated') {
         void qc.invalidateQueries({ queryKey: ['routing'] });
         void qc.invalidateQueries({ queryKey: ['dispatch', notification.params.projectId] });
+      } else if (notification.method === 'projects.removed') {
+        void qc.invalidateQueries({ queryKey: PROJECTS_KEY });
       } else if (notification.method === 'core.status') {
         statusEvents += 1;
         setCoreStatus(notification.params);

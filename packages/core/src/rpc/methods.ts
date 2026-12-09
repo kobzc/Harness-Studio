@@ -438,7 +438,8 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     handler: (rawParams) => {
       const { id } = rawParams as z.infer<typeof ProjectsIdParamsSchema>;
       try {
-        deps.projects.remove(id);
+        const { rootPath } = deps.projects.remove(id);
+        deps.broadcast?.('projects.removed', { id, rootPath });
         return {};
       } catch (err) {
         throwProjectRpcError(err);

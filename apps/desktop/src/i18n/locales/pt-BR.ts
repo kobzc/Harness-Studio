@@ -270,6 +270,7 @@ export const ptBR: Record<MessageKey, string> = {
   'editor.saveFailed': 'Não foi possível salvar. {reason}',
   'fsErrors.E_PATH_ESCAPES': 'O caminho {path} fica fora do projeto.',
   'fsErrors.E_NOT_REGISTERED': 'Esta pasta não é um projeto cadastrado.',
+  'fsErrors.E_CORE_UNAVAILABLE': 'A conexão com o core está indisponível.',
   'fsErrors.E_RESERVED_NAME': 'O nome {path} é reservado e não pode ser usado.',
   'fsErrors.E_PROTECTED_PATH': '{path} fica dentro de uma pasta .git e não pode ser editado aqui.',
   'fsErrors.E_INVALID_NAME': 'O nome {path} não é válido no Windows.',

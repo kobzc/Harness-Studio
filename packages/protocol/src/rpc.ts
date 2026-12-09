@@ -365,6 +365,7 @@ export type RpcMethodParams<M extends RpcMethodName> = RpcMethods[M]['params'];
 export type RpcMethodResult<M extends RpcMethodName> = RpcMethods[M]['result'];
 
 export const RPC_NOTIFICATION_NAMES = [
+  'projects.removed',
   'quota.updated',
   'verify.progress',
   'policy.updated',
@@ -375,6 +376,7 @@ export const RPC_NOTIFICATION_NAMES = [
 export type RpcNotificationName = (typeof RPC_NOTIFICATION_NAMES)[number];
 
 export interface RpcNotifications {
+  'projects.removed': { id: string; rootPath: string };
   /** Upserts the listed windows. A complete snapshot is returned only by quota.list. */
   'quota.updated': { kind: 'delta'; providerId?: ProviderId; windows: QuotaWindow[] };
   'verify.progress': {

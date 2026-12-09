@@ -27,6 +27,14 @@ No Windows, a validação final mantém o arquivo aberto sem compartilhamento de
 
 Em Unix, a troca por `rename` preserva a atomicidade e reaplica a checagem final. Uma alteração externa entre essa checagem e o `rename` ainda pode ser substituída. O contrato de recuperação de substituição tardia descrito acima é específico do Windows. A validação de caminhos continua sujeita a alterações externas no namespace durante a chamada nativa.
 
+## Revogação de cadastro e retomada do watcher
+
+Listagem, busca, leitura e gravação consultam o cadastro do core antes de cada chamada de filesystem. Uma operação admitida por essa consulta pode terminar enquanto o projeto é removido. O sistema não cancela atomicamente I/O em andamento nem recupera dados que já foram entregues ao cliente. Uma nova consulta que já observa a remoção recusa o acesso com `E_NOT_REGISTERED`.
+
+O core envia `projects.removed` aos clientes autenticados após confirmar a exclusão do cadastro e a limpeza da seleção persistida na mesma transação. Quando o shell processa o aviso ou detecta o fechamento do pipe, retira do watcher afetado a inscrição nativa e o índice em cache. Uma varredura iniciada antes desse ponto pode terminar, mas tem de reconfirmar a inscrição sob o mesmo lock antes de publicar o índice ou enviar eventos. Eventos já entregues à fila da interface podem ser processados posteriormente.
+
+Cada inscrição usa o ID de cadastro, a raiz canônica e a conexão que respondeu à consulta. Uma seleção mais recente, uma conexão encerrada ou uma remoção ocorrida durante a autorização impedem a instalação com a resposta antiga. A interface pede nova autorização para a seleção atual após a recuperação do core ou uma perda de transporte. Remoção de cadastro encerra as tentativas daquele ID, inclusive se a mesma pasta for cadastrada de novo sob outro ID. A retomada reconstrói o índice e observa mudanças futuras. Ela não reproduz eventos da pausa para buffers já abertos.
+
 ## Consequências
 
 - **Positivas:** o usuário edita sem sair do app, e a regra "agentes não escrevem antes da v0.3" continua verificável.

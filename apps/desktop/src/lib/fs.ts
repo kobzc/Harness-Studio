@@ -38,6 +38,7 @@ export interface WriteFileResult {
 export const FS_ERROR_CODES = [
   'E_PATH_ESCAPES',
   'E_NOT_REGISTERED',
+  'E_CORE_UNAVAILABLE',
   'E_RESERVED_NAME',
   'E_PROTECTED_PATH',
   'E_INVALID_NAME',
@@ -171,12 +172,25 @@ export async function fsReadFile(
   return invokeFs<ReadFileResult>(transport, 'fs_read_file', args);
 }
 
-export async function fsWatchProject(rootPath: string): Promise<void> {
+export async function fsWatchProject(
+  rootPath: string | null,
+  projectId: string | null,
+): Promise<void> {
   const transport = getActiveFsTransport();
   if (!transport) {
     return;
   }
-  await invokeFs<void>(transport, 'fs_watch_project', { rootPath });
+  await invokeFs<void>(transport, 'fs_watch_project', { rootPath, projectId });
+}
+
+export async function subscribeFsWatchDisconnected(
+  handler: (projectId: string) => void,
+): Promise<() => void> {
+  const transport = getActiveFsTransport();
+  if (!transport) {
+    return () => {};
+  }
+  return transport.listen<string>('fs://watch-disconnected', handler);
 }
 
 /**

@@ -272,6 +272,7 @@ export const es: Record<MessageKey, string> = {
   'editor.saveFailed': 'No se pudo guardar. {reason}',
   'fsErrors.E_PATH_ESCAPES': 'La ruta {path} está fuera del proyecto.',
   'fsErrors.E_NOT_REGISTERED': 'Esta carpeta no es un proyecto registrado.',
+  'fsErrors.E_CORE_UNAVAILABLE': 'La conexión con el núcleo no está disponible.',
   'fsErrors.E_RESERVED_NAME': 'El nombre {path} está reservado y no se puede usar.',
   'fsErrors.E_PROTECTED_PATH': '{path} está dentro de una carpeta .git y no se puede editar aquí.',
   'fsErrors.E_INVALID_NAME': 'El nombre {path} no es válido en Windows.',

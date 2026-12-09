@@ -343,7 +343,9 @@ describe('Explorer side bar and file editor', () => {
     const banner = await within(panel('file:src/b.ts')).findByRole('alert');
     expect(banner).toHaveTextContent('O arquivo mudou no disco e há alterações não salvas aqui.');
     expect(viewB.state.doc.toString()).toBe('bee\nmine\n');
-    expect(fs.calls('fs_watch_project')).toEqual([{ rootPath: PROJECT_A.rootPath }]);
+    expect(fs.calls('fs_watch_project').filter((call) => call.projectId)).toEqual([
+      { rootPath: PROJECT_A.rootPath, projectId: PROJECT_A.id },
+    ]);
   });
 
   async function dirtyAndChangedOnDisk() {

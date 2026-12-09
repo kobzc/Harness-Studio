@@ -1,10 +1,11 @@
 use crate::core_supervisor::{CoreStatus, CoreSupervisor};
-use crate::fs::roots::{project_roots_from_list, require_registered_root};
+use crate::fs::roots::{project_roots_from_list, require_registered_root, RegisteredProject};
 use crate::fs::{
-    read_scoped_file, search_files, write_scoped_file, FileEntry, FsCommandError, FsState,
+    read_scoped_file, search_files, write_scoped_file, FileEntry, FsCommandError, FsError, FsState,
     ReadFileResult, SearchHit, WriteFileResult,
 };
-use crate::pipe_client::{CoreCallError, PipeClient};
+use crate::pipe_client::{CoreCallError, PipeClient, PipeClientError};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -138,24 +139,60 @@ pub async fn fs_watch_project(
     app: AppHandle,
     app_state: State<'_, AppState>,
     state: State<'_, FsState>,
-    root_path: String,
+    root_path: Option<String>,
+    project_id: Option<String>,
 ) -> Result<(), FsCommandError> {
-    let request_generation = state.reserve_watch_request()?;
-    let root = ensure_registered_root(&app_state, &root_path).await?;
-    let fs_state = state.inner().clone();
-    tokio::task::spawn_blocking(move || {
-        let app_handle = app.clone();
-        fs_state
-            .watch_project(
-                &root,
-                root_path,
-                request_generation,
+    let (request, previous) = state.reserve_watch_request()?;
+    if let Some(previous) = previous {
+        tokio::task::spawn_blocking(move || drop(previous));
+    }
+    let Some(root_path) = root_path else {
+        return Ok(());
+    };
+    let not_registered = || FsError::NotRegistered(root_path.clone());
+    let project_id = project_id.ok_or_else(not_registered)?;
+
+    while let Some(revision) = state.watch_revision(request)? {
+        let (listed, connection) = app_state
+            .pipe_client
+            .call_with_connection("projects.list", json!({}))
+            .await
+            .map_err(|error| match error {
+                PipeClientError::RpcError { .. } => not_registered(),
+                _ => FsError::CoreUnavailable,
+            })?;
+        let project = listed
+            .as_array()
+            .and_then(|projects| {
+                projects
+                    .iter()
+                    .find(|p| p.get("id").and_then(Value::as_str) == Some(project_id.as_str()))
+            })
+            .and_then(|value| RegisteredProject::deserialize(value).ok())
+            .ok_or_else(not_registered)?;
+        let root = require_registered_root(Path::new(&root_path), || async {
+            Ok(vec![project.root_path.clone()])
+        })
+        .await?;
+        let fs_state = state.inner().clone();
+        let app = app.clone();
+        let installed = tokio::task::spawn_blocking(move || {
+            fs_state.watch_project(
+                root,
+                project,
+                request,
+                revision,
+                connection,
                 Arc::new(move |event| {
-                    let _ = app_handle.emit("fs://changed", event);
+                    let _ = app.emit("fs://changed", event);
                 }),
             )
-            .map_err(FsCommandError::from)
-    })
-    .await
-    .map_err(|err| task_failed("fs_watch_project", err))?
+        })
+        .await
+        .map_err(|err| task_failed("fs_watch_project", err))??;
+        if installed {
+            return Ok(());
+        }
+    }
+    Ok(())
 }

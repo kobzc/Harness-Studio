@@ -48,7 +48,7 @@ async function eventually(label, check) {
   throw Error(`Timed out: ${label}`, { cause: lastError });
 }
 
-async function setupProject() {
+async function withCoreRpc(action) {
   const token = (await readFile(join(dataDir, 'core.token'), 'utf8')).trim();
   const socket = createConnection(pipe);
   const responses = new Map();
@@ -89,15 +89,21 @@ async function setupProject() {
   };
   try {
     await rpc('core.hello', { token, client: 'release-webdriver', protocolVersion: 1 });
+    return await action(rpc);
+  } finally {
+    socket.destroy();
+  }
+}
+
+function setupProject() {
+  return withCoreRpc(async (rpc) => {
     await rpc('settings.set', { key: 'locale', value: 'pt-BR' });
     const projects = await rpc('projects.list', {});
     const project =
       projects.find((item) => item.rootPath === fixture) ??
       (await rpc('projects.add', { rootPath: fixture }));
-    return await rpc('projects.open', { id: project.id });
-  } finally {
-    socket.destroy();
-  }
+    return rpc('projects.open', { id: project.id });
+  });
 }
 
 const debugPort = await reserveLocalPort();
@@ -232,8 +238,9 @@ try {
 
   const activeEditor = '[data-tab-panel]:not([hidden]) .cm-content';
   await execute(
-    'return window.__TAURI_INTERNALS__.invoke("fs_watch_project", { rootPath: arguments[0] });',
+    'return window.__TAURI_INTERNALS__.invoke("fs_watch_project", { rootPath: arguments[0], projectId: arguments[1] });',
     project.rootPath,
+    project.id,
   );
   const watcherChange = '// alteração externa com editor limpo\n';
   await writeFile(sample, watcherChange);
@@ -245,6 +252,34 @@ try {
     ),
   );
   checks.push('The packaged watcher refreshed the clean editor after an external change');
+
+  const tokenPath = join(dataDir, 'core.token');
+  const originalToken = await readFile(tokenPath, 'utf8');
+  await execute('return window.__TAURI_INTERNALS__.invoke("core_restart");');
+  await eventually('the restarted core publishes a fresh token', async () => {
+    if ((await readFile(tokenPath, 'utf8')) === originalToken) return false;
+    return await execute(
+      'return window.__TAURI_INTERNALS__.invoke("core_status").then(status => status.state === "ready");',
+    );
+  });
+  const recoveredChange = '// alteração após reinício do core';
+  let nextWrite = 0;
+  await eventually('automatic watcher recovery after core restart', async () => {
+    if (
+      await execute(
+        'return document.querySelector(arguments[0])?.textContent.includes(arguments[1]);',
+        activeEditor,
+        recoveredChange,
+      )
+    )
+      return true;
+    if (Date.now() >= nextWrite) {
+      await writeFile(sample, `${recoveredChange} ${Date.now()}\n`);
+      nextWrite = Date.now() + 800;
+    }
+    return false;
+  });
+  checks.push('The selected and still registered project resumed watching after a core restart');
   await command(`/element/${await findElement(activeEditor)}/value`, 'POST', {
     text: '// local draft',
   });
@@ -383,6 +418,54 @@ try {
     'All four Zero-Cota prompts rendered local answers after initializing Git in the fixture',
   );
   await screenshot('zero-cota');
+
+  const revokedRoot = join(evidence, 'Projeto revogável');
+  await mkdir(revokedRoot);
+  const revoked = await withCoreRpc((rpc) => rpc('projects.add', { rootPath: revokedRoot }));
+  await execute(`
+    const tauri = window.__TAURI_INTERNALS__;
+    window.__hsWatchBatches = [];
+    const callback = tauri.transformCallback(({ payload }) => window.__hsWatchBatches.push(payload));
+    return tauri.invoke('plugin:event|listen', { event: 'fs://changed', target: { kind: 'Any' }, handler: callback });
+  `);
+  const tryWatch = (projectToWatch) =>
+    execute(
+      `return window.__TAURI_INTERNALS__.invoke('fs_watch_project', { rootPath: arguments[0], projectId: arguments[1] })
+        .then(() => 'watching', error => error.code);`,
+      projectToWatch.rootPath,
+      projectToWatch.id,
+    );
+  const hasBatch = (file) =>
+    execute(
+      `
+    return window.__hsWatchBatches.some(batch => batch.rootPath === arguments[0] && batch.changedPaths.includes(arguments[1]));
+  `,
+      revoked.rootPath,
+      file,
+    );
+  assert.equal(await tryWatch(revoked), 'watching');
+  await writeFile(join(revokedRoot, 'before-removal.txt'), 'authorized');
+  await eventually('temporary watcher published before removal', () =>
+    hasBatch('before-removal.txt'),
+  );
+
+  await withCoreRpc((rpc) => rpc('projects.remove', { id: revoked.id }));
+  await writeFile(join(revokedRoot, 'after-removal.txt'), 'revoked');
+  await delay(900);
+  assert.equal(await hasBatch('after-removal.txt'), false);
+  const registeredAgain = await withCoreRpc((rpc) =>
+    rpc('projects.add', { rootPath: revokedRoot }),
+  );
+  assert.notEqual(registeredAgain.id, revoked.id);
+  assert.equal(await tryWatch(revoked), 'E_NOT_REGISTERED');
+  assert.equal(await tryWatch(registeredAgain), 'watching');
+  await writeFile(join(revokedRoot, 'after-registration.txt'), 'new registration');
+  await eventually('the replacement project ID watches the same root', () =>
+    hasBatch('after-registration.txt'),
+  );
+  checks.push(
+    'Removal from another client stopped watcher events, and re-registering the same root required a new project ID',
+  );
 
   const report = {
     app,

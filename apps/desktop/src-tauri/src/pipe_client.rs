@@ -21,6 +21,28 @@ const PROTOCOL_VERSION: u64 = 1;
 pub struct CoreNotificationEvent {
     pub method: String,
     pub params: Value,
+    #[serde(skip)]
+    pub connection: ConnectionLease,
+}
+
+/// Identifies the transport that backed an authorization and invalidates it on pipe loss.
+#[derive(Debug, Clone, Default)]
+pub struct ConnectionLease(Arc<AtomicBool>);
+
+impl ConnectionLease {
+    pub fn is_live(&self) -> bool {
+        !self.0.load(Ordering::Acquire)
+    }
+
+    pub fn same_connection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    fn close(&self, on_disconnect: &DisconnectCallback) {
+        if !self.0.swap(true, Ordering::AcqRel) {
+            on_disconnect(self);
+        }
+    }
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -257,6 +279,7 @@ impl From<PipeClientError> for CoreCallError {
 
 type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, PipeClientError>>>>>;
 type NotificationCallback = Arc<dyn Fn(CoreNotificationEvent) + Send + Sync>;
+type DisconnectCallback = Arc<dyn Fn(&ConnectionLease) + Send + Sync>;
 
 trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncStream for T {}
@@ -270,14 +293,15 @@ struct ActiveConnection {
     write_tx: mpsc::UnboundedSender<String>,
     pending: PendingMap,
     next_id: AtomicU64,
-    closed: Arc<AtomicBool>,
+    lease: ConnectionLease,
+    on_disconnect: DisconnectCallback,
     reader_task: JoinHandle<()>,
     writer_task: JoinHandle<()>,
 }
 
 impl ActiveConnection {
     fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::Acquire) || self.write_tx.is_closed()
+        !self.lease.is_live() || self.write_tx.is_closed()
     }
 
     async fn send_request(&self, method: &str, params: Value) -> Result<Value, PipeClientError> {
@@ -318,7 +342,7 @@ impl ActiveConnection {
     }
 
     fn abort(&self) {
-        self.closed.store(true, Ordering::Release);
+        self.lease.close(&self.on_disconnect);
         self.reader_task.abort();
         self.writer_task.abort();
     }
@@ -327,7 +351,9 @@ impl ActiveConnection {
 pub struct PipeClient {
     connection: Arc<Mutex<Option<Arc<ActiveConnection>>>>,
     connect_lock: Mutex<()>,
+    disconnect_generation: AtomicU64,
     on_notification: NotificationCallback,
+    on_disconnect: DisconnectCallback,
     connector: ConnectorFn,
 }
 
@@ -410,9 +436,16 @@ impl PipeClient {
         Self {
             connection: Arc::new(Mutex::new(None)),
             connect_lock: Mutex::new(()),
+            disconnect_generation: AtomicU64::new(0),
             on_notification,
+            on_disconnect: Arc::new(|_| {}),
             connector: default_connector(),
         }
+    }
+
+    pub fn with_disconnect_callback(mut self, callback: DisconnectCallback) -> Self {
+        self.on_disconnect = callback;
+        self
     }
 
     #[cfg(test)]
@@ -420,7 +453,9 @@ impl PipeClient {
         Self {
             connection: Arc::new(Mutex::new(None)),
             connect_lock: Mutex::new(()),
+            disconnect_generation: AtomicU64::new(0),
             on_notification,
+            on_disconnect: Arc::new(|_| {}),
             connector,
         }
     }
@@ -451,9 +486,14 @@ impl PipeClient {
             }
         }
 
+        let generation = self.disconnect_generation.load(Ordering::Acquire);
         let conn = self.open_and_authenticate().await?;
 
         let mut guard = self.connection.lock().await;
+        if self.disconnect_generation.load(Ordering::Acquire) != generation || conn.is_closed() {
+            conn.abort();
+            return Err(PipeClientError::ConnectionClosed);
+        }
         if let Some(old) = guard.replace(Arc::clone(&conn)) {
             old.abort();
         }
@@ -465,6 +505,7 @@ impl PipeClient {
         let conn = spawn_io_tasks(
             stream,
             Arc::clone(&self.on_notification),
+            Arc::clone(&self.on_disconnect),
             Arc::clone(&self.connection),
         );
 
@@ -489,12 +530,22 @@ impl PipeClient {
     }
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, PipeClientError> {
+        self.call_with_connection(method, params)
+            .await
+            .map(|(value, _)| value)
+    }
+
+    pub async fn call_with_connection(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<(Value, ConnectionLease), PipeClientError> {
         let conn = self.get_or_connect().await?;
         let result = conn.send_request(method, params).await;
         if matches!(result, Err(PipeClientError::ConnectionClosed)) {
             self.disconnect_if_same(&conn).await;
         }
-        result
+        result.map(|value| (value, conn.lease.clone()))
     }
 
     async fn disconnect_if_same(&self, target: &Arc<ActiveConnection>) {
@@ -511,6 +562,7 @@ impl PipeClient {
 
     pub async fn disconnect(&self) {
         let mut guard = self.connection.lock().await;
+        self.disconnect_generation.fetch_add(1, Ordering::AcqRel);
         if let Some(conn) = guard.take() {
             conn.abort();
         }
@@ -520,6 +572,7 @@ impl PipeClient {
 fn spawn_io_tasks<S>(
     stream: S,
     on_notification: NotificationCallback,
+    on_disconnect: DisconnectCallback,
     slot: Arc<Mutex<Option<Arc<ActiveConnection>>>>,
 ) -> Arc<ActiveConnection>
 where
@@ -528,9 +581,10 @@ where
     let (mut reader, mut writer) = tokio::io::split(stream);
     let (write_tx, mut write_rx) = mpsc::unbounded_channel::<String>();
     let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
-    let closed = Arc::new(AtomicBool::new(false));
+    let lease = ConnectionLease::default();
 
-    let closed_for_writer = Arc::clone(&closed);
+    let writer_lease = lease.clone();
+    let writer_disconnect = Arc::clone(&on_disconnect);
     let writer_task = tokio::spawn(async move {
         while let Some(line) = write_rx.recv().await {
             if writer.write_all(line.as_bytes()).await.is_err() {
@@ -540,12 +594,13 @@ where
                 break;
             }
         }
-        closed_for_writer.store(true, Ordering::Release);
+        writer_lease.close(&writer_disconnect);
     });
 
     Arc::new_cyclic(|weak_conn: &Weak<ActiveConnection>| {
         let pending_for_reader = Arc::clone(&pending);
-        let closed_for_reader = Arc::clone(&closed);
+        let reader_lease = lease.clone();
+        let reader_disconnect = Arc::clone(&on_disconnect);
         let weak_for_reader = weak_conn.clone();
         let reader_task = tokio::spawn(async move {
             let mut framer = LineFramer::new(DEFAULT_MAX_LINE_BYTES);
@@ -557,7 +612,7 @@ where
                     Ok(n) => {
                         let lines = match framer.push(&buf[..n]) {
                             Ok(lines) => lines,
-                            Err(_) => continue,
+                            Err(_) => break,
                         };
                         for raw_line in lines {
                             if raw_line.trim().is_empty() {
@@ -576,6 +631,7 @@ where
                                     on_notification(CoreNotificationEvent {
                                         method: method.to_string(),
                                         params,
+                                        connection: reader_lease.clone(),
                                     });
                                     continue;
                                 }
@@ -617,7 +673,7 @@ where
                 }
             }
 
-            closed_for_reader.store(true, Ordering::Release);
+            reader_lease.close(&reader_disconnect);
 
             let mut pending_guard = pending_for_reader.lock().await;
             for (_, tx) in pending_guard.drain() {
@@ -639,7 +695,8 @@ where
             write_tx,
             pending,
             next_id: AtomicU64::new(1),
-            closed,
+            lease,
+            on_disconnect,
             reader_task,
             writer_task,
         }
@@ -878,5 +935,119 @@ mod tests {
             .await
             .expect("conn2 ping");
         assert_eq!(ping.get("ok"), Some(&json!(true)));
+    }
+
+    #[tokio::test]
+    async fn eof_retires_the_authorizing_connection_before_a_fresh_handshake() {
+        let (old_client, old_server) = tokio::io::duplex(4096);
+        let (new_client, new_server) = tokio::io::duplex(4096);
+        let old_task = spawn_mock_rpc_server(old_server, Duration::ZERO);
+        let new_task = spawn_mock_rpc_server(new_server, Duration::ZERO);
+        let streams = Arc::new(Mutex::new(vec![new_client, old_client]));
+        let connector: ConnectorFn = Arc::new(move || {
+            let streams = streams.clone();
+            Box::pin(async move {
+                let stream = streams.lock().await.pop().unwrap();
+                Ok((Box::new(stream) as BoxStream, "test-token".to_string()))
+            })
+        });
+        let (retired, mut retirements) = mpsc::unbounded_channel();
+        let client = PipeClient::with_connector(Arc::new(|_| {}), connector)
+            .with_disconnect_callback(Arc::new(move |connection| {
+                let _ = retired.send(connection.clone());
+            }));
+        let (_, old) = client
+            .call_with_connection("projects.list", json!({}))
+            .await
+            .unwrap();
+        assert!(old.is_live());
+        old_task.abort();
+        let retirement = tokio::time::timeout(Duration::from_secs(2), retirements.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(retirement.same_connection(&old));
+        assert!(!old.is_live());
+
+        let fs_state = crate::fs::FsState::new();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let project = || crate::fs::roots::RegisteredProject {
+            id: "registered-project".into(),
+            root_path: dir.path().display().to_string(),
+        };
+        let (request, _) = fs_state.reserve_watch_request().unwrap();
+        let revision = fs_state.watch_revision(request).unwrap().unwrap();
+        assert!(matches!(
+            fs_state.watch_project(
+                root.clone(),
+                project(),
+                request,
+                revision,
+                old.clone(),
+                Arc::new(|_| {}),
+            ),
+            Err(crate::fs::FsError::CoreUnavailable)
+        ));
+
+        let (_, current) = client
+            .call_with_connection("projects.list", json!({}))
+            .await
+            .unwrap();
+        assert!(current.is_live());
+        assert!(!current.same_connection(&old));
+        assert!(fs_state
+            .watch_project(
+                root,
+                project(),
+                request,
+                revision,
+                current.clone(),
+                Arc::new(|_| {}),
+            )
+            .unwrap());
+        assert!(fs_state.disconnect(&old).is_none());
+        assert!(fs_state
+            .revoke_project(&old, "registered-project")
+            .is_none());
+        assert!(retirements.try_recv().is_err());
+        client.disconnect().await;
+        assert!(!current.is_live());
+        assert!(fs_state.disconnect(&current).is_some());
+        new_task.abort();
+    }
+
+    #[tokio::test]
+    async fn disconnect_during_handshake_requires_a_new_connection() {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        let pending_dial = Arc::new(Mutex::new(Some((entered_tx, resume_rx))));
+        let connector: ConnectorFn = Arc::new(move || {
+            let pending_dial = pending_dial.clone();
+            Box::pin(async move {
+                let handshake = pending_dial.lock().await.take();
+                if let Some((entered, resume)) = handshake {
+                    entered.send(()).unwrap();
+                    resume.await.unwrap();
+                }
+                let (client, server) = tokio::io::duplex(4096);
+                spawn_mock_rpc_server(server, Duration::ZERO);
+                Ok((Box::new(client) as BoxStream, "test-token".to_string()))
+            })
+        });
+        let client = Arc::new(PipeClient::with_connector(Arc::new(|_| {}), connector));
+        let pending = tokio::spawn({
+            let client = client.clone();
+            async move { client.ensure_connected().await }
+        });
+        entered_rx.await.unwrap();
+        client.disconnect().await;
+        resume_tx.send(()).unwrap();
+        assert!(matches!(
+            pending.await.unwrap(),
+            Err(PipeClientError::ConnectionClosed)
+        ));
+        client.ensure_connected().await.unwrap();
+        client.disconnect().await;
     }
 }

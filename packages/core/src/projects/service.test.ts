@@ -29,6 +29,7 @@ describe('projects/service', () => {
     migrate(db);
     const repos = createRepositories(db);
     const service = new ProjectsService({
+      db,
       projectsRepo: repos.projects,
       settingsRepo: repos.settings,
     });

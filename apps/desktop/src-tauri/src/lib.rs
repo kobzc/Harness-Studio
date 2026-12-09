@@ -18,9 +18,29 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             let handle_for_notifications = handle.clone();
-            let pipe_client = Arc::new(PipeClient::new(Arc::new(move |notification| {
+            let handle_for_disconnect = handle.clone();
+            let fs_state = FsState::new();
+            let fs_for_notifications = fs_state.clone();
+            let fs_for_disconnect = fs_state.clone();
+            let pipe_client = PipeClient::new(Arc::new(move |notification| {
+                if notification.method == "projects.removed" {
+                    if let Some(id) = notification.params.get("id").and_then(|id| id.as_str()) {
+                        if let Some(watcher) =
+                            fs_for_notifications.revoke_project(&notification.connection, id)
+                        {
+                            tauri::async_runtime::spawn_blocking(move || drop(watcher));
+                        }
+                    }
+                }
                 let _ = handle_for_notifications.emit("core://notification", notification);
-            })));
+            }))
+            .with_disconnect_callback(Arc::new(move |connection| {
+                if let Some((id, watcher)) = fs_for_disconnect.disconnect(connection) {
+                    tauri::async_runtime::spawn_blocking(move || drop(watcher));
+                    let _ = handle_for_disconnect.emit("fs://watch-disconnected", id);
+                }
+            }));
+            let pipe_client = Arc::new(pipe_client);
             let supervisor = Arc::new(CoreSupervisor::new());
 
             supervisor.start(handle, Arc::clone(&pipe_client));
@@ -29,7 +49,7 @@ pub fn run() {
                 supervisor,
                 pipe_client,
             });
-            app.manage(FsState::new());
+            app.manage(fs_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

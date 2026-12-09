@@ -267,6 +267,7 @@ export const en = {
   'editor.saveFailed': 'Could not save. {reason}',
   'fsErrors.E_PATH_ESCAPES': 'The path {path} is outside the project.',
   'fsErrors.E_NOT_REGISTERED': 'This folder is not a registered project.',
+  'fsErrors.E_CORE_UNAVAILABLE': 'The core connection is unavailable.',
   'fsErrors.E_RESERVED_NAME': 'The name {path} is reserved and cannot be used.',
   'fsErrors.E_PROTECTED_PATH': '{path} is inside a .git folder and cannot be edited here.',
   'fsErrors.E_INVALID_NAME': 'The name {path} is not valid on Windows.',

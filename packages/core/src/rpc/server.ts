@@ -167,6 +167,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   }
 
   const projects = new ProjectsService({
+    db,
     projectsRepo: repos.projects,
     settingsRepo: repos.settings,
   });
