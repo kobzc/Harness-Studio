@@ -50,14 +50,14 @@ A arquitetura proposta organiza **DP-C01 a DP-C09** sobre uma **única espinha d
 
 ```mermaid
 flowchart LR
-  GateR["Gate v0.1-R<br/>(estabilização atual)"] --> ModA["Módulo A (v0.2)<br/>Registro + Projeções +<br/>Inventário/Retenção (004, 007)"]
-  ModA --> ModD["Módulo D (v0.2)<br/>Snapshots Imutáveis +<br/>Custos + Catálogo (006)"]
-  ModA --> ModE["Módulo E (v0.2)<br/>ProviderContext live +<br/>Onboarding Guiado"]
-  ModE --> ModB1["Módulo B1 (v0.2)<br/>Sessões Leitura + Fila +<br/>Transferência Leitura (005)"]
-  ModD --> ModC["Módulo C (v0.2)<br/>Perfis de Modelo +<br/>Recomendação + Studio Simples"]
-  ModB1 --> GateV02["Gate v0.2<br/>(Leitura multi-harness +<br/>Zero-Cota + Retenção)"]
-  GateV02 --> ModB2["Módulo B2 (v0.3)<br/>Worktree Single-Writer +<br/>Fencing + Reconciliação Escrita"]
-  ModC --> ModF["Módulo F (v0.2/v0.3)<br/>Registro Extensível de Provedores"]
+  GateR["Gate v0.1-R (estabilização atual)"] --> ModA["Módulo A (v0.2): Registro + Projeções + Retenção"]
+  ModA --> ModD["Módulo D (v0.2): Snapshots + Custos + Catálogo"]
+  ModA --> ModE["Módulo E (v0.2): ProviderContext + Onboarding"]
+  ModE --> ModB1["Módulo B1 (v0.2): Sessões Leitura + Fila + Transferência"]
+  ModD --> ModC["Módulo C (v0.2): Perfis + Recomendação + Studio"]
+  ModB1 --> GateV02["Gate v0.2 (Leitura multi-harness + Zero-Cota + Retenção)"]
+  GateV02 --> ModB2["Módulo B2 (v0.3): Worktree Single-Writer + Fencing + Escrita"]
+  ModC --> ModF["Módulo F (v0.2/v0.3): Registro Extensível de Provedores"]
 ```
 
 - **Primeiro corte seguro (v0.2 — somente leitura para agentes):** fecha **DP-C03** (registro operacional + projeções determinísticas), **DP-C09** (inventário de armazenamento sem dupla contagem, alertas, limpeza de rebuildáveis e arquivamento reversível com restauração testada), **DP-C06** (snapshots imutáveis de preço/catálogo + atualizador seguro + semântica financeira no Insights), **DP-C07** (onboarding guiado sem custódia de credenciais + descoberta real de `ProviderContext`), **DP-C05** (perfis curados + recomendação explicável + Routing Studio Simples/Detalhado), **DP-C01/C02/C04 em escopo read-only** (pausa por cota, fila persistente com revalidação pós-reset e transferência Antigravity → Codex/Claude para tarefas de leitura/revisão/planejamento).
