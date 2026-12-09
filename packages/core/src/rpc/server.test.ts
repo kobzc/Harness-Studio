@@ -399,6 +399,50 @@ describe('rpc/server', () => {
     expect(noLeak).toBe(true);
   });
 
+  it('previews the exact local target over IPC without registering dispatch.send', async () => {
+    const { server, dataDir } = await createTestServer();
+    const project = server.repos.projects.add({ rootPath: dataDir, allowedProviders: ['codex'] });
+    const client = await connectRawClient(server.pipePath);
+    clients.push(client);
+    let id = 0;
+    const call = async (method: string, params: object) => {
+      client.sendJson({ jsonrpc: '2.0', id: ++id, method, params });
+      return client.nextMessage();
+    };
+    await call('core.hello', { token: server.token, client: 'vitest', protocolVersion: 1 });
+
+    const options = (await call('dispatch.options', { projectId: project.id })).result as Array<{
+      target: { provider: string; model: string; effort: string };
+    }>;
+    expect(options.length).toBeGreaterThan(0);
+    expect(options.every(({ target }) => target.provider === 'codex')).toBe(true);
+    const target = options[0]?.target;
+    const request = { projectId: project.id, taskClass: 'N1', target };
+    const durations: number[] = [];
+    for (let i = 0; i < 25; i += 1) {
+      const start = performance.now();
+      const preview = await call('dispatch.preview', request);
+      durations.push(performance.now() - start);
+      expect(preview.result).toMatchObject({ accepted: false, target: { target } });
+    }
+    durations.sort((first, second) => first - second);
+    console.info(`dispatch.preview IPC p95 = ${durations[23]?.toFixed(2)} ms (25 requests)`);
+    expect(await call('dispatch.preview', { ...request, access: 'write' })).toMatchObject({
+      result: { accepted: false, reason: 'write_requires_isolation' },
+    });
+    expect(
+      await call('dispatch.preview', { ...request, target: { ...target, model: 'not-allowed' } }),
+    ).toMatchObject({
+      result: { accepted: false, reason: 'target_not_allowed' },
+    });
+    expect(await call('dispatch.preview', { ...request, worktree: '..' })).toMatchObject({
+      error: { code: RPC_ERROR_CODES.INVALID_PARAMS },
+    });
+    expect(await call('dispatch.send', request)).toMatchObject({
+      error: { code: RPC_ERROR_CODES.METHOD_NOT_FOUND },
+    });
+  });
+
   it('handles settings (with gemini_dock defaults), capabilities, attestations, quota, perf.mark, and custom methods', async () => {
     const perfMarks: Array<{ name: 'first-useful-data'; ms: number }> = [];
     const { server } = await createTestServer({

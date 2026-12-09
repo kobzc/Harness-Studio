@@ -67,8 +67,10 @@ export function useCoreBootstrap(): boolean {
       }
       if (notification.method === 'quota.updated') {
         applyQuotaUpdate(qc, notification.params);
+        void qc.invalidateQueries({ queryKey: ['dispatch'] });
       } else if (notification.method === 'policy.updated') {
         void qc.invalidateQueries({ queryKey: ['routing'] });
+        void qc.invalidateQueries({ queryKey: ['dispatch', notification.params.projectId] });
       } else if (notification.method === 'core.status') {
         statusEvents += 1;
         setCoreStatus(notification.params);

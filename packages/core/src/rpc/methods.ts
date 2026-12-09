@@ -2,6 +2,8 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AppLocaleSchema,
+  DispatchPreviewSchema,
+  DispatchProjectSchema,
   GeminiDockOnUndockSchema,
   type GeminiDockSettings,
   GeminiDockSettingsSchema,
@@ -41,6 +43,7 @@ import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
 import { ProjectConfigError } from '../project/config.js';
 import { ProjectServiceError, type ProjectsService } from '../projects/service.js';
 import { buildProjectReport, ReportBuildError } from '../report/build.js';
+import { decideRoute, listDispatchOptions } from '../routing/decision.js';
 import { RoutingService, RoutingServiceError } from '../routing/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
@@ -1029,6 +1032,29 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     }
     throw err;
   };
+
+  const dispatchContext = (projectId: string) => ({
+    project: requireProject(projectId),
+    policy: routingService.readPolicy(projectId),
+    capabilities: deps.repos.capabilities.list(),
+    quota: deps.repos.quota.listLatestWindows(),
+  });
+
+  registry.register('dispatch.options', {
+    paramsSchema: DispatchProjectSchema,
+    handler: (params) =>
+      listDispatchOptions(
+        dispatchContext((params as z.infer<typeof DispatchProjectSchema>).projectId),
+      ),
+  });
+
+  registry.register('dispatch.preview', {
+    paramsSchema: DispatchPreviewSchema,
+    handler: (params) => {
+      const request = params as z.infer<typeof DispatchPreviewSchema>;
+      return decideRoute(dispatchContext(request.projectId), request);
+    },
+  });
 
   registry.register('routing.get', {
     paramsSchema: RoutingGetParamsSchema,

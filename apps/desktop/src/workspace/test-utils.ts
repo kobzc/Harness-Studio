@@ -102,6 +102,7 @@ export function installFakeCore(options: FakeCoreOptions = {}): FakeCore {
     'attestations.list': () => [],
     'attestations.set': () => ({}),
     'routing.get': () => null,
+    'dispatch.options': () => [],
     'quota.list': () => [],
     'capabilities.list': () => [],
     ...options.handlers,

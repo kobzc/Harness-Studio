@@ -498,6 +498,33 @@ export const es: Record<MessageKey, string> = {
   'dispatcher.target.model': 'Modelo',
   'dispatcher.target.effort': 'Esfuerzo',
   'dispatcher.target.default': 'Predeterminado del harness',
+  'dispatcher.target.choose': 'Elegir…',
+  'dispatcher.availability.ok': 'Disponible',
+  'dispatcher.availability.warn': 'Atención',
+  'dispatcher.availability.confirm': 'Requiere confirmación',
+  'dispatcher.availability.blocked': 'Bloqueado',
+  'dispatcher.availability.unverified': 'Sin verificar',
+  'dispatcher.preview.target_not_allowed': 'La política del proyecto no permite este destino.',
+  'dispatcher.preview.runtime_unavailable':
+    'El entorno de ejecución informado no puede seleccionar este destino.',
+  'dispatcher.preview.write_requires_isolation':
+    'La escritura exige un worktree aislado, un escritor exclusivo y aprobación humana.',
+  'dispatcher.preview.tier_requires_confirmation':
+    'El nivel de servicio o la velocidad requiere confirmación explícita.',
+  'dispatcher.preview.route_requires_confirmation': 'La política del proyecto exige confirmación.',
+  'dispatcher.preview.route_requires_justification':
+    'La política del proyecto exige una justificación.',
+  'dispatcher.preview.billing_blocked': 'La protección de facturación excluye esta combinación.',
+  'dispatcher.preview.quota_exhausted': 'La última cuota general observada estaba agotada.',
+  'dispatcher.preview.coverage_unverified':
+    'La cobertura de la cuenta y del espacio de trabajo actuales aún no se ha verificado.',
+  'dispatcher.preview.no_route': 'La política del proyecto no ofrece destinos.',
+  'dispatcher.preview.class': 'Clase',
+  'dispatcher.preview.scope': 'Ámbito',
+  'dispatcher.preview.localized': 'Localizado',
+  'dispatcher.preview.crossModule': 'Entre módulos',
+  'dispatcher.preview.error': 'No se pudo consultar la disponibilidad de los destinos.',
+  'dispatcher.preview.loading': 'Consultando la disponibilidad de los destinos…',
   'dispatcher.target.listPending':
     'Las listas de modelos y esfuerzos llegan con las sesiones de agentes · v0.2.',
   'dispatcher.target.modelSelection': 'Selección de modelo',

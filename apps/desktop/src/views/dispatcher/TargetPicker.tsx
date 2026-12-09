@@ -1,85 +1,73 @@
-import { type CapabilityKey, PROVIDER_IDS, type ProviderId } from '@hs/protocol';
-import { type MessageKey, useT } from '../../i18n';
+import {
+  type DispatchOption,
+  type DispatchTarget,
+  PROVIDER_IDS,
+  type ProviderId,
+  TASK_CLASSES,
+  type TaskClass,
+} from '@hs/protocol';
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { HARNESS_COLOR } from '../../indicators/QuotaOrb';
-import { type CapabilitySummary, summarizeCapability, useCapabilities } from './capabilities';
+import { coreCall } from '../../lib/core';
+import { useUiStore } from '../../store/ui';
 
-const STATE_DOT: Record<CapabilitySummary['state'], string> = {
-  supported: 'bg-ok',
-  temporarily_unavailable: 'bg-warn',
-  unsupported: 'bg-crit',
-  unknown: 'bg-subtle',
-  no_data: 'bg-subtle',
-};
+const selectClass =
+  'rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg disabled:opacity-60';
 
-const DEFAULT_OPTION = 'default';
-
-function CapabilityPicker({
-  label,
-  capabilityLabel,
-  summary,
-}: {
-  label: string;
-  capabilityLabel: string;
-  summary: CapabilitySummary;
-}) {
-  const { t } = useT();
-  const enabled = summary.state === 'supported';
-  return (
-    <label className="inline-flex items-center gap-1.5 text-xs text-muted">
-      {label}
-      <select
-        aria-label={label}
-        disabled={!enabled}
-        value={DEFAULT_OPTION}
-        onChange={() => {}}
-        title={`${capabilityLabel}: ${t(`dispatcher.capability.${summary.state}` as MessageKey)}`}
-        className="rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        {/* The core has no model or effort list yet: the only honest option is the default. */}
-        <option value={DEFAULT_OPTION}>{t('dispatcher.target.default')}</option>
-      </select>
-    </label>
-  );
-}
-
-function CapabilityLine({ what, summary }: { what: string; summary: CapabilitySummary }) {
+function OptionStatus({ option }: { option: DispatchOption }) {
   const { t } = useT();
   return (
-    <li className="flex min-w-0 items-center gap-1.5">
-      <span
-        className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[summary.state]}`}
-        aria-hidden="true"
-      />
-      <span className="shrink-0">
-        {t('dispatcher.target.capabilityLine', {
-          what,
-          state: t(`dispatcher.capability.${summary.state}` as MessageKey),
-        })}
-      </span>
-      {summary.note !== undefined && (
-        <span className="min-w-0 truncate text-subtle" title={summary.note}>
-          {summary.note}
-        </span>
-      )}
-    </li>
+    <p className="text-[11px] text-muted">
+      <strong>{t(`dispatcher.availability.${option.availability}`)}</strong>
+      {' · '}
+      <span>{t(`dispatcher.preview.${option.reason}`)}</span>
+    </p>
   );
 }
 
 export interface TargetPickerProps {
+  projectId: string;
   provider: ProviderId;
   onProviderChange: (provider: ProviderId) => void;
+  target: DispatchTarget | null;
+  onTargetChange: (target: DispatchTarget | null) => void;
 }
 
-/**
- * Direct mode target: harness, model and effort. Availability and its reason come from
- * `capabilities.list`; the core carries no model or effort list yet, so none is invented.
- */
-export function TargetPicker({ provider, onProviderChange }: TargetPickerProps) {
+export function TargetPicker({
+  projectId,
+  provider,
+  onProviderChange,
+  target,
+  onTargetChange,
+}: TargetPickerProps) {
   const { t } = useT();
-  const { data } = useCapabilities();
-  const modelSelection = summarizeCapability(data, provider, 'modelSelection' as CapabilityKey);
-  const reasoningEffort = summarizeCapability(data, provider, 'reasoningEffort' as CapabilityKey);
+  const coreReady = useUiStore((state) => state.coreStatus.state === 'ready');
+  const options = useQuery({
+    queryKey: ['dispatch', projectId, 'options'],
+    queryFn: () => coreCall('dispatch.options', { projectId }),
+    enabled: coreReady,
+  });
+  const [modelDraft, setModelDraft] = useState('');
+  const [taskClass, setTaskClass] = useState<TaskClass>('N1');
+  const [scope, setScope] = useState<'localized' | 'cross_module'>('localized');
+  const providerOptions = (options.data ?? []).filter(
+    (option) => option.target.provider === provider,
+  );
+  const models = [...new Set(providerOptions.map((option) => option.target.model))];
+  const model = target?.model ?? modelDraft;
+  const viableModel = models.includes(model) ? model : '';
+  const selected = providerOptions.find(
+    (option) => JSON.stringify(option.target) === JSON.stringify(target),
+  );
+  const preview = useQuery({
+    queryKey: ['dispatch', projectId, 'preview', taskClass, scope, selected?.target],
+    queryFn: () =>
+      coreCall('dispatch.preview', { projectId, taskClass, scope, target: selected?.target }),
+    enabled: coreReady && selected !== undefined,
+  });
 
   return (
     <div className="flex w-full flex-col gap-1.5">
@@ -89,49 +77,130 @@ export function TargetPicker({ provider, onProviderChange }: TargetPickerProps) 
           aria-label={t('dispatcher.target.harness')}
           className="flex flex-wrap items-center gap-1"
         >
-          {PROVIDER_IDS.map((id) => {
-            const selected = id === provider;
-            return (
-              <label
-                key={id}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium text-fg focus-within:ring-2 focus-within:ring-accent ${
-                  selected ? 'border-accent/45 bg-accent-soft' : 'border-line hover:bg-hover'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="dispatcher-direct-harness"
-                  value={id}
-                  checked={selected}
-                  onChange={() => onProviderChange(id)}
-                  className="sr-only"
-                />
-                <span
-                  className="size-2 rounded-full"
-                  style={{ background: HARNESS_COLOR[id] }}
-                  aria-hidden="true"
-                />
-                {formatProviderName(id)}
-              </label>
-            );
-          })}
+          {PROVIDER_IDS.filter((id) =>
+            options.data?.some((option) => option.target.provider === id),
+          ).map((id) => (
+            <label
+              key={id}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium focus-within:ring-2 focus-within:ring-accent ${
+                id === provider ? 'border-accent/45 bg-accent-soft' : 'border-line hover:bg-hover'
+              }`}
+            >
+              <input
+                type="radio"
+                name="dispatcher-direct-harness"
+                value={id}
+                checked={id === provider}
+                onChange={() => {
+                  onProviderChange(id);
+                  onTargetChange(null);
+                  setModelDraft('');
+                }}
+                className="sr-only"
+              />
+              <span
+                className="size-2 rounded-full"
+                style={{ background: HARNESS_COLOR[id] }}
+                aria-hidden="true"
+              />
+              {formatProviderName(id)}
+            </label>
+          ))}
         </div>
-        <CapabilityPicker
-          label={t('dispatcher.target.model')}
-          capabilityLabel={t('dispatcher.target.modelSelection')}
-          summary={modelSelection}
-        />
-        <CapabilityPicker
-          label={t('dispatcher.target.effort')}
-          capabilityLabel={t('dispatcher.target.reasoningEffort')}
-          summary={reasoningEffort}
-        />
+        <label className="inline-flex items-center gap-1.5 text-xs text-muted">
+          {t('dispatcher.target.model')}
+          <select
+            value={viableModel}
+            disabled={models.length === 0}
+            onChange={(event) => {
+              setModelDraft(event.currentTarget.value);
+              onTargetChange(null);
+            }}
+            className={selectClass}
+          >
+            <option value="">{t('dispatcher.target.choose')}</option>
+            {models.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="inline-flex items-center gap-1.5 text-xs text-muted">
+          {t('dispatcher.target.effort')}
+          <select
+            value={selected ? JSON.stringify(selected.target) : ''}
+            disabled={viableModel === ''}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              onTargetChange(
+                providerOptions.find((option) => JSON.stringify(option.target) === value)?.target ??
+                  null,
+              );
+            }}
+            className={selectClass}
+          >
+            <option value="">{t('dispatcher.target.choose')}</option>
+            {providerOptions
+              .filter((option) => option.target.model === viableModel)
+              .map((option) => {
+                const key = JSON.stringify(option.target);
+                return (
+                  <option key={key} value={key}>
+                    {option.target.effort ?? t('dispatcher.target.default')}
+                    {option.target.speed === 'standard' ? '' : ` · ${option.target.speed}`}
+                    {' · '}
+                    {t(`dispatcher.availability.${option.availability}`)}
+                  </option>
+                );
+              })}
+          </select>
+        </label>
+        {selected && (
+          <>
+            <label className="inline-flex items-center gap-1.5 text-xs text-muted">
+              {t('dispatcher.preview.class')}
+              <select
+                value={taskClass}
+                onChange={(event) => setTaskClass(event.currentTarget.value as TaskClass)}
+                className={selectClass}
+              >
+                {TASK_CLASSES.filter((value) => value !== 'N0').map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {taskClass === 'N2+' && (
+              <label className="inline-flex items-center gap-1.5 text-xs text-muted">
+                {t('dispatcher.preview.scope')}
+                <select
+                  value={scope}
+                  onChange={(event) =>
+                    setScope(
+                      event.currentTarget.value === 'cross_module' ? 'cross_module' : 'localized',
+                    )
+                  }
+                  className={selectClass}
+                >
+                  <option value="localized">{t('dispatcher.preview.localized')}</option>
+                  <option value="cross_module">{t('dispatcher.preview.crossModule')}</option>
+                </select>
+              </label>
+            )}
+          </>
+        )}
       </div>
-      <ul className="space-y-0.5 text-[11px] text-muted" aria-label={t('dispatcher.target.group')}>
-        <CapabilityLine what={t('dispatcher.target.modelSelection')} summary={modelSelection} />
-        <CapabilityLine what={t('dispatcher.target.reasoningEffort')} summary={reasoningEffort} />
-        <li className="text-subtle">{t('dispatcher.target.listPending')}</li>
-      </ul>
+      {options.isError || preview.isError ? (
+        <p className="text-[11px] text-crit">{t('dispatcher.preview.error')}</p>
+      ) : options.isPending || (selected && preview.isPending) ? (
+        <p className="text-[11px] text-muted">{t('dispatcher.preview.loading')}</p>
+      ) : options.data?.length === 0 ? (
+        <p className="text-[11px] text-muted">{t('dispatcher.preview.no_route')}</p>
+      ) : preview.data?.target ? (
+        <OptionStatus option={preview.data.target} />
+      ) : null}
     </div>
   );
 }

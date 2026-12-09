@@ -1,4 +1,6 @@
+import type { z } from 'zod';
 import type { Capability, CapabilityKey } from './capability.js';
+import type { DispatchOption, DispatchPreview, DispatchPreviewSchema } from './dispatch.js';
 import type { HarnessEvent } from './events.js';
 import type { ProviderId, RuntimeId, TaskClass } from './ids.js';
 import type {
@@ -244,6 +246,8 @@ export interface RpcMethods {
     params: Record<string, never>;
     result: CapabilityRow[];
   };
+  'dispatch.options': { params: { projectId: string }; result: DispatchOption[] };
+  'dispatch.preview': { params: z.input<typeof DispatchPreviewSchema>; result: DispatchPreview };
   'attestations.list': {
     params: Record<string, never>;
     result: AttestationRow[];

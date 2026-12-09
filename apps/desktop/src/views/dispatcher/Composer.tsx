@@ -1,4 +1,4 @@
-import type { ProviderId } from '@hs/protocol';
+import type { DispatchTarget, ProviderId } from '@hs/protocol';
 import { Lock, Send, Zap } from 'lucide-react';
 import { type FormEvent, type KeyboardEvent, useId, useState } from 'react';
 import { type MessageKey, useT } from '../../i18n';
@@ -11,6 +11,7 @@ import { TargetPicker } from './TargetPicker';
 const SESSIONS_VERSION = '0.2';
 
 export interface ComposerProps {
+  projectId: string;
   mode: DispatcherMode;
   onModeChange: (mode: DispatcherMode) => void;
   draft: string;
@@ -33,6 +34,7 @@ const PLACEHOLDER: Record<DispatcherMode, MessageKey> = {
  * mode or target never sends and the draft survives the switch.
  */
 export function Composer({
+  projectId,
   mode,
   onModeChange,
   draft,
@@ -45,6 +47,7 @@ export function Composer({
   const resumeId = useId();
   // The Direct target survives switching to another mode and back.
   const [provider, setProvider] = useState<ProviderId>('codex');
+  const [target, setTarget] = useState<DispatchTarget | null>(null);
 
   const sends = mode === 'zero';
   const canSend = sends && !busy && draft.trim().length > 0;
@@ -91,7 +94,13 @@ export function Composer({
         <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
           {mode === 'direct' && (
             <>
-              <TargetPicker provider={provider} onProviderChange={setProvider} />
+              <TargetPicker
+                projectId={projectId}
+                provider={provider}
+                onProviderChange={setProvider}
+                target={target}
+                onTargetChange={setTarget}
+              />
               <ResumePicker describedBy={resumeId} />
               <span id={resumeId} className="text-[11px] text-subtle">
                 {unavailable} · {t('dispatcher.resume.explanation')}

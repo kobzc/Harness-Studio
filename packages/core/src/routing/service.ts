@@ -265,6 +265,12 @@ export class RoutingService {
     return project;
   }
 
+  /** Reads the local policy without loading generated Markdown or touching the project tree. */
+  readPolicy(projectId: string): RoutingPolicy {
+    const latest = this.routingPoliciesRepo.getLatest(projectId);
+    return parseRoutingYaml(latest?.yaml ?? DEFAULT_POLICY_YAML);
+  }
+
   /**
    * Returns the latest persisted routing policy and version for `projectId`, falling back
    * cleanly to `DEFAULT_POLICY_YAML` (`policyVersion: 0`, `activeRoutingMd: null`) before

@@ -1,4 +1,4 @@
-import type { CapabilityRow, ChatAnswer } from '@hs/protocol';
+import type { ChatAnswer, DispatchOption } from '@hs/protocol';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -20,30 +20,51 @@ const ANSWER: ChatAnswer = {
   suggestions: [],
 } as unknown as ChatAnswer;
 
-function capability(
-  providerId: CapabilityRow['providerId'],
-  name: CapabilityRow['name'],
-  state: CapabilityRow['state'],
-  note?: string,
-): CapabilityRow {
-  return {
-    providerId,
-    runtimeId: providerId === 'codex' ? 'codex-appserver' : 'claude-streamjson',
-    name,
-    state,
-    source: 'probe',
-    probedAt: '2026-12-04T22:00:00Z',
-    cliVersion: '1.0.0',
-    ...(note !== undefined ? { note } : {}),
-  };
-}
-
-const CAPABILITIES: CapabilityRow[] = [
-  capability('codex', 'modelSelection', 'supported', 'model/list returns visible models'),
-  capability('codex', 'reasoningEffort', 'supported', 'supportedReasoningEfforts reported'),
-  capability('claude', 'modelSelection', 'supported'),
-  capability('claude', 'reasoningEffort', 'unsupported', 'no effort flag in this runtime'),
-  capability('antigravity', 'modelSelection', 'temporarily_unavailable', 'agy offline for now'),
+const OPTIONS: DispatchOption[] = [
+  {
+    target: {
+      provider: 'codex',
+      model: 'sol',
+      effort: 'high',
+      speed: 'standard',
+      serviceTier: null,
+    },
+    availability: 'unverified',
+    reason: 'coverage_unverified',
+  },
+  {
+    target: {
+      provider: 'codex',
+      model: 'sol',
+      effort: 'medium',
+      speed: 'standard',
+      serviceTier: null,
+    },
+    availability: 'unverified',
+    reason: 'coverage_unverified',
+  },
+  {
+    target: {
+      provider: 'claude',
+      model: 'sonnet',
+      effort: null,
+      speed: 'standard',
+      serviceTier: null,
+    },
+    availability: 'blocked',
+    reason: 'billing_blocked',
+  },
+  {
+    target: {
+      provider: 'antigravity',
+      model: 'hydrogen',
+      effort: 'low',
+      speed: 'standard',
+      serviceTier: null,
+    },
+    availability: 'warn',
+    reason: 'quota_exhausted',
+  },
 ];
 
 let core: FakeCore;
@@ -64,7 +85,15 @@ function setup(
   core = installFakeCore({
     handlers: {
       'chat.ask': () => options.answer ?? ANSWER,
-      'capabilities.list': () => CAPABILITIES,
+      'dispatch.options': () => OPTIONS,
+      'dispatch.preview': ({ target }) => ({
+        target:
+          OPTIONS.find((option) => JSON.stringify(option.target) === JSON.stringify(target)) ??
+          null,
+        reason: 'coverage_unverified',
+        accepted: false,
+        alternatives: [],
+      }),
     },
   });
   return renderWithQuery(<ChatCentral />);
@@ -108,7 +137,7 @@ describe('Dispatcher composer: 3 modes', () => {
     setup();
     await user.type(composer(), 'rascunho');
     await user.click(modeRadio('Direto'));
-    await user.click(screen.getByRole('radio', { name: 'Claude Code' }));
+    await user.click(await screen.findByRole('radio', { name: 'Claude Code' }));
     await user.click(screen.getByRole('radio', { name: 'Antigravity' }));
     await user.click(modeRadio('Orquestrador'));
     await user.click(modeRadio('Zero-Cota'));
@@ -197,50 +226,33 @@ describe('Direto mode', () => {
     );
   });
 
-  it('lists the 3 harnesses and reads model and effort availability from capabilities.list', async () => {
+  it('previews the exact model and effort selected, and never sends the draft', async () => {
     const user = userEvent.setup();
-    setup();
-    await user.click(modeRadio('Direto'));
-    expect(screen.getByRole('radio', { name: 'Codex CLI' })).toBeChecked();
+    setup({ mode: 'direct' });
+    expect(await screen.findByRole('radio', { name: 'Codex CLI' })).toBeChecked();
     expect(screen.getByRole('radio', { name: 'Antigravity' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Claude Code' })).toBeInTheDocument();
-
-    expect(await screen.findByText('Seleção de modelo: disponível')).toBeInTheDocument();
-    expect(screen.getByText('Esforço de raciocínio: disponível')).toBeInTheDocument();
-    expect(screen.getByText('model/list returns visible models')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Modelo' })).toBeEnabled();
-    expect(screen.getByRole('combobox', { name: 'Esforço' })).toBeEnabled();
-
-    await user.click(screen.getByRole('radio', { name: 'Claude Code' }));
-    expect(screen.getByText('Esforço de raciocínio: não suportado')).toBeInTheDocument();
-    expect(screen.getByText('no effort flag in this runtime')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Esforço' })).toBeDisabled();
-
-    await user.click(screen.getByRole('radio', { name: 'Antigravity' }));
-    expect(screen.getByText('Seleção de modelo: temporariamente indisponível')).toBeInTheDocument();
-    expect(screen.getByText('agy offline for now')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Modelo' })).toBeDisabled();
-    // The core carries no capability row for Antigravity's effort: said plainly, never invented.
-    expect(screen.getByText('Esforço de raciocínio: sem dados de capacidade')).toBeInTheDocument();
-  });
-
-  it('never invents model or effort names: the only option is the harness default', async () => {
-    const user = userEvent.setup();
-    setup();
-    await user.click(modeRadio('Direto'));
-    await screen.findByText('Seleção de modelo: disponível');
     const model = screen.getByRole('combobox', { name: 'Modelo' });
-    expect(
-      within(model)
-        .getAllByRole('option')
-        .map((option) => option.textContent),
-    ).toEqual(['Padrão do harness']);
+    await user.selectOptions(model, 'sol');
     const effort = screen.getByRole('combobox', { name: 'Esforço' });
     expect(
-      within(effort)
-        .getAllByRole('option')
-        .map((option) => option.textContent),
-    ).toEqual(['Padrão do harness']);
+      within(effort).getByRole('option', { name: 'medium · Não verificado' }),
+    ).toBeInTheDocument();
+    await user.selectOptions(
+      effort,
+      within(effort).getByRole('option', { name: 'high · Não verificado' }),
+    );
+    expect(
+      await screen.findByText(
+        'A cobertura da conta e do workspace atuais ainda não foi verificada.',
+      ),
+    ).toBeInTheDocument();
+    expect(core.calls('dispatch.preview')).toEqual([
+      { projectId: PROJECT_ID, taskClass: 'N1', scope: 'localized', target: OPTIONS[0]?.target },
+    ]);
+    expect(core.calls('chat.ask')).toEqual([]);
+    await user.click(screen.getByRole('radio', { name: 'Claude Code' }));
+    expect(model).toHaveValue('');
+    expect(effort).toBeDisabled();
   });
 });
 

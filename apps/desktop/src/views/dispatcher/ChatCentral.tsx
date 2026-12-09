@@ -246,6 +246,8 @@ export function ChatCentral() {
           </div>
 
           <Composer
+            key={activeProjectId}
+            projectId={activeProjectId}
             mode={mode}
             onModeChange={setMode}
             draft={input}

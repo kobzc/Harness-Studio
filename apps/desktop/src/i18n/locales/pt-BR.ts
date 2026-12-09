@@ -494,6 +494,33 @@ export const ptBR: Record<MessageKey, string> = {
   'dispatcher.target.model': 'Modelo',
   'dispatcher.target.effort': 'Esforço',
   'dispatcher.target.default': 'Padrão do harness',
+  'dispatcher.target.choose': 'Escolher…',
+  'dispatcher.availability.ok': 'Disponível',
+  'dispatcher.availability.warn': 'Atenção',
+  'dispatcher.availability.confirm': 'Exige confirmação',
+  'dispatcher.availability.blocked': 'Bloqueado',
+  'dispatcher.availability.unverified': 'Não verificado',
+  'dispatcher.preview.target_not_allowed': 'A política do projeto não permite este alvo.',
+  'dispatcher.preview.runtime_unavailable':
+    'O runtime informado não consegue selecionar este alvo.',
+  'dispatcher.preview.write_requires_isolation':
+    'A escrita exige worktree isolada, escritor exclusivo e aprovação humana.',
+  'dispatcher.preview.tier_requires_confirmation':
+    'O tier ou a velocidade exige confirmação explícita.',
+  'dispatcher.preview.route_requires_confirmation': 'A política do projeto exige confirmação.',
+  'dispatcher.preview.route_requires_justification':
+    'A política do projeto exige uma justificativa.',
+  'dispatcher.preview.billing_blocked': 'A proteção de cobrança exclui esta combinação.',
+  'dispatcher.preview.quota_exhausted': 'A última cota geral observada estava esgotada.',
+  'dispatcher.preview.coverage_unverified':
+    'A cobertura da conta e do workspace atuais ainda não foi verificada.',
+  'dispatcher.preview.no_route': 'A política do projeto não oferece alvos.',
+  'dispatcher.preview.class': 'Classe',
+  'dispatcher.preview.scope': 'Escopo',
+  'dispatcher.preview.localized': 'Localizado',
+  'dispatcher.preview.crossModule': 'Entre módulos',
+  'dispatcher.preview.error': 'Não foi possível consultar a disponibilidade dos alvos.',
+  'dispatcher.preview.loading': 'Consultando a disponibilidade dos alvos…',
   'dispatcher.target.listPending':
     'As listas de modelos e esforços chegam com as sessões de agentes · v0.2.',
   'dispatcher.target.modelSelection': 'Seleção de modelo',
