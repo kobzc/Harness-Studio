@@ -4,6 +4,8 @@
 > **Substitui:** a partir da v0.1-R, o [Plano v2](Harness-Studio-Plano-de-Implementacao-v2.md), que fica preservado como histórico. As tarefas 0.x, M0.x e 1.1–1.17 do plano v2 continuam válidas como registro do que foi entregue.
 > **Base:** [Diagnóstico v0.1](../diagnostico/v0.1-diagnostico-funcional.md) · [Visão e Requisitos v4](../spec/Harness-Studio-Visao-e-Requisitos-v4.md) · [Arquitetura do Workspace v4](../spec/Harness-Studio-Arquitetura-Workspace-v4.md) · ADR-0014 a 0023.
 
+> **Extensão solicitada em 2026-12-09:** [Continuidade de tarefas por cota](Continuidade-por-Cota-brief-2026-12-09.md). Registrada para planejamento por Neon xhigh, com integração proposta à v0.2/v0.3; não altera os critérios vigentes da Fase R nem habilita despacho real. [Handoff atual](../handoff/NEXT_SESSION_HANDOFF.md).
+
 ## 0. Regras que continuam valendo
 
 1. **SDD + TDD:** cada tarefa começa com testes que falham e termina com evidência (saída dos testes, capturas, medições).
