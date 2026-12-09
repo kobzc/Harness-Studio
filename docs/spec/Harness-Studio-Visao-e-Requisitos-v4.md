@@ -48,16 +48,17 @@ Legenda de fase: **R** = correção e reformulação v0.1 (Gate v0.1-R) · **0.2
 
 | ID | Requisito | Fase | Prio | Critério de aceite |
 |---|---|---|---|---|
-| WS-01 | Barra superior = **identidade + busca**: marca (ícone "HS" que, ao passar o mouse, anima e revela "Harness Studio" com H e S na cor do logo), os 3 círculos de cota ao lado da marca, busca global/paleta alinhada à direita e só os controles de layout e janela | R | M | Nada de estado operacional no topo; `Ctrl+K` abre a paleta; nenhuma informação repetida entre topo e rodapé |
+| WS-01 | Barra superior com logo HS e três círculos de cota à esquerda, busca global centralizada na janela e controles de minimizar, maximizar/restaurar e fechar à direita. O nome aparece no hover do logo sem deslocar a busca | R | M | `Ctrl+K` abre a paleta. Integrar a barra de título apenas após comprovar arraste, duplo clique, F11 reversível, acessibilidade, teclado e Snap Layouts no Windows 11 no pacote |
 | WS-02 | Activity bar com Dispatcher, Explorer, Insights e cotas, Roteamento, Tarefas e Relatórios, Prompt Lab, Sessões e Configurações; clicar na atividade ativa recolhe a barra lateral | R | M | Estado ativo visível; `Ctrl+B` alterna; itens futuros mostram "Indisponível nesta fase" |
 | WS-03 | Barra lateral redimensionável (200–460 px) e recolhível, com conteúdo da atividade | R | M | Largura persiste por projeto; divisor operável por teclado |
 | WS-04 | Área de editores com abas: Dispatcher (fixa enquanto estiver no centro), arquivos, diffs, relatórios, Routing Studio e Radar | R | M | Trocar de aba não reinicia o conteúdo das outras; `Ctrl+W` fecha a aba (exceto a do Dispatcher) |
 | WS-05 | Painel inferior com Dispatcher (quando encaixado), Verificação, Eventos do core e Terminal (v0.3, rotulado) | R | M | Expandir, recolher, redimensionar e maximizar; `Ctrl+J` alterna |
-| WS-06 | Dispatcher encaixável embaixo e restaurável ao centro **sem perder estado** (rascunho, histórico, rolagem, foco) | R | M | Teste de componente comprova a mesma instância React depois de mover |
+| WS-06 | Dispatcher em aba central, painel inferior horizontal ou Agent Dock à direita. A posição persiste por projeto | R | M | Teste de componente comprova a mesma instância React com rascunho, histórico, modo, estado da conversa, foco e rolagem preservados entre as posições |
 | WS-07 | Agent Dock à direita, redimensionável e recolhível, com até 3 sessões visíveis | R (estrutura) / 0.2 (dados reais) | M | `Ctrl+Alt+B` alterna; abrir a 4ª sessão substitui a mais antiga visível sem encerrar nenhuma |
 | WS-08 | Rodapé = **centro operacional**: projeto atual (com seletor e "Abrir pasta…"), branch/worktree, estado do core, modo do Dispatcher, sessões ativas (e quentes), posição do cursor, codificação, linguagem, Zero-Cota e alternância de tema | R | M | Valores vêm do core; sem repetir o que está no topo |
 | WS-09 | Persistência de layout, dimensões, abas abertas, preferências, projeto ativo, rascunhos e sessões identificadas | R | M | Reiniciar o app restaura tudo; estados isolados por projeto |
-| WS-10 | Funcionar de 1280×720 até 1920×1080 lógicos, incluindo 1536×816 | R | M | Revisão visual nos três tamanhos sem sobreposição nem rolagem da janela inteira |
+| WS-10 | Funcionar de 1280×720 até 1920×1080 lógicos, incluindo 1440×900 | R | M | Revisão visual de QA-02 sem sobreposição nem rolagem da janela inteira |
+| WS-11 | Preferência **Mostrar controles de layout na barra superior**, desligada por padrão. Desligada, a engrenagem da Activity Bar oferece flyout acima do botão para os painéis esquerdo, inferior e direito. Ligada, o grupo fica no topo | R | M | Flyout operável por hover, clique para abrir ou fixar, teclado, foco e leitor de tela. O grupo do topo mantém a busca centralizada. Uma única engrenagem, na Activity Bar. Controles fora das abas do editor |
 
 ### 3.2 Projetos (PJ)
 
@@ -189,7 +190,7 @@ Legenda de fase: **R** = correção e reformulação v0.1 (Gate v0.1-R) · **0.2
 | ID | Requisito | Fase | Prio | Critério de aceite |
 |---|---|---|---|---|
 | QA-01 | Testes de integração e E2E no app desktop **empacotado** | R | M | Suíte E2E (ADR-0020) roda no instalador NSIS |
-| QA-02 | Revisão visual como etapa independente dos testes automatizados | R | M | Relatório com capturas em 1536×816, 1280×720 e 1600×852, nos temas claro e escuro |
+| QA-02 | Revisão visual do pacote como etapa independente dos testes automatizados | R | M | Relatório com capturas em 1280×720, 1440×900 e 1920×1080 nos temas claro e escuro. Exercitar Windows Snap, F11, mouse, teclado e estados de erro |
 | QA-03 | Medir de novo inicialização (com dado útil real), RAM privada e árvore de processos | R | M | `first-useful-data` emitido uma vez, após a primeira cota observada |
 | QA-04 | Ressalvas do Gate M0, guard de cobrança e Gates de escrita preservados | todas | M | Checklist de invariantes em cada Gate |
 

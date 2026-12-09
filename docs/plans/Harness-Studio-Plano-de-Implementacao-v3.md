@@ -61,7 +61,7 @@ A reformulação **não reescreve** o app. Ela troca a casca (navegação, layou
 | **R.12** | E2E empacotado (`tauri-driver`) com os cenários do Gate | G | R.2–R.11 | Suíte verde no binário de release com `HS_DATA_DIR` temporário |
 | **R.14** | Fundação de i18n (pt-BR, en, es): catálogos tipados, `t/plural/fmt`, seletor em Configurações, teste de paridade, guarda de texto literal, Zero-Cota nos 3 idiomas | M | R.1 | Paridade 100%; troca imediata e persistida; as 4 perguntas do Gate nos 3 idiomas |
 | **R.15** | Contratos para as próximas fases: `insights.*` com estado por métrica (ADR-0023), `SessionWarmth` e `sessions.resumeCandidates` (ADR-0021), `sessions.*` (ADR-0018); UI com "Indisponível nesta fase" | M | R.1, R.5 | Schemas Zod com testes; nenhuma métrica simulada no app |
-| **R.13** | Revisão visual independente (1536×816, 1280×720, 1600×852; claro e escuro) + nova medição de leveza + relatório + **Gate v0.1-R** | M | R.12 | Relatório com capturas; RAM privada ≤ meta aprovada; tempo real até o primeiro dado útil |
+| **R.13** | Revisão visual independente (1280×720, 1440×900, 1920×1080; claro e escuro) + nova medição de leveza + relatório + **Gate v0.1-R** | M | R.12 | Relatório de QA-02 com Snap, F11, mouse, teclado e estados de erro. RAM privada ≤ meta aprovada e tempo real até a primeira cota observada |
 
 ### 2.1 Ajustes do Gate visual e ordem de execução
 
@@ -78,6 +78,8 @@ Prioridade definida pelo PO (2026-12-07), aplicada à ordem das tarefas:
 9. Contratos de Insights, Warm Chats e sessões → R.15.
 
 Recursos que dependem da v0.2/v0.3 (envio Direto/Orquestrador, sessões reais, temperatura de cache, custo e economia) ficam visíveis e rotulados "Indisponível nesta fase · vX.Y", sem simular funcionamento.
+
+O fechamento visual da Fase R separa três incrementos com evidência no pacote: barra superior unificada (WS-01), preferência e flyout de layout (WS-11) e as três posições do Dispatcher (WS-05/06). A unificação depende da comprovação dos comportamentos nativos no Windows 11. A direção aprovada está em [DESIGN.md](../../DESIGN.md).
 
 ### 2.2 Rastreabilidade (requisito → tarefa)
 
@@ -158,7 +160,7 @@ O plano v2 continua a base. Mudanças:
 | 4 | `fs_write_file` abre falha de segurança | Baixa | Alto | Mesma validação de leitura + testes de ataque + revisão de segurança dedicada |
 | 5 | E2E no Windows instável | Média | Médio | `HS_DATA_DIR` isolado, esperas explícitas, *retries* só em infraestrutura, nunca em asserções |
 | 6 | Escopo da Fase R cresce com pedidos visuais | Alta | Médio | Gate com matriz fechada; novos pedidos vão para o backlog com fase |
-| 7 | Barra de título própria quebra o Snap Layouts | — | — | Evitada: barra nativa na v0.1-R (ADR-0014) |
+| 7 | Barra de título própria quebra o Snap Layouts | — | — | Manter a barra nativa até comprovar os comportamentos de WS-01 no pacote (ADR-0014) |
 | 8 | RAM sobe com abas montadas e Agent Dock | Média | Médio | Teto de 8 abas, 3 painéis, `import()` sob demanda, nova medição no Gate |
 | 9 | Migração `routing.yaml` v1→v2 perde intenção do usuário | Baixa | Médio | Backup `routing.v1.bak.yaml`, migração idempotente, diff mostrado antes de aplicar |
 

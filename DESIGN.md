@@ -8,13 +8,25 @@ Uma IDE de agentes amigável e premium: estrutura reconhecível de IDE, porém m
 
 **Hierarquia do workspace**
 
-1. **Topo = identidade + busca:** marca HS animada, 3 círculos de cota sempre ao lado da marca, busca/paleta à direita, controles mínimos de layout e janela.
+1. **Topo = identidade + busca:** logo HS e três círculos de cota à esquerda. O nome “Harness Studio” aparece no hover do logo, sem deslocar a busca, que fica no centro geométrico da janela. Os controles de minimizar, maximizar/restaurar e fechar ficam à direita.
 2. **Centro = trabalho:** Dispatcher, editor, Explorer, Insights e Agent Dock.
 3. **Rodapé = estado operacional:** projeto, Git, core, modo, sessões, editor, Zero-Cota e tema, com os controles operacionais no centro.
 
 > Direção revisada pelo PO em 2026-12-08: os círculos de cota não migram para o Agent Dock. Próximo ciclo: ícone HS nativo (exe, instalador, janela, taskbar, Alt+Tab) e F11 para tela cheia reversível.
 
 Nada se repete entre o topo e o rodapé.
+
+### Barra unificada e controles de layout
+
+A integração da barra de título à barra superior depende de preservar arraste, duplo clique para maximizar, F11 reversível, teclado, acessibilidade e Snap Layouts no Windows 11. A barra nativa permanece em uso até a comprovação dessas capacidades no pacote. Se a alternativa no Tauri esbarrar numa limitação, registre a limitação e proponha a solução antes de trocar a barra nativa.
+
+A preferência **Mostrar controles de layout na barra superior** começa desligada. Nesse estado, a engrenagem existente no canto inferior esquerdo da Activity Bar oferece um flyout compacto acima do botão com controles dos painéis esquerdo, inferior e direito. O flyout abre no hover, pode ser aberto ou fixado por clique e oferece navegação por teclado, foco e identificação para leitor de tela. Com a preferência ligada, o grupo fica discretamente na barra superior e mantém a busca centralizada. A engrenagem fica na Activity Bar e os controles ficam fora da barra de abas do editor.
+
+### Posições do Dispatcher
+
+O Dispatcher oferece aba central, painel inferior horizontal ou encaixe à direita no Agent Dock. O painel inferior redimensiona, expande, recolhe e alterna com `Ctrl+J`. A mesma instância atravessa as três posições com rascunho, histórico, modo, conversa, foco e rolagem. A posição persiste por projeto.
+
+A homologação do pacote usa 1280×720, 1440×900 e 1920×1080 nos temas claro e escuro, incluindo Snap, F11, mouse, teclado e estados de erro.
 
 ## Temas
 

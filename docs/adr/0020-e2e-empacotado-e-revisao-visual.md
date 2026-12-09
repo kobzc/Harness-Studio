@@ -15,7 +15,7 @@ Os 444 testes Vitest e 35 testes Rust da v0.1 são unitários ou de contrato. O 
 3. **Dados isolados:** cada execução usa um `HS_DATA_DIR` temporário. O banco real do usuário nunca é tocado.
 4. **CLIs reais são opcionais:** `HS_E2E_REAL_CLI=1` habilita o cenário de cota real (leitura sem turno). Sem a variável, o core usa leitores de fixture **injetados pela mesma raiz de composição** de produção, para provar que a cadeia está ligada.
 5. **Cenários mínimos do Gate v0.1-R:** abrir pasta → Explorer; editar e salvar com conflito; trocar o tema e verificar a cor computada; Radar com cota observada; Dispatcher encaixar e restaurar com o rascunho preservado; trocar de projeto com isolamento; Zero-Cota respondendo as 4 perguntas.
-6. **Revisão visual independente:** etapa separada dos testes, com capturas em 1536×816, 1280×720 e 1600×852, temas claro e escuro, de todas as visões e estados (vazio, carregando, erro). É feita por um revisor que não implementou a tarefa. Para a v0.1-R, a revisão é feita por outra sessão de agente ou pelo PO, conforme autorizado na época.
+6. **Revisão visual independente:** etapa separada dos testes, com capturas do pacote em 1280×720, 1440×900 e 1920×1080, temas claro e escuro, de todas as visões e estados (vazio, carregando, erro). Inclui Snap, F11, mouse e teclado. É feita por um revisor que não implementou a tarefa. Para a v0.1-R, a revisão é feita por outra sessão de agente ou pelo PO, conforme autorizado na época.
 
 ## Consequências
 
