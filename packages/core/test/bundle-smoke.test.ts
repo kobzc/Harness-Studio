@@ -33,7 +33,11 @@ describe('bundled @hs/core daemon smoke test', () => {
   });
 
   it('builds dist/main.mjs, starts cleanly on Node 24 ESM, and answers core.hello + core.ping', async () => {
-    execFileSync(process.execPath, [buildScript], { cwd: pkgRoot, stdio: 'pipe' });
+    execFileSync(process.execPath, [buildScript], {
+      cwd: pkgRoot,
+      stdio: 'pipe',
+      timeout: 10_000,
+    });
 
     const dataDir = mkdtempSync(join(tmpdir(), 'hs-bundle-smoke-'));
     tempDirs.push(dataDir);
@@ -163,5 +167,5 @@ await runCoreMain({ readers: {} });`;
         });
       }
     }
-  });
+  }, 35_000); // Includes separate deadlines for the build, ready line, RPC and shutdown.
 });
