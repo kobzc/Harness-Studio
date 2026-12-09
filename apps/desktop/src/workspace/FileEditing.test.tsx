@@ -234,8 +234,17 @@ describe('Explorer side bar and file editor', () => {
     fs.externalWrite(PROJECT_A.rootPath, 'src/a.ts', 'newer\n');
     pressCtrl('s');
     dialog = await screen.findByRole('alertdialog', { name: 'O arquivo mudou no disco' });
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Recarregar do disco' }));
-    await waitFor(() => expect(view.state.doc.toString()).toBe('newer\n'));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Comparar' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Fechar comparação' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Recarregar do disco' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Recarregar do disco' });
+    expect(confirm).toHaveTextContent('descarta as alterações não salvas');
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancelar' }));
+    const activeView = await editorOf('file:src/a.ts');
+    expect(activeView.state.doc.toString()).toContain('draft');
+    await userEvent.click(screen.getByRole('button', { name: 'Recarregar do disco' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Descartar e recarregar' }));
+    await waitFor(() => expect(activeView.state.doc.toString()).toBe('newer\n'));
     expect(screen.queryByTestId('tab-dirty')).not.toBeInTheDocument();
   });
 

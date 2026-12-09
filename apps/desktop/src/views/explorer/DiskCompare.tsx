@@ -74,22 +74,22 @@ export function DiskCompare({
       aria-label={t('editor.compare.label')}
       className="flex h-full min-h-0 flex-col bg-ground"
     >
-      <div className="flex items-center gap-2 border-b border-line bg-panel/40 px-3 py-1 font-code text-[11px] text-muted">
-        <span className="grid min-w-0 flex-1 grid-cols-2">
-          <span className="truncate">
-            {t('editor.compare.disk')}
-            {diskText === null ? ` (${t('editor.compare.deleted')})` : ''}
-          </span>
-          <span className="truncate">{t('editor.compare.mine')}</span>
+      <div className="grid grid-cols-2 items-center border-b border-line bg-panel/40 py-1 font-code text-[11px] text-muted">
+        <span className="min-w-0 truncate px-3">
+          {t('editor.compare.disk')}
+          {diskText === null ? ` (${t('editor.compare.deleted')})` : ''}
         </span>
-        <button
-          type="button"
-          onClick={onClose}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-line-strong px-2 py-0.5 font-sans text-xs text-fg hover:bg-hover"
-        >
-          <X className="size-3" aria-hidden="true" />
-          {t('editor.compare.close')}
-        </button>
+        <div className="flex min-w-0 items-center gap-2 border-l border-line px-3">
+          <span className="truncate">{t('editor.compare.mine')}</span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-line-strong px-2 py-0.5 font-sans text-xs text-fg hover:bg-hover"
+          >
+            <X className="size-3" aria-hidden="true" />
+            {t('editor.compare.close')}
+          </button>
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {disk.status === 'loading' ? (

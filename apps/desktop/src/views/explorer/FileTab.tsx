@@ -69,6 +69,7 @@ function ProjectFileTab({
 
   const onChange = useCallback((content: string) => setBufferContent(key, content), [key]);
   const [comparing, setComparing] = useState(false);
+  const [confirmReload, setConfirmReload] = useState(false);
   // The comparison only makes sense while the disk and the buffer disagree: reloading or
   // overwriting (or another file) ends it.
   const changedOnDisk = buffer?.changedOnDisk ?? false;
@@ -95,7 +96,7 @@ function ProjectFileTab({
           >
             {t('editor.compare.action')}
           </button>
-          <button type="button" onClick={() => void reloadFromDisk(key)} className={BANNER_BUTTON}>
+          <button type="button" onClick={() => setConfirmReload(true)} className={BANNER_BUTTON}>
             {t('editor.conflict.reload')}
           </button>
           {/* Same confirmation as a save conflict: never overwrites with one click (I3). */}
@@ -112,6 +113,14 @@ function ProjectFileTab({
           {t('editor.saveFailed', { reason: fsErrorText(t, buffer.saveError) })}
         </div>
       )}
+      {buffer?.status === 'ready' && buffer.loadError && (
+        <div
+          role="alert"
+          className="border-b border-crit/40 bg-crit-soft px-3 py-1.5 text-xs text-fg"
+        >
+          {t('editor.reloadFailed', { reason: fsErrorText(t, buffer.loadError) })}
+        </div>
+      )}
       <div className="min-h-0 flex-1">
         {comparing && buffer ? (
           <DiskCompare
@@ -124,6 +133,25 @@ function ProjectFileTab({
           <FileViewer path={path} rootPath={rootPath} buffer={buffer} onChange={onChange} />
         )}
       </div>
+      {active && !closing && confirmReload && buffer?.changedOnDisk && !buffer.conflict && (
+        <ConfirmDialog
+          title={t('editor.conflict.reload')}
+          body={t('editor.conflict.reloadBody', { path })}
+          onCancel={() => setConfirmReload(false)}
+          actions={[
+            { label: t('editor.cancel'), onSelect: () => setConfirmReload(false) },
+            {
+              label: t('editor.conflict.confirmReload'),
+              tone: 'danger',
+              disabled: buffer.saving,
+              onSelect: () => {
+                setConfirmReload(false);
+                void reloadFromDisk(key);
+              },
+            },
+          ]}
+        />
+      )}
       {active && !closing && buffer?.conflict && (
         <ConfirmDialog
           title={t('editor.conflict.title')}
@@ -138,7 +166,9 @@ function ProjectFileTab({
               },
             },
             {
-              label: t('editor.conflict.reload'),
+              label: t('editor.conflict.confirmReload'),
+              tone: 'danger',
+              disabled: buffer.saving,
               onSelect: () => void reloadFromDisk(key),
             },
             {

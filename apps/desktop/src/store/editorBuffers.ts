@@ -251,17 +251,19 @@ export async function overwriteWithMine(key: string): Promise<SaveOutcome> {
 /** "Recarregar do disco": drops the edits and loads the file again. */
 export async function reloadFromDisk(key: string): Promise<void> {
   const buffer = getBuffer(key);
-  if (!buffer) {
+  if (!buffer || buffer.saving) {
     return;
   }
   try {
     const result = await readForEditor(buffer.rootPath, buffer.relPath);
     const current = getBuffer(key);
-    if (current) {
+    if (current === buffer) {
       patch(key, fromDisk(result, current));
     }
   } catch (error) {
-    patch(key, { status: 'error', loadError: toFsError(error), conflict: false });
+    if (getBuffer(key) === buffer) {
+      patch(key, { loadError: toFsError(error), conflict: false });
+    }
   }
 }
 
