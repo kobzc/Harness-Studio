@@ -28,6 +28,7 @@ import {
 } from '@hs/scripts';
 import { ulid } from 'ulid';
 import { z } from 'zod';
+import { REQUIRED_ATTESTATIONS } from '../billing/attestations.js';
 import { CAPABILITY_SEED } from '../capabilities/seed.js';
 import { answerChatLayer0, ChatLayer0Error } from '../chat-l0/answer.js';
 import { migrate } from '../db/migrate.js';
@@ -85,6 +86,7 @@ export class RpcError extends Error {
 
 export interface RpcCallContext {
   readonly client: string;
+  readonly supervised?: boolean;
 }
 
 export type RpcMethodHandler = (params: unknown, ctx: RpcCallContext) => unknown | Promise<unknown>;
@@ -377,8 +379,23 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
 
   registry.register('settings.set', {
     paramsSchema: SettingsSetParamsSchema,
-    handler: (rawParams) => {
+    handler: (rawParams, context) => {
       const { key, value } = rawParams as z.infer<typeof SettingsSetParamsSchema>;
+      if (context.supervised) {
+        const layoutId = key.startsWith('layout:') ? key.slice('layout:'.length) : null;
+        const allowed =
+          key === 'gemini_dock' ||
+          (Object.hasOwn(KNOWN_SETTING_SCHEMAS, key) && key !== 'allow_additional_billing') ||
+          layoutId === '_none' ||
+          (layoutId && deps.repos.projects.getById(layoutId));
+        if (!allowed || (key === ACTIVE_PROJECT_SETTING_KEY && value !== null)) {
+          throw new RpcError(
+            RPC_ERROR_CODES.UNAUTHORIZED,
+            'This setting cannot be changed through supervised IPC',
+            { code: 'E_IPC_SETTING_SCOPE' },
+          );
+        }
+      }
       const normalized = validateAndNormalizeSettingValue(key, value, deps.repos);
       deps.repos.settings.set(key, normalized);
       return {};
@@ -387,8 +404,15 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
 
   registry.register('projects.add', {
     paramsSchema: ProjectsAddParamsSchema,
-    handler: async (rawParams) => {
+    handler: async (rawParams, context) => {
       const { rootPath, exactRoot } = rawParams as z.infer<typeof ProjectsAddParamsSchema>;
+      if (context.supervised && exactRoot !== true) {
+        throw new RpcError(
+          RPC_ERROR_CODES.UNAUTHORIZED,
+          'Select the exact root using the desktop folder picker',
+          { code: 'E_IPC_EXACT_ROOT_REQUIRED' },
+        );
+      }
       try {
         return await deps.projects.add(rootPath, { exactRoot });
       } catch (err) {
@@ -477,8 +501,18 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
 
   registry.register('attestations.set', {
     paramsSchema: AttestationsSetParamsSchema,
-    handler: (rawParams) => {
+    handler: (rawParams, context) => {
       const { provider, name, value } = rawParams as z.infer<typeof AttestationsSetParamsSchema>;
+      if (
+        context.supervised &&
+        !REQUIRED_ATTESTATIONS[provider].some((item) => item.name === name)
+      ) {
+        throw new RpcError(
+          RPC_ERROR_CODES.INVALID_PARAMS,
+          'Unknown manual attestation for this provider',
+          { code: 'E_IPC_ATTESTATION_SCOPE' },
+        );
+      }
       if (!value) deps.repos.providerContexts.revokeAttestation(provider, name);
       deps.repos.attestations.set(provider, name, value);
       return {};
@@ -971,10 +1005,20 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
 
   registry.register('verify.run', {
     paramsSchema: VerifyRunParamsSchema,
-    handler: async (rawParams) => {
+    handler: async (rawParams, context) => {
       const { projectId, worktreePath, taskId, requireActiveProject, expectedConfigDigest } =
         rawParams as z.infer<typeof VerifyRunParamsSchema>;
       const project = requireProject(projectId);
+      if (
+        context.supervised &&
+        (!requireActiveProject || !expectedConfigDigest || worktreePath !== undefined)
+      ) {
+        throw new RpcError(
+          RPC_ERROR_CODES.UNAUTHORIZED,
+          'Verification requires a native confirmation for the active project',
+          { code: 'E_IPC_VERIFY_SCOPE' },
+        );
+      }
       if (
         requireActiveProject &&
         deps.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) !== projectId

@@ -5,7 +5,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -380,44 +380,84 @@ pub struct PipeClient {
     on_notification: NotificationCallback,
     on_disconnect: DisconnectCallback,
     connector: ConnectorFn,
+    identity: Arc<StdMutex<Option<DesktopIdentity>>>,
 }
 
-fn default_connector() -> ConnectorFn {
-    Arc::new(|| {
-        Box::pin(async move {
-            let token_path = resolve_token_path();
-            let token = tokio::fs::read_to_string(&token_path)
-                .await
-                .map_err(|err| PipeClientError::TokenMissing {
-                    path: token_path.display().to_string(),
-                    reason: err.to_string(),
-                })?
-                .trim()
-                .to_string();
+#[derive(Clone)]
+struct DesktopIdentity {
+    pid: u32,
+    token: String,
+    #[cfg(windows)]
+    process: Arc<std::os::windows::io::OwnedHandle>,
+}
 
-            if token.is_empty() {
-                return Err(PipeClientError::TokenMissing {
-                    path: token_path.display().to_string(),
-                    reason: "token file is empty".to_string(),
-                });
+impl DesktopIdentity {
+    fn new(pid: u32, token: String) -> std::io::Result<Self> {
+        #[cfg(windows)]
+        let process = {
+            use std::os::windows::io::{FromRawHandle, OwnedHandle};
+            use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
+            use windows_sys::Win32::System::Threading::OpenProcess;
+            // The supervisor still owns the spawned child's handle. Retaining a second
+            // handle binds credentials to this process object across reconnects.
+            let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+            if handle.is_null() {
+                return Err(std::io::Error::last_os_error());
             }
+            Arc::new(unsafe { OwnedHandle::from_raw_handle(handle) })
+        };
+        Ok(Self {
+            pid,
+            token,
+            #[cfg(windows)]
+            process,
+        })
+    }
 
+    #[cfg(windows)]
+    fn verify_alive(&self) -> Result<(), PipeClientError> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+        if unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } != WAIT_TIMEOUT {
+            return Err(PipeClientError::ConnectionClosed);
+        }
+        Ok(())
+    }
+}
+
+fn default_connector(identity: Arc<StdMutex<Option<DesktopIdentity>>>) -> ConnectorFn {
+    Arc::new(move || {
+        let identity = Arc::clone(&identity);
+        Box::pin(async move {
+            let expected = identity
+                .lock()
+                .ok()
+                .and_then(|value| value.clone())
+                .ok_or(PipeClientError::ConnectionClosed)?;
+            #[cfg(windows)]
+            expected.verify_alive()?;
             let pipe_path = resolve_pipe_path();
-            let stream = open_os_stream(&pipe_path).await?;
-            Ok((stream, token))
+            let stream = open_os_stream(&pipe_path, expected.pid).await?;
+            Ok((stream, expected.token))
         })
     })
 }
 
-async fn open_os_stream(pipe_path: &str) -> Result<BoxStream, PipeClientError> {
+async fn open_os_stream(pipe_path: &str, expected_pid: u32) -> Result<BoxStream, PipeClientError> {
     #[cfg(windows)]
     {
+        use std::os::windows::io::AsRawHandle;
         use tokio::net::windows::named_pipe::ClientOptions;
+        use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
 
         let mut last_err = None;
         let mut opened = None;
         for _ in 0..20 {
-            match ClientOptions::new().open(pipe_path) {
+            match ClientOptions::new()
+                .security_qos_flags(SECURITY_IDENTIFICATION)
+                .open(pipe_path)
+            {
                 Ok(client) => {
                     opened = Some(client);
                     break;
@@ -441,6 +481,18 @@ async fn open_os_stream(pipe_path: &str) -> Result<BoxStream, PipeClientError> {
                 .map(|e| e.to_string())
                 .unwrap_or_else(|| "pipe unavailable".to_string()),
         })?;
+        crate::ipc_endpoint::verify_pipe_pid(stream.as_raw_handle(), expected_pid).map_err(
+            |err| PipeClientError::ConnectFailed {
+                pipe: pipe_path.into(),
+                reason: err.to_string(),
+            },
+        )?;
+        crate::ipc_endpoint::verify_pipe_acl(stream.as_raw_handle()).map_err(|err| {
+            PipeClientError::ConnectFailed {
+                pipe: pipe_path.into(),
+                reason: err.to_string(),
+            }
+        })?;
         Ok(Box::new(stream))
     }
 
@@ -452,20 +504,37 @@ async fn open_os_stream(pipe_path: &str) -> Result<BoxStream, PipeClientError> {
                 pipe: pipe_path.to_string(),
                 reason: err.to_string(),
             })?;
+        if stream.peer_cred().ok().and_then(|peer| peer.pid()) != Some(expected_pid as i32) {
+            return Err(PipeClientError::ConnectFailed {
+                pipe: pipe_path.into(),
+                reason: "IPC peer PID differs from the supervised core".into(),
+            });
+        }
         Ok(Box::new(stream))
     }
 }
 
 impl PipeClient {
     pub fn new(on_notification: NotificationCallback) -> Self {
+        let identity = Arc::new(StdMutex::new(None));
         Self {
             connection: Arc::new(Mutex::new(None)),
             connect_lock: Mutex::new(()),
             disconnect_generation: AtomicU64::new(0),
             on_notification,
             on_disconnect: Arc::new(|_| {}),
-            connector: default_connector(),
+            connector: default_connector(Arc::clone(&identity)),
+            identity,
         }
+    }
+
+    pub fn set_supervised_identity(&self, pid: u32, token: String) -> std::io::Result<()> {
+        let mut identity = self
+            .identity
+            .lock()
+            .map_err(|_| std::io::Error::other("IPC identity lock poisoned"))?;
+        *identity = Some(DesktopIdentity::new(pid, token)?);
+        Ok(())
     }
 
     pub fn with_disconnect_callback(mut self, callback: DisconnectCallback) -> Self {
@@ -482,6 +551,7 @@ impl PipeClient {
             on_notification,
             on_disconnect: Arc::new(|_| {}),
             connector,
+            identity: Arc::new(StdMutex::new(None)),
         }
     }
 
@@ -600,6 +670,9 @@ impl PipeClient {
     pub async fn disconnect(&self) {
         let mut guard = self.connection.lock().await;
         self.disconnect_generation.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut identity) = self.identity.lock() {
+            *identity = None;
+        }
         if let Some(conn) = guard.take() {
             conn.abort();
         }

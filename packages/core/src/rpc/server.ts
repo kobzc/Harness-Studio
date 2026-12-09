@@ -38,6 +38,11 @@ export interface StartServerOptions {
   pipePath?: string;
   tokenPath?: string;
   token?: string;
+  /** Executable builds set this only after reading the supervisor's inherited input. */
+  supervision?: {
+    desktopToken: string;
+    publish(tokenPath: string): Promise<void>;
+  };
   dataDir?: string;
   db?: DatabaseHandle;
   repos?: Repositories;
@@ -77,10 +82,28 @@ export interface RpcServerHandle {
 
 interface ClientSession {
   readonly socket: Socket;
-  authenticated: boolean;
+  role: 'desktop' | 'tool' | null;
   clientName: string | null;
   buffer: Buffer;
   oversizedLine: boolean;
+}
+
+const TOOL_METHODS = new Set([
+  'core.ping',
+  'projects.list',
+  'projects.recent',
+  'projects.setActive',
+  'quota.list',
+  'quota.refresh',
+  'report.build',
+  'routing.get',
+]);
+
+function toolAllows(method: string, params: unknown): boolean {
+  return (
+    TOOL_METHODS.has(method) ||
+    (method === 'settings.get' && isPlainObject(params) && params.key === 'active_project_id')
+  );
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -181,7 +204,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   const broadcastRaw = (method: string, params: unknown): void => {
     const wire = `${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`;
     for (const session of clients) {
-      if (!session.authenticated) {
+      if (!session.role || (session.role === 'tool' && method !== 'quota.updated')) {
         continue;
       }
       if (session.socket.destroyed || session.socket.writableEnded) {
@@ -238,6 +261,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   const coreVersion = options.coreVersion ?? CORE_VERSION;
   const maxLineBytes = options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES;
   const token = options.token ?? generateAuthToken();
+  let published = false;
   const server = createServer();
 
   const reportError = (err: unknown): void => {
@@ -302,7 +326,16 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       }
 
       const { token: candidateToken, client, protocolVersion } = helloParsed.data;
-      if (protocolVersion !== CORE_PROTOCOL_VERSION || !verifyAuthToken(candidateToken, token)) {
+      const desktop =
+        options.supervision && verifyAuthToken(candidateToken, options.supervision.desktopToken);
+      const tool = verifyAuthToken(candidateToken, token);
+      if (
+        !published ||
+        session.role ||
+        isNotification ||
+        protocolVersion !== CORE_PROTOCOL_VERSION ||
+        (!desktop && !tool)
+      ) {
         if (!isNotification) {
           sendErrorResponse(
             session.socket,
@@ -314,7 +347,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
         return;
       }
 
-      session.authenticated = true;
+      session.role = desktop || !options.supervision ? 'desktop' : 'tool';
       session.clientName = client;
       if (!isNotification && responseId !== null) {
         sendSuccessResponse(session.socket, responseId, {
@@ -325,13 +358,29 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       return;
     }
 
-    if (!session.authenticated) {
+    if (!session.role) {
       if (!isNotification) {
         sendErrorResponse(
           session.socket,
           responseId,
           RPC_ERROR_CODES.UNAUTHORIZED,
           'Unauthorized: core.hello handshake required',
+        );
+      }
+      return;
+    }
+
+    if (
+      (session.role === 'tool' && !toolAllows(method, rawParams)) ||
+      (options.supervision && method === 'scripts.run')
+    ) {
+      if (!isNotification) {
+        sendErrorResponse(
+          session.socket,
+          responseId,
+          RPC_ERROR_CODES.UNAUTHORIZED,
+          'This operation requires the supervised Harness Studio desktop',
+          { code: 'E_IPC_ROLE_REQUIRED' },
         );
       }
       return;
@@ -368,6 +417,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     try {
       const result = await definition.handler(validatedParams.data, {
         client: session.clientName ?? 'unknown',
+        supervised: options.supervision !== undefined,
       });
       if (!isNotification && responseId !== null) {
         sendSuccessResponse(session.socket, responseId, result);
@@ -389,7 +439,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   server.on('connection', (socket) => {
     const session: ClientSession = {
       socket,
-      authenticated: false,
+      role: null,
       clientName: null,
       buffer: Buffer.alloc(0),
       oversizedLine: false,
@@ -466,14 +516,24 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   try {
     await listenOnPipe(server, paths.pipePath);
     releaseToken = acquireTokenOwnership(paths.tokenPath);
-    writeTokenFile(paths.tokenPath, token);
+    if (options.supervision) {
+      await options.supervision.publish(paths.tokenPath);
+      for (const session of clients) session.socket.destroy();
+    } else {
+      writeTokenFile(paths.tokenPath, token);
+    }
+    published = true;
   } catch (err) {
+    // A client waiting for publication must not keep the failed listener open.
+    for (const session of clients) session.socket.destroy();
     if (server.listening) {
       await closeListener();
     }
-    releaseToken?.();
-    if (ownsDb) {
-      db.close();
+    try {
+      if (releaseToken) removeTokenFileIfOwned(paths.tokenPath, token);
+    } finally {
+      releaseToken?.();
+      if (ownsDb) db.close();
     }
     throw err;
   }
@@ -504,7 +564,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     authenticatedClientCount(): number {
       let count = 0;
       for (const session of clients) {
-        if (session.authenticated) {
+        if (session.role) {
           count += 1;
         }
       }

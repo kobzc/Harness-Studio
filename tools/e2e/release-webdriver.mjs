@@ -4,8 +4,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 
 const [appArg, driverArg] = process.argv.slice(2);
 if (process.platform !== 'win32' || !appArg || !driverArg) {
@@ -22,6 +23,24 @@ const initialText = '// Harness Studio · ação\n';
 await mkdir(fixture);
 await writeFile(sample, initialText);
 const pipe = `\\\\.\\pipe\\hs-release-webdriver-${randomUUID()}`;
+
+// Seed the isolated database before the supervised package starts.
+const { runCoreMain } = await import(pathToFileURL(join(dirname(app), 'core/main.mjs')).href);
+const seed = await runCoreMain({
+  dataDir,
+  pipePath: `${pipe}-seed`,
+  readers: {},
+  parentPid: null,
+  installSignalHandlers: false,
+  stdout() {},
+});
+let project;
+try {
+  seed.repos.settings.set('locale', 'pt-BR');
+  project = seed.projects.open((await seed.projects.add(fixture)).id);
+} finally {
+  await seed.close();
+}
 
 async function reserveLocalPort() {
   const server = createServer();
@@ -48,8 +67,8 @@ async function eventually(label, check) {
   throw Error(`Timed out: ${label}`, { cause: lastError });
 }
 
-async function withCoreRpc(action) {
-  const token = (await readFile(join(dataDir, 'core.token'), 'utf8')).trim();
+async function withCoreRpc(action, tokenOverride) {
+  const token = (tokenOverride ?? (await readFile(join(dataDir, 'core.token'), 'utf8'))).trim();
   const socket = createConnection(pipe);
   const responses = new Map();
   let pending = '';
@@ -93,17 +112,6 @@ async function withCoreRpc(action) {
   } finally {
     socket.destroy();
   }
-}
-
-function setupProject() {
-  return withCoreRpc(async (rpc) => {
-    await rpc('settings.set', { key: 'locale', value: 'pt-BR' });
-    const projects = await rpc('projects.list', {});
-    const project =
-      projects.find((item) => item.rootPath === fixture) ??
-      (await rpc('projects.add', { rootPath: fixture }));
-    return rpc('projects.open', { id: project.id });
-  });
 }
 
 const debugPort = await reserveLocalPort();
@@ -254,8 +262,11 @@ try {
   assert.equal(await desktopError('settings.get', { key: 1 }), 'E_INVALID_PARAMS');
   checks.push('The packaged desktop rejected an unlisted method and malformed settings parameters');
 
-  const project = await eventually('register Unicode fixture via local IPC', setupProject);
-  await command('/refresh', 'POST', {});
+  await eventually('authorized tool client sees the isolated registry', () =>
+    withCoreRpc(async (rpc) =>
+      (await rpc('projects.list', {})).some((entry) => entry.id === project.id),
+    ),
+  );
   await eventually('Unicode project loaded', () =>
     execute('return document.body.innerText.includes("Projeto Árvore sem Git")'),
   );
@@ -299,6 +310,12 @@ try {
       'return window.__TAURI_INTERNALS__.invoke("core_status").then(status => status.state === "ready");',
     );
   });
+  await assert.rejects(
+    withCoreRpc((rpc) => rpc('core.ping', {}), originalToken),
+    /invalid token/,
+  );
+  assert.deepEqual(await withCoreRpc((rpc) => rpc('core.ping', {})), { ok: true });
+  checks.push('Restart rotated the tool token and rejected the previous credential');
   const recoveredChange = '// alteração após reinício do core';
   let nextWrite = 0;
   await eventually('automatic watcher recovery after core restart', async () => {
@@ -456,54 +473,13 @@ try {
   );
   await screenshot('zero-cota');
 
-  const revokedRoot = join(evidence, 'Projeto revogável');
-  await mkdir(revokedRoot);
-  const revoked = await withCoreRpc((rpc) => rpc('projects.add', { rootPath: revokedRoot }));
-  await execute(`
-    const tauri = window.__TAURI_INTERNALS__;
-    window.__hsWatchBatches = [];
-    const callback = tauri.transformCallback(({ payload }) => window.__hsWatchBatches.push(payload));
-    return tauri.invoke('plugin:event|listen', { event: 'fs://changed', target: { kind: 'Any' }, handler: callback });
-  `);
-  const tryWatch = (projectToWatch) =>
-    execute(
-      `return window.__TAURI_INTERNALS__.invoke('fs_watch_project', { rootPath: arguments[0], projectId: arguments[1] })
-        .then(() => 'watching', error => error.code);`,
-      projectToWatch.rootPath,
-      projectToWatch.id,
-    );
-  const hasBatch = (file) =>
-    execute(
-      `
-    return window.__hsWatchBatches.some(batch => batch.rootPath === arguments[0] && batch.changedPaths.includes(arguments[1]));
-  `,
-      revoked.rootPath,
-      file,
-    );
-  assert.equal(await tryWatch(revoked), 'watching');
-  await writeFile(join(revokedRoot, 'before-removal.txt'), 'authorized');
-  await eventually('temporary watcher published before removal', () =>
-    hasBatch('before-removal.txt'),
+  await assert.rejects(
+    withCoreRpc((rpc) => rpc('projects.remove', { id: project.id })),
+    /requires the supervised Harness Studio desktop/,
   );
-
-  await withCoreRpc((rpc) => rpc('projects.remove', { id: revoked.id }));
-  await writeFile(join(revokedRoot, 'after-removal.txt'), 'revoked');
-  await delay(900);
-  assert.equal(await hasBatch('after-removal.txt'), false);
-  const registeredAgain = await withCoreRpc((rpc) =>
-    rpc('projects.add', { rootPath: revokedRoot }),
-  );
-  assert.notEqual(registeredAgain.id, revoked.id);
-  assert.equal(await tryWatch(revoked), 'E_NOT_REGISTERED');
-  assert.equal(await tryWatch(registeredAgain), 'watching');
-  await writeFile(join(revokedRoot, 'after-registration.txt'), 'new registration');
-  await eventually('the replacement project ID watches the same root', () =>
-    hasBatch('after-registration.txt'),
-  );
-  checks.push(
-    'Removal from another client stopped watcher events, and re-registering the same root required a new project ID',
-  );
-
+  const listed = await withCoreRpc((rpc) => rpc('projects.list', {}));
+  assert.ok(listed.some((entry) => entry.id === project.id));
+  checks.push('The tool token can read the packaged registry and cannot remove a project');
   const report = {
     app,
     sha256: createHash('sha256')

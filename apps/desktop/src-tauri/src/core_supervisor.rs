@@ -1,4 +1,5 @@
-use crate::pipe_client::{resolve_data_dir, PipeClient};
+use crate::ipc_endpoint::{secure_and_stage, Bootstrap, StagedToken};
+use crate::pipe_client::{resolve_data_dir, resolve_pipe_path, resolve_token_path, PipeClient};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
@@ -11,7 +12,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use thiserror::Error;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{watch, RwLock};
 
@@ -487,6 +488,13 @@ fn is_ready_line(line: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BootEvent {
+    Starting,
+    PipeBound,
+    Ready,
+}
+
 async fn read_lines_lossy<R, F>(reader: R, mut on_line: F)
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -512,14 +520,19 @@ pub async fn run_core_process<F, Fut>(
     stderr_log: &Arc<StdMutex<StderrLog>>,
     active_pid: &Arc<StdMutex<Option<u32>>>,
     cancel_rx: &mut watch::Receiver<bool>,
+    bootstrap: Option<&Bootstrap>,
     mut on_ready: F,
 ) -> std::io::Result<CoreRunOutcome>
 where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = ()>,
+    F: FnMut(u32) -> Fut,
+    Fut: Future<Output = std::io::Result<()>>,
 {
     cmd.kill_on_drop(true)
-        .stdin(Stdio::null())
+        .stdin(if bootstrap.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -541,11 +554,21 @@ where
         return Ok(CoreRunOutcome::Cancelled);
     }
 
-    let (ready_tx, mut ready_rx) = watch::channel(false);
+    let mut input = child.stdin.take();
+    if let (Some(bootstrap), Some(input)) = (bootstrap, input.as_mut()) {
+        if let Err(error) = input.write_all(bootstrap.input().as_bytes()).await {
+            terminate_child(child_pid, &mut child).await;
+            set_active_pid(active_pid, None);
+            return Err(error);
+        }
+    }
+    let (ready_tx, mut ready_rx) = watch::channel(BootEvent::Starting);
     let stdout_task = child.stdout.take().map(|stdout| {
         tokio::spawn(read_lines_lossy(stdout, move |line| {
             if is_ready_line(line) {
-                let _ = ready_tx.send(true);
+                let _ = ready_tx.send(BootEvent::Ready);
+            } else if line == r#"{"event":"ipc-bound"}"# {
+                let _ = ready_tx.send(BootEvent::PipeBound);
             }
         }))
     });
@@ -563,6 +586,9 @@ where
     tokio::pin!(ready_deadline);
     let mut became_ready = false;
     let mut ready_channel_open = true;
+    let mut ipc_published = bootstrap.is_none();
+    let mut staging_task: Option<tokio::task::JoinHandle<std::io::Result<StagedToken>>> = None;
+    let mut _staged_token = None;
 
     let outcome = loop {
         tokio::select! {
@@ -570,9 +596,45 @@ where
                 if changed.is_err() {
                     // stdout closed without a ready line; the deadline or exit decides.
                     ready_channel_open = false;
-                } else if *ready_rx.borrow() {
-                    became_ready = true;
-                    on_ready().await;
+                } else {
+                    let event = *ready_rx.borrow();
+                    if let (BootEvent::PipeBound, Some(bootstrap), Some(pid), None, false) =
+                        (event, bootstrap, child_pid, &staging_task, ipc_published)
+                    {
+                        let token = bootstrap.tool_token.clone();
+                        let staging_id = bootstrap.staging_id.clone();
+                        staging_task = Some(tokio::task::spawn_blocking(move || {
+                            secure_and_stage(&resolve_pipe_path(), &resolve_token_path(), pid, &token, &staging_id)
+                        }));
+                    } else if event == BootEvent::Ready && ipc_published {
+                        if let Some(pid) = child_pid {
+                            if let Err(error) = on_ready(pid).await {
+                                terminate_child(child_pid, &mut child).await;
+                                break CoreRunOutcome::Exited { description: format!("IPC handshake failed: {error}"), became_ready };
+                            }
+                            became_ready = true;
+                        }
+                    }
+                }
+            }
+            prepared = async { staging_task.as_mut().expect("staging task").await }, if staging_task.is_some() => {
+                staging_task = None;
+                let prepared = prepared.map_err(std::io::Error::other).and_then(|result| result);
+                let sent = match (prepared, input.take()) {
+                    (Ok(staged), Some(mut stdin)) => {
+                        _staged_token = Some(staged);
+                        stdin.write_all(b"ipc-staged\n").await
+                    }
+                    (Err(error), _) => Err(error),
+                    (_, None) => Err(std::io::Error::other("IPC bootstrap input is unavailable")),
+                };
+                if let Err(error) = sent {
+                    terminate_child(child_pid, &mut child).await;
+                    break CoreRunOutcome::Exited { description: format!("IPC setup failed: {error}"), became_ready };
+                }
+                ipc_published = true;
+                if let Ok(mut log) = stderr_log.lock() {
+                    log.append_marker("supervised IPC ACL and staged token verified");
                 }
             }
             () = &mut ready_deadline, if !became_ready => {
@@ -847,7 +909,10 @@ impl CoreSupervisor {
 
             let mut cmd = Command::new("node");
             cmd.arg("--disable-warning=ExperimentalWarning")
-                .arg(&script_path);
+                .arg(&script_path)
+                .arg("--supervised-ipc")
+                .env_remove("NODE_OPTIONS")
+                .env_remove("NODE_PATH");
 
             for (key, _) in std::env::vars() {
                 if is_denied_env_key(&key) {
@@ -862,17 +927,46 @@ impl CoreSupervisor {
                 cmd.creation_flags(CREATE_NO_WINDOW);
             }
 
+            let bootstrap = match Bootstrap::new() {
+                Ok(bootstrap) => bootstrap,
+                Err(error) => {
+                    Self::update_status(
+                        &status_lock,
+                        &app,
+                        CoreStatus {
+                            state: CoreState::Crashed,
+                            detail: Some(format_status_detail(
+                                reason::SPAWN_FAILED,
+                                &error.to_string(),
+                                &[],
+                            )),
+                        },
+                    )
+                    .await;
+                    break;
+                }
+            };
             let run_result = run_core_process(
                 cmd,
                 ready_timeout,
                 &stderr_log,
                 &active_pid,
                 &mut cancel_rx,
-                || {
+                Some(&bootstrap),
+                |pid| {
                     let status_for_ready = Arc::clone(&status_lock);
                     let app_for_ready = app.clone();
                     let pipe_for_ready = Arc::clone(&pipe_client);
+                    let desktop_token = bootstrap.desktop_token.clone();
                     async move {
+                        pipe_for_ready.set_supervised_identity(pid, desktop_token)?;
+                        tokio::time::timeout(
+                            Duration::from_secs(3),
+                            pipe_for_ready.ensure_connected(),
+                        )
+                        .await
+                        .map_err(std::io::Error::other)?
+                        .map_err(std::io::Error::other)?;
                         Self::update_status(
                             &status_for_ready,
                             &app_for_ready,
@@ -882,9 +976,7 @@ impl CoreSupervisor {
                             },
                         )
                         .await;
-                        tokio::spawn(async move {
-                            let _ = pipe_for_ready.ensure_connected().await;
-                        });
+                        Ok(())
                     }
                 },
             )
@@ -1306,10 +1398,12 @@ mod tests {
             &stderr_log,
             &active_pid,
             &mut cancel_rx,
-            move || {
+            None,
+            move |_| {
                 let calls = Arc::clone(&ready_calls_in);
                 async move {
                     *calls.lock().expect("lock") += 1;
+                    Ok(())
                 }
             },
         )
@@ -1356,10 +1450,12 @@ mod tests {
             &stderr_log,
             &active_pid,
             &mut cancel_rx,
-            move || {
+            None,
+            move |_| {
                 let calls = Arc::clone(&ready_calls_in);
                 async move {
                     *calls.lock().expect("lock") += 1;
+                    Ok(())
                 }
             },
         )
@@ -1409,7 +1505,8 @@ mod tests {
             &stderr_log,
             &active_pid,
             &mut cancel_rx,
-            || async {},
+            None,
+            |_| async { Ok(()) },
         )
         .await
         .expect("spawn node");

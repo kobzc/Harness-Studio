@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { resolveHarnessPaths } from '../config/paths.js';
 import { runCoreMain } from '../main.js';
+import { generateAuthToken, writeTokenFile } from './auth.js';
 import { type RpcServerHandle, startServer } from './server.js';
 
 interface RawPipeClient {
@@ -211,6 +212,174 @@ describe('rpc/server', () => {
 
     await server.close();
     expect(existsSync(server.tokenPath)).toBe(false);
+  });
+
+  it('requires publication and keeps the tool token separate from supervised mutations', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'hs-ipc-roles-'));
+    tempDirs.push(dataDir);
+    const projectRoot = join(dataDir, 'Projeto IPC');
+    mkdirSync(projectRoot);
+    const tokenPath = join(dataDir, 'core.token');
+    const pipePath = createUniquePipePath();
+    const toolToken = generateAuthToken();
+    const desktopToken = generateAuthToken();
+    let earlyClosed: Promise<void> | undefined;
+    let sequence = 0;
+    async function call(client: RawPipeClient, method: string, params: Record<string, unknown>) {
+      client.sendJson({ jsonrpc: '2.0', id: ++sequence, method, params });
+      const reply = await client.nextMessage();
+      expect(reply.id).toBe(sequence);
+      return reply;
+    }
+    function hello(client: RawPipeClient, token: string) {
+      return call(client, 'core.hello', { token, client: 'desktop', protocolVersion: 1 });
+    }
+    const server = await startServer({
+      dataDir,
+      pipePath,
+      tokenPath,
+      token: toolToken,
+      supervision: {
+        desktopToken,
+        async publish() {
+          expect(existsSync(tokenPath)).toBe(false);
+          const early = await connectRawClient(pipePath);
+          clients.push(early);
+          earlyClosed = new Promise((resolve) => early.socket.once('close', resolve));
+          expect((await hello(early, toolToken)).error).toMatchObject({
+            code: RPC_ERROR_CODES.UNAUTHORIZED,
+          });
+          writeTokenFile(tokenPath, toolToken);
+        },
+      },
+    });
+    servers.push(server);
+    expect(earlyClosed).toBeDefined();
+    await earlyClosed;
+    const tool = await connectRawClient(pipePath);
+    const desktop = await connectRawClient(pipePath);
+    clients.push(tool, desktop);
+    expect((await call(tool, 'core.ping', {})).error).toMatchObject({
+      code: RPC_ERROR_CODES.UNAUTHORIZED,
+    });
+    for (const rejected of ['', generateAuthToken()]) {
+      expect((await hello(tool, rejected)).error).toMatchObject({
+        code: RPC_ERROR_CODES.UNAUTHORIZED,
+      });
+    }
+    expect((await hello(tool, readFileSync(tokenPath, 'utf8').trim())).error).toBeUndefined();
+    expect((await call(tool, 'core.ping', {})).result).toEqual({ ok: true });
+    expect((await call(tool, 'projects.list', {})).result).toEqual([]);
+    for (const method of [
+      'projects.add',
+      'settings.set',
+      'attestations.set',
+      'scripts.run',
+      'unknown',
+    ]) {
+      expect((await call(tool, method, {})).error).toMatchObject({
+        data: { code: 'E_IPC_ROLE_REQUIRED' },
+      });
+    }
+    expect((await hello(desktop, desktopToken)).error).toBeUndefined();
+    expect((await call(desktop, 'projects.add', { rootPath: projectRoot })).error).toMatchObject({
+      data: { code: 'E_IPC_EXACT_ROOT_REQUIRED' },
+    });
+    expect(
+      (await call(desktop, 'projects.add', { rootPath: projectRoot, exactRoot: true })).error,
+    ).toBeUndefined();
+    expect(
+      (await call(desktop, 'settings.set', { key: 'unlisted', value: true })).error,
+    ).toMatchObject({ data: { code: 'E_IPC_SETTING_SCOPE' } });
+    expect(
+      (await call(desktop, 'settings.set', { key: 'locale', value: 'pt-BR' })).error,
+    ).toBeUndefined();
+    expect(
+      (
+        await call(desktop, 'attestations.set', {
+          provider: 'codex',
+          name: 'usage_credits_off',
+          value: true,
+        })
+      ).error,
+    ).toMatchObject({ data: { code: 'E_IPC_ATTESTATION_SCOPE' } });
+    expect(
+      (
+        await call(desktop, 'attestations.set', {
+          provider: 'claude',
+          name: 'usage_credits_off',
+          value: false,
+        })
+      ).error,
+    ).toBeUndefined();
+    const projectId = server.projects.list()[0]?.id;
+    expect(projectId).toBeDefined();
+    desktop.sendJson({
+      jsonrpc: '2.0',
+      id: ++sequence,
+      method: 'projects.remove',
+      params: { id: projectId },
+    });
+    expect(await desktop.nextMessage()).toMatchObject({
+      method: 'projects.removed',
+      params: { id: projectId },
+    });
+    expect(await desktop.nextMessage()).toMatchObject({ id: sequence, result: {} });
+    expect((await call(tool, 'projects.list', {})).result).toEqual([]);
+    await server.close();
+    expect(existsSync(tokenPath)).toBe(false);
+
+    const nextToken = generateAuthToken();
+    const restarted = await startServer({
+      dataDir,
+      pipePath,
+      tokenPath,
+      token: nextToken,
+      supervision: {
+        desktopToken: generateAuthToken(),
+        async publish() {
+          writeTokenFile(tokenPath, nextToken);
+        },
+      },
+    });
+    servers.push(restarted);
+    const client = await connectRawClient(pipePath);
+    clients.push(client);
+    for (const old of [toolToken, desktopToken]) {
+      expect((await hello(client, old)).error).toMatchObject({
+        code: RPC_ERROR_CODES.UNAUTHORIZED,
+      });
+    }
+    expect((await hello(client, nextToken)).error).toBeUndefined();
+  });
+
+  it('closes pending clients and releases ownership if secured publication fails', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'hs-ipc-publication-'));
+    tempDirs.push(dataDir);
+    const pipePath = createUniquePipePath();
+    const tokenPath = join(dataDir, 'core.token');
+    const token = generateAuthToken();
+    await expect(
+      startServer({
+        dataDir,
+        pipePath,
+        tokenPath,
+        token,
+        supervision: {
+          desktopToken: generateAuthToken(),
+          async publish() {
+            const client = await connectRawClient(pipePath);
+            clients.push(client);
+            writeTokenFile(tokenPath, token);
+            throw new Error('fixture publication failed');
+          },
+        },
+      }),
+    ).rejects.toThrow('fixture publication failed');
+    expect(existsSync(tokenPath)).toBe(false);
+    const retry = await startServer({ dataDir, pipePath, tokenPath });
+    servers.push(retry);
+    expect(retry.token).not.toBe(token);
   });
 
   it.each(['same pipe', 'different pipe'])(

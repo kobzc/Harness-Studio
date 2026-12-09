@@ -2,6 +2,7 @@ pub mod commands;
 pub mod core_supervisor;
 mod desktop_access;
 pub mod fs;
+mod ipc_endpoint;
 pub mod job_object;
 pub mod pipe_client;
 

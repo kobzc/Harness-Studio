@@ -61,6 +61,9 @@ Commands:
   hs report [--project <id>] [--task <id>] [--base <ref>] [--summary <text>] [--json]
   hs routing apply [--project <id>] [--file <path>] [--json]
 
+The desktop endpoint accepts tool queries and project selection. Use the desktop
+to register folders, run verification and apply routing changes in the desktop workspace.
+
 Global options:
   --json               Emit machine-readable JSON output
   --pipe <path>        Override core named pipe path

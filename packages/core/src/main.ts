@@ -1,4 +1,6 @@
+import { renameSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { createCoreComposition, type QuotaReaders } from './composition.js';
 import {
@@ -152,8 +154,44 @@ function isMainModule(): boolean {
   return import.meta.url === pathToFileURL(resolve(entry)).href;
 }
 
+async function runSupervisedCore(): Promise<void> {
+  if (process.argv[2] !== '--supervised-ipc') {
+    throw new Error('Start the packaged core from the Harness Studio desktop');
+  }
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
+  const messages = input[Symbol.asyncIterator]();
+  try {
+    const bootstrap = await messages.next();
+    if (bootstrap.done || !/^[0-9a-f]{64} [0-9a-f]{64} [0-9a-f]{24}$/.test(bootstrap.value)) {
+      throw new Error('Invalid supervised IPC bootstrap');
+    }
+    const token = bootstrap.value.slice(0, 64);
+    const desktopToken = bootstrap.value.slice(65, 129);
+    const stagingId = bootstrap.value.slice(130);
+    if (token === desktopToken) throw new Error('IPC roles require distinct credentials');
+    await runCoreMain({
+      token,
+      supervision: {
+        desktopToken,
+        async publish(tokenPath): Promise<void> {
+          process.stdout.write('{"event":"ipc-bound"}\n');
+          const published = await messages.next();
+          if (published.done || published.value !== 'ipc-staged') {
+            throw new Error('Supervisor did not stage the secured IPC endpoint');
+          }
+          // The Node process holds the ownership lock through the commit.
+          renameSync(`${tokenPath}.${stagingId}.pending`, tokenPath);
+        },
+      },
+    });
+  } finally {
+    input.close();
+    process.stdin.pause();
+  }
+}
+
 if (isMainModule()) {
-  runCoreMain().catch((err) => {
+  runSupervisedCore().catch((err) => {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`[harness-core] startup failed: ${message}\n`);
     process.exitCode = 1;
