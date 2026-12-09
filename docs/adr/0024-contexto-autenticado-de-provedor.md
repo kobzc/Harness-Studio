@@ -31,4 +31,10 @@ O backend da Fase R mantém cobrança adicional desativada. settings.set rejeita
 - A revisão independente ocorre antes da liberação do despacho.
 - A capacidade e a cobertura de Fable e outros modelos futuros entram por evidências do contexto, após validação do adaptador correspondente.
 
-A Fase R entrega a trava de cobrança e as correções de normalização e deltas. A descoberta nativa, a persistência por contexto, a invalidação de atestados e a ligação ao despacho permanecem pendentes.
+## Estado do protótipo no candidato da Fase R
+
+O SQLite preserva a telemetria anterior e guarda a evidência autenticada separadamente. O preview do core usa referências opacas de conta e workspace. Troca de identidade, modo ou assinatura inaugura outra geração. A descoberta tem prazo e é revalidada no processo corrente. A revogação de atestado exclui provas anteriores ou simultâneas. O guard exige alvo explícito com modelo, esforço, velocidade e tier efetivos, cobertura por projeto e cada janela de cota indicada pela cobertura. As regressões usam fixtures locais.
+
+A interface gerada de `account/read` para o Codex fornece `userId` e o nome de exibição do workspace. A integração precisa de um identificador estável do workspace e evidência nativa da combinação efetiva. Os dados existentes de quota.list e os atestados legados continuam visíveis, sem autoridade para autorizar um alvo. A produção mantém a prévia sem contexto autenticado até a integração de um produtor confiável.
+
+A RPC de execução continua ausente. Antes da liberação, faltam a descoberta nativa e o contrato de ingestão de cotas e atestados por contexto para os adaptadores. O processo de execução também precisa revalidar identidade, permissões, cobertura e alvo imediatamente antes de iniciar, inclusive quando a execução puder escolher subagentes ou modelos alternativos. A decisão sobre a proposta e a habilitação operacional permanecem no Gate.

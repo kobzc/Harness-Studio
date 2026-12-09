@@ -62,3 +62,53 @@ O executável e o core foram extraídos da carga LZMA do NSIS para uma pasta tem
 | Escopo futuro | Sessões reais, Warm Chats operacionais, despacho real e suporte operacional a Fable. A direção e os critérios de R.6, R.8, R.12 e R.13 seguem vigentes |
 
 Referências de aceitação: [auditoria independente](independent-audit-2026-12-08.md), [plano v3](../plans/Harness-Studio-Plano-de-Implementacao-v3.md), [ADR-0020](../adr/0020-e2e-empacotado-e-revisao-visual.md).
+
+## Continuação após a revisão independente
+
+**Rodada final** 2026-12-09, horário de São Paulo.
+
+**Gate aberto.** A continuação partiu de `f6715fe` na branch `v0.1-r/stabilize`. A revisão dessa base foi recebida no artefato local `revisao-independente-sol-2026-12-08.md`. A instalação do usuário foi preservada. A carga do NSIS abaixo foi extraída, conferida e executada com dados, pipe e perfil WebView2 temporários. As leituras de provedores permaneceram desativadas nos processos de QA.
+
+| Identificador | Evidência |
+|---|---|
+| Commit do candidato | `663ec8dca45d8909524361bda660f301f56bbd18` |
+| NSIS | `Harness Studio_0.1.0_x64-setup-663ec8d.exe`, 5.355.417 bytes |
+| SHA-256 do NSIS | `1153FFCC8769BC54935A10177457264CDCFCD2EA659AD5B8C5EF0211F5BB28DB` |
+| SHA-256 do executável extraído | `246B36BB6EBCD1FC4F4D766CD78DA40B07E32E27A45A2B1DE292BA339E74BD85` |
+| SHA-256 do core extraído | `B4200954DFC6DB836A4444D99DED7F80972F821577CB2CEDE73FB851A90C71B3` |
+| Ambiente de execução | Windows 11, Node 24.14.0 e WebView2 158.0.4370.61 |
+
+### CI e release
+
+Os dois workflows usam `pnpm test`, que define `--maxWorkers=4`. A regressão do manifesto e do workflow verifica o comando compartilhado. A suíte final passou com **979 testes em 133 arquivos**. Lint, typecheck, **75 testes Rust** e Clippy com `-D warnings` passaram. Na rodada anterior, sete testes offline das CLIs M0 falharam porque o Node rejeitou uma propriedade de parâmetro no modo que só remove tipos. O construtor passou a declarar os campos separadamente em `b8a1674`. A suíte integral seguinte passou com o mesmo limite e os mesmos timeouts.
+
+### R.12 — Verificação do app empacotado
+
+O Edge WebDriver 158.0.4370.61, validado com assinatura da Microsoft, conectou-se ao próprio WebView2 da carga extraída. O runner está em [tools/e2e/release-webdriver.mjs](../../tools/e2e/release-webdriver.mjs). Ele usa o protocolo WebDriver diretamente e recebe os caminhos do executável empacotado e do driver. [Documentação da Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/webdriver)
+
+- O Explorer abriu `amostra.ts` em uma pasta Unicode sem Git. O cadastro da fixture ocorreu pelo IPC local autenticado. O conflito exibiu as duas versões, manteve os bytes externos e preservou o rascunho quando o descarte foi cancelado. A confirmação carregou os bytes do disco.
+- A troca de tema alterou a cor computada. O Routing Studio aplicou `routing.yaml` v2 e mostrou a simulação local. O Dispatcher preservou o rascunho ao encaixar e restaurar. Os quatro atalhos Zero-Cota produziram cartões de resposta após inicializar Git na fixture. A resposta de cota indicou que não havia leitura.
+- O F11 entrou em tela cheia nativa, voltou a `x=160`, `y=8`, `1618×1072`, sem maximização, e preservou o rascunho. Os ícones de recursos do NSIS e do executável extraído renderizaram o mesmo HS.
+- **Pendente:** instalação NSIS limpa em Windows isolado, seleção da pasta Unicode pelo diálogo nativo, ícone na janela, barra de tarefas e Alt+Tab, e Snap no modo normal. O único host Windows acessível contém a instalação atual. Ainda faltam o job de `tauri-driver` definido na ADR-0020 e o cenário de Radar com leitor de fixture injetado no app empacotado.
+
+### R.13 — Revisão visual e medição
+
+O manifesto da sessão registra 84 capturas do candidato, com viewport lógico de 1536×816, 1280×720 ou 1600×852, tema claro ou escuro, e DPR 1. A matriz cobre boas-vindas, Editor e Explorer com arquivo aberto, Alterações sem Git, Mapa, Paleta com foco, Configurações, Insights, Routing, os três modos do Dispatcher, Dispatcher encaixado, comparação e confirmação de descarte.
+
+As regressões medem 3,8:1 ou mais para comentários sobre o fundo do editor e sobre os dois fundos de diff nos seis pares de tema e modo. O teste também exige 4,5:1 para a numeração. A revisão detectou e motivou os ajustes de alinhamento, contraste e largura do painel no candidato anterior. A confirmação de descarte preserva o rascunho ao cancelar.
+
+A revisão visual independente confirmou contraste, cabeçalhos de comparação e largura de Insights/Routing em `89f26ff`. O achado do Dispatcher lateral foi reproduzido a 1280×720 nos dois modos. A área de conversa passou de cerca de 30 px para 94 px em `663ec8d`. A revalidação independente do candidato atual confirmou a instrução e os controles completos. A rolagem interna dá acesso à borda inferior do cartão.
+
+**Pendências visuais** incluem carregamento, erros e recuperação além do conflito, Radar com leitura, última leitura, falha e popovers, percurso completo de foco e hover, limites de rolagem, Alterações com diff Git e conversa com histórico no Dock nos tamanhos da matriz. As capturas do encaixe correspondem ao Agent Dock lateral. A especificação de WS-05/06 descreve um painel inferior e a divergência de localização fica para decisão no Gate.
+
+Três execuções do executável extraído registraram mediana de **236,71 MiB de memória privada** e **504,55 MiB de working set** após 15 segundos de espera. As três amostras registraram nove processos e encerramento sem órfãos. O NSIS tem 5,11 MiB. A meta de memória ainda depende de confirmação do PO. `first-useful-data` permaneceu ausente nas três amostras com leituras de provedores desativadas. O tempo até a primeira cota real continua sem validação.
+
+### R.6, R.8 e proteção de despacho
+
+- `dispatch.options` lista os alvos admitidos pela política do projeto. O compositor solicita `dispatch.preview` para a combinação escolhida. O core retorna disponibilidade e motivo. A prévia exige a célula do papel, classe e escopo. A sessão final mediu **p95 de 5,51 ms** em 25 requisições pelo IPC local. A fase operacional do despacho manual fora da preferência continua sujeita a autorização contextual.
+- A migração v1→v2 é idempotente e salva os bytes da v1 em `routing.v1.bak.yaml`. A versão no SQLite é monotônica. A aplicação verifica concorrência de versão e alterações no YAML e no Markdown, com compensação em caso de falha na transação. O Studio edita modelos permitidos, papel × classe, alternativas, orçamento e revisão, exibe os invariantes com cadeado e compara versões. O simulador e o preview chamam `decideRoute`. Sessões, reuso de cache e aplicação operacional de orçamento continuam em fase posterior.
+- A trava de cobrança vale mesmo com `allow_additional_billing=true` legado. A política de assinatura tem função de preferência. O protótipo da ADR-0024 aceita evidência por conta, workspace e geração, valida alvo efetivo, cobertura, janelas esperadas e atestados, e exercita as transições com fixtures. O adaptador nativo ainda precisa produzir identidade estável e provas vigentes. `dispatch.send` segue ausente. Suporte operacional a Fable continua condicionado à evidência e à aprovação. [ADR-0024](../adr/0024-contexto-autenticado-de-provedor.md)
+
+### Revisão independente de segurança
+
+A revisão estática confirmou as regressões da trava de cobrança, da migração v2 e da avaliação por geração após os ajustes. Continuam abertos S-01 e S-02, a autenticação do endpoint IPC e suas ACLs, e as janelas residuais de mudança de namespace ou encerramento abrupto entre gravações e SQLite. A aprovação de filesystem, IPC e autorização operacional depende da resolução e da verificação dessas fronteiras. Nenhuma reprodução ofensiva ou leitura live foi executada.
