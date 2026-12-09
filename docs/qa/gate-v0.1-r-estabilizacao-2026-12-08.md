@@ -129,3 +129,23 @@ O WebDriver 158.0.4370.61 executou oito verificações sobre a carga extraída. 
 O benchmark executou a mesma carga três vezes no Windows 11 com WebView2 158.0.4370.61. Após 60 segundos de espera em cada rodada, a mediana da árvore foi de **225,41 MiB de memória privada** e **497,89 MiB de working set**. Cada rodada registrou nove processos e zero órfãos no encerramento. Com leituras de provedores desativadas, as três amostras atingiram o limite de espera do marcador `first-useful-data` (5 segundos), sem valor registrado para a métrica. A primeira cota observada continua sem validação. O aceite da meta de memória depende do PO.
 
 Os documentos 05 e 08 do planejamento em `cda0a813` confirmam o Dispatcher no painel inferior em WS-05/06. O candidato ainda usa encaixe lateral. O próximo incremento recomendado é invalidar watchers já ativos quando a raiz sair do cadastro e restabelecer a observação autorizada após a recuperação do core.
+
+## S-01 — Revogação e retomada de watchers
+
+O incremento `de7d0ba37208e4f95d1b5ec2aa17abc368c72f46` conclui o S-01 no escopo da revogação de cadastro. A base após a reescrita autorizada é `be790ab`, com `ecc79aa` como primeiro incremento. A referência vigente de planejamento é `8eff168` em `plan/neon-integrated-continuity-2026-12-09`.
+
+- Remoção e limpeza da seleção persistida passam pela mesma transação. `projects.removed` chega aos clientes autenticados após o commit. O shell invalida a inscrição pelo ID de cadastro e pela conexão, descarta o índice e impede a publicação por callbacks atrasados. Uma autorização atravessada por remoção precisa ser refeita antes de instalar o watcher.
+- EOF, falha de escrita e desconexão invalidam a autorização daquela conexão. O mesmo ID, raiz e seleção são revalidados para observar novamente. Um novo cadastro da mesma pasta tem outro ID. A geração da conexão impede que um handshake antigo volte a instalar o transporte. O contrato permite que operações individuais admitidas terminem e delimita eventos em fila e alterações durante a pausa. [ADR-0017](../adr/0017-contrato-de-edicao-manual.md)
+- A revisão independente estática apontou a enumeração incompleta de notificações, a ausência de retomada se a conexão caísse antes da instalação e a possibilidade de o destrutor aguardar a própria thread. O diff corrigido foi reavaliado com parecer favorável. Pipe aberto e silencioso sem heartbeat, identidade e ACLs do IPC, S-02 e concorrência de namespace ficam fora desse parecer.
+- O teste RPC falhou antes da correção por ausência da notificação. A rodada final passou com **982 testes JavaScript em 134 arquivos**, quatro workers, **80 testes Rust**, lint, typecheck e Clippy com `-D warnings`. As regressões cobrem remoção de outro cliente, cliente sem hello, transporte interrompido, handshake atrasado, troca de projeto, descarte de um lote em voo e leitura já admitida. São resultados locais.
+
+| Evidência do candidato | Valor |
+|---|---|
+| NSIS | `Harness Studio_0.1.0_x64-setup-de7d0ba.exe`, 5.367.966 bytes |
+| SHA-256 do NSIS | `0BA3196EED73A4CB926F6A269E65F86CD04713F72E96ED26469A278E5D973811` |
+| SHA-256 do executável extraído | `3409137D518D8CCBC5AC43B011786558B253138C701A4DBFBCFA6287B5FD9BE9` |
+| SHA-256 do core extraído | `DCEDFBD0AF7ABE6E0C7128D83DB1E22B45EDB3FE24F03E7289FF92218C68F9F3` |
+
+O WebDriver 158.0.4370.61 passou em dez verificações na carga extraída, com pipe, dados e WebView2 temporários e leituras de provedores desligadas. Os dois novos cenários comprovaram retomada automática após `core_restart` e revogação após remoção por outro cliente, incluindo a exigência do novo ID no recadastro. O NSIS foi extraído para o teste e a instalação atual foi preservada.
+
+O Gate segue aberto. Restam S-02, identidade e ACLs do IPC, segurança das operações concorrentes e autorização contextual antes de despacho real. R.12 ainda exige instalação limpa, diálogo nativo, ícones e Snap. R.13 exige nova matriz visual, medição reproduzível de inicialização e primeira cota observada, além do aceite da meta de memória. As medições anteriores pertencem aos candidatos registrados nas seções históricas e o timeout do marcador não constitui aceite. O fechamento visual separado usa as decisões em [DESIGN.md](../../DESIGN.md) e QA-02. O próximo incremento recomendado, após decisão do PO, é tratar o S-02 com regressões e revisão independente.

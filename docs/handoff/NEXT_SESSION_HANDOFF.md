@@ -5,33 +5,33 @@
 ## Estado corrente
 
 - Repositório: `C:\Users\PrgLu\Projetos\Harness Studio`.
-- Branch de estabilização: `v0.1-r/stabilize`. O incremento `14e8037` parte de `89e46c3`. O planejamento consultado está em `cda0a813` na branch `plan/neon-integrated-continuity-2026-12-09`.
+- Branch de estabilização `v0.1-r/stabilize`, base vigente `be790ab` e primeira correção S-01 em `ecc79aa`. A branch de planejamento `plan/neon-integrated-continuity-2026-12-09` está em `8eff168`.
 - `origin`: `https://github.com/kobzc/Harness-Studio.git`.
-- Candidato empacotado: `14e803750567124c7e53561622dc0e1321002b68`. NSIS SHA-256: `5D71174861CDAE96C2000213A34E07D06D397CAA1987147AF3701E8515E5DE2B`.
+- Candidato empacotado `de7d0ba37208e4f95d1b5ec2aa17abc368c72f46`. SHA-256 do NSIS `0BA3196EED73A4CB926F6A269E65F86CD04713F72E96ED26469A278E5D973811`.
 - A instalação existente do usuário foi preservada. O candidato foi testado por extração do NSIS, não por instalação limpa.
-- `main` em `04908d3` é a integração histórica da M0, não a entrega da Fase R. Não usar `main` como base das próximas tarefas.
+- Use `v0.1-r/stabilize` como base das próximas tarefas. `main` corresponde à integração histórica da M0.
 
-O handoff anterior Opus → Sol está preservado no histórico (`git show 767bef9:docs/handoff/NEXT_SESSION_HANDOFF.md`). Suas primeiras tarefas, hashes e comandos de exclusão de testes são históricos: não recomeçar A-01 nem recriar a branch de estabilização por causa daquele texto.
+O histórico vigente passou pela remoção de prompts operacionais. Use somente os commits vigentes como base de trabalho. Preserve prompts operacionais nas mensagens da sessão e registre evidências técnicas no repositório.
 
 ## Leitura inicial
 
 1. `AGENTS.md`; carregar somente skills relevantes ao trabalho.
-2. [Gate atualizado](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md), especialmente “Continuação após a revisão independente”. O início do arquivo registra o candidato anterior.
+2. [Gate atualizado](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md), especialmente “S-01 — Revogação e retomada de watchers”. As seções anteriores registram os candidatos históricos.
 3. [Plano v3](../plans/Harness-Studio-Plano-de-Implementacao-v3.md), requisitos/arquitetura v4, `DESIGN.md` e [ADR-0024](../adr/0024-contexto-autenticado-de-provedor.md).
 4. [Decisões consolidadas do PO](../plans/Decisoes-de-Produto-Inteligencia-e-Experiencia-2026-12-09.md), [brief de continuidade por cota](../plans/Continuidade-por-Cota-brief-2026-12-09.md), [política de armazenamento/memória/retenção e inventário original](../plans/Armazenamento-Memoria-e-Retencao-politica-2026-12-09.md).
 5. Auditoria original e revisão Sol de 2026-12-08 como evidência histórica; as correções posteriores estão no Gate e no Git.
 
 ## Entrega atual e pendências
 
-O incremento S-01 passou em 979 testes JS, 76 Rust, lint, typecheck e Clippy. `pnpm test` fixa quatro workers e o smoke de bundle usa leitores injetados. O WebDriver também exercitou recarga do editor limpo após uma alteração externa no executável extraído. O Gate registra o escopo da revisão independente.
+O incremento S-01 passou em 982 testes JS, 80 Rust, lint, typecheck e Clippy. `pnpm test` fixa quatro workers e o smoke de bundle usa leitores injetados. O Gate registra o escopo da revisão independente e as evidências empacotadas.
 
 `dispatch.options` e `dispatch.preview` locais e o Routing Studio com schema v2 estão implementados. O protótipo de autorização possui fixtures por conta/workspace/geração/alvo. Descoberta nativa confiável e revalidação no lançamento permanecem necessárias. Não existe despacho real habilitado; tabelas e contratos de sessões/handoffs não equivalem ao runtime pronto.
 
-Pendências do Gate: instalação limpa isolada, seleção de pasta no diálogo nativo, ícones na janela/taskbar/Alt+Tab, Snap, job `tauri-driver` e Radar com fixture, estados visuais de carregamento/erro/recuperação, teclado/rolagem, primeira cota observada e parecer sobre a meta de RAM. Os documentos 05 e 08 do plano em `cda0a813` confirmam o painel inferior para o Dispatcher em WS-05/06. O pacote testado ainda usa encaixe lateral.
+Pendências do Gate incluem instalação limpa isolada, diálogo nativo, ícones na janela/taskbar/Alt+Tab, Snap, job `tauri-driver`, Radar com fixture, revisão visual final, medição de inicialização a frio, primeira cota observada e parecer sobre a meta de RAM. A direção visual atual está em [DESIGN.md](../../DESIGN.md), nas especificações WS-01/05/06/11 e em QA-02. As três mudanças visuais aguardam incrementos separados.
 
-Em três amostras do candidato com 60 s de espera, a mediana foi de 225,41 MiB de memória privada e 497,89 MiB de working set. `first-useful-data` ficou sem amostra com leituras de provedores desativadas. Os detalhes estão no [relatório do Gate](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md).
+Na rodada de empacotamento anterior, três amostras com 60 s de espera deram medianas de 225,41 MiB de memória privada e 497,89 MiB de working set. `first-useful-data` ficou sem amostra com leituras de provedores desativadas. Essas medições pertencem ao pacote anterior. Os detalhes estão no [relatório do Gate](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md).
 
-As novas operações `fs_*` consultam o cadastro corrente (S-01). Ainda faltam revogação e retomada de watchers já instalados, além de S-02, identidade/ACLs do IPC, autorização contextual efetiva e concorrência residual do filesystem, conforme os gates de leitura e escrita aplicáveis.
+O S-01 cobre a revalidação de novas operações, a revogação de watchers e a retomada após a recuperação do core. O limite para operações já admitidas está na [ADR-0017](../adr/0017-contrato-de-edicao-manual.md). S-02, identidade e ACLs do IPC, concorrência residual do filesystem e autorização contextual efetiva permanecem abertos.
 
 ## Distribuição do próximo trabalho
 
