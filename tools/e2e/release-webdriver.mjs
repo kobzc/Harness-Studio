@@ -272,7 +272,7 @@ try {
   );
   if (
     !(await execute(
-      'return [...document.querySelectorAll("button")].some(e => e.textContent.trim() === "amostra.ts")',
+      'return document.querySelector(\'button[aria-label="Explorer"]\')?.getAttribute("aria-pressed") === "true";',
     ))
   ) {
     await button('Explorer');
@@ -303,6 +303,27 @@ try {
 
   const tokenPath = join(dataDir, 'core.token');
   const originalToken = await readFile(tokenPath, 'utf8');
+  const concurrentShell = spawn(app, [], {
+    windowsHide: true,
+    env: {
+      ...process.env,
+      HARNESS_STUDIO_DISABLE_PROVIDER_READS: '1',
+      HARNESS_STUDIO_DATA_DIR: dataDir,
+      HARNESS_STUDIO_PIPE: pipe,
+      WEBVIEW2_USER_DATA_FOLDER: join(evidence, 'webview-concurrent'),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '',
+    },
+  });
+  try {
+    await eventually('concurrent shell cannot claim the active endpoint', async () =>
+      (await readFile(join(dataDir, 'logs', 'core-stderr.log'), 'utf8')).includes('EADDRINUSE'),
+    );
+    assert.equal(await readFile(tokenPath, 'utf8'), originalToken);
+    assert.deepEqual(await withCoreRpc((rpc) => rpc('core.ping', {})), { ok: true });
+    checks.push('A concurrent packaged shell could not replace the endpoint or its current token');
+  } finally {
+    if (concurrentShell.exitCode === null) concurrentShell.kill();
+  }
   await execute('return window.__TAURI_INTERNALS__.invoke("core_restart");');
   await eventually('the restarted core publishes a fresh token', async () => {
     if ((await readFile(tokenPath, 'utf8')) === originalToken) return false;

@@ -175,3 +175,39 @@ O Gate segue aberto. Restam S-02, identidade e ACLs do IPC, segurança das opera
 **Executável empacotado.** O WebDriver 158.0.4370.61 passou em 12 verificações, incluindo política ativa no WebView2, bloqueio de um script de teste inofensivo sem hash autorizado, fonte local carregada, troca de tema, erros da ponte, Explorer, editor, Dispatcher, Routing Studio e Zero-Cota. Em outra instância da mesma carga extraída, o seletor nativo foi aberto pelo atalho. O cancelamento manteve zero projetos no banco isolado. A confirmação cadastrou e ativou a única pasta Unicode sem Git e o Explorer abriu `amostra.ts` com conteúdo verificado no editor. Os dois fluxos usaram dados, pipe e perfil temporários com leituras de provedores desligadas.
 
 **Estado do Gate.** S-02 está entregue para avaliação do PO. A instalação existente foi preservada e a instalação limpa do NSIS ainda precisa ser homologada. Identidade e ACLs do IPC, concorrência de filesystem, autorização contextual de despacho, ícones/Snap, alterações visuais separadas e medições de inicialização e primeira cota observada permanecem pendentes.
+
+## Identidade e segurança do IPC local
+
+Base `a5def7e` em `v0.1-r/stabilize`. O PO aceitou tecnicamente o S-02 no escopo WebView → Tauri → core. A rodada atual preserva essa fronteira e endurece o endpoint de processos. [ADR-0025](../adr/0025-identidade-e-autorizacao-do-ipc-local.md)
+
+### Auditoria no Windows
+
+Com Node 24.14.0 e libuv 1.51.0, o pipe isolado de teste pertencia ao usuário corrente. A DACL inicial concedia controle total ao usuário, a `SYSTEM` e a `Administrators`, e leitura a `Everyone` e `Anonymous` (`0x120089`). Um arquivo vazio criado pelo Node com modo `0600` herdou seis ACEs do diretório temporário, incluindo três SIDs adicionais com máscara `0x1301bf`. Não houve teste de acesso com essas identidades.
+
+Depois do endurecimento, o teste comparou proprietário, ACEs, tipo, ordem, flags e máscaras em quatro novas conexões ao processo Node. O pipe concede controle ao usuário e a `SYSTEM` e recusa `NETWORK` antes dos grants. O token tem DACL protegida contra herança com apenas os dois grants. O shell confere a ACL do pipe, o PID e o handle do filho antes de apresentar a credencial reservada ao desktop. Em Windows o libuv continua criando o primeiro handle com ACL padrão. O core mantém inativos os handshakes nessa etapa e descarta conexões aceitas antes da publicação. [Named Pipe Security](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights) · [Implementação Win32 do libuv](https://github.com/libuv/libuv/blob/v1.51.0/src/win/pipe.c)
+
+### Autorização e ciclo de vida
+
+O token para ferramentas tem escopo explícito e é distinto da credencial por inicialização entregue ao filho por stdin herdado. O rótulo `client` não atribui papel. `hs` mantém status, cotas, listagem e seleção de projetos cadastrados e relatórios. Cadastro e remoção, mudanças de preferências e atestados e operações que aplicam políticas ou executam Verify exigem o fluxo de desktop. O core confere a raiz exata, as chaves de configuração e os pares provedor/atestado admitidos. Os atestados manuais ainda não conferem despacho. Verify exige prova de confirmação para o projeto ativo, e `scripts.run` genérico fica fechado.
+
+Na revisão independente, foi identificada uma corrida caso o pai renomeasse o arquivo após a morte do filho e a liberação da trava. Na correção, o shell prepara somente um arquivo temporário único e protegido. O filho faz a substituição atômica enquanto detém a trava. Estado `Ready` exige handshake privilegiado bem-sucedido. A revisão estática final confirmou a correção da publicação, o vínculo de processo e a proteção de conexões posteriores.
+
+### Limites
+
+A inspeção verificou o descritor efetivo. Testes de acesso sob outra conta local e via conexão SMB permanecem pendentes. A CLI ainda confia no caminho de pipe configurado e no token de ferramenta, sem autenticar o servidor como o shell. A fase de handshake do supervisor tem prazo próprio de três segundos. Um processo malicioso com a mesma identidade Windows pode ter acesso ao ambiente nativo, à memória ou ao banco, conforme as permissões do sistema. Após encerramento abrupto, um token antigo pode permanecer no disco e fica inválido na nova geração. Sob Unix permanecem as limitações de namespace e não houve homologação empacotada nesta rodada. A proteção de TOCTOU no filesystem e a autorização contextual antes de despacho real ficam fora deste incremento.
+
+### Verificação automatizada e executável empacotado
+
+`pnpm test` com quatro workers passou em **978 testes de 134 arquivos**. Os testes RPC também verificaram a recusa antes da publicação, o descarte pelo servidor de uma conexão aceita antes de liberar o endpoint, papéis distintos apesar de rótulos iguais, tokens vazios, incorretos e antigos, recuperação de falha na publicação e a notificação de revogação recebida pelo desktop. A suíte Rust executou **87 testes** incluindo auditoria Win32 de pipe Node e do arquivo de token, estágio abandonado e PID incompatível. Lint, typecheck e Clippy com `-D warnings` passaram.
+
+| Evidência empacotada | Valor |
+|---|---|
+| Commit de código empacotado | `0fe43e22b6b82ae2ca6bb3f093002ee2c9cc9745` |
+| NSIS | `Harness Studio_0.1.0_x64-setup-0fe43e2.exe`, 5.442.138 bytes |
+| SHA-256 do NSIS | `33C118C302B350320EBE308806B2B4AFC1B14ADAF64787CDF7FFCC3DF55778F2` |
+| SHA-256 do executável extraído | `984FB46B1D83CB3D442DD2A6F283250450C53394B623B60FC4A86A9B977C71E7` |
+| SHA-256 do core extraído | `E972C80FCEBFD1232B1F5D6EF6700708035B1D24D3DAC5CCFD579DDF35697FDC` |
+
+O WebDriver 158.0.4370.61 passou em 14 verificações sobre a carga extraída. Uma segunda instância empacotada recebeu `EADDRINUSE` e preservou o token e a resposta do core em uso. O reinício trocou a credencial de ferramenta, recusou a anterior, respondeu ao novo `core.ping` e rearmou automaticamente o watcher. A ferramenta leu o cadastro e teve a remoção recusada. O pacote também preservou CSP, tipografia, troca de tema, leitura e edição de pasta Unicode, Routing Studio, Dispatcher e Zero-Cota. As fixtures foram preparadas antes do lançamento, com banco, token, pipe, dados e perfil WebView2 isolados. As leituras de provedores permaneceram desativadas.
+
+**Estado do Gate.** O incremento do IPC está entregue para decisão do PO. A instalação existente foi preservada. A instalação limpa do NSIS, a homologação visual e os demais critérios do Gate permanecem abertos.

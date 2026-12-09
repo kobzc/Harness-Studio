@@ -7,7 +7,7 @@
 - Repositório: `C:\Users\PrgLu\Projetos\Harness Studio`.
 - Branch de estabilização `v0.1-r/stabilize`, base vigente `be790ab` e primeira correção S-01 em `ecc79aa`. A branch de planejamento `plan/neon-integrated-continuity-2026-12-09` está em `8eff168`.
 - `origin`: `https://github.com/kobzc/Harness-Studio.git`.
-- Candidato empacotado `a7b9d47b074149fa5e678dce92e03fe50e284402`. SHA-256 do NSIS `C8961BA19F3A4E91AB89450F90095B518BE5279D9CAB3B8217AA864C072D9350`.
+- Candidato empacotado `0fe43e22b6b82ae2ca6bb3f093002ee2c9cc9745`. SHA-256 do NSIS `33C118C302B350320EBE308806B2B4AFC1B14ADAF64787CDF7FFCC3DF55778F2`.
 - A instalação existente do usuário foi preservada. O candidato foi testado por extração do NSIS, não por instalação limpa.
 - Use `v0.1-r/stabilize` como base das próximas tarefas. `main` corresponde à integração histórica da M0.
 
@@ -16,14 +16,14 @@ O histórico vigente passou pela remoção de prompts operacionais. Use somente 
 ## Leitura inicial
 
 1. `AGENTS.md`; carregar somente skills relevantes ao trabalho.
-2. [Gate atualizado](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md), especialmente “S-02 — Fronteira entre WebView, shell e core”. As seções anteriores registram candidatos históricos.
+2. [Gate atualizado](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md), especialmente “Identidade e segurança do IPC local”. As seções anteriores registram candidatos históricos.
 3. [Plano v3](../plans/Harness-Studio-Plano-de-Implementacao-v3.md), requisitos/arquitetura v4, `DESIGN.md` e [ADR-0024](../adr/0024-contexto-autenticado-de-provedor.md).
 4. [Decisões consolidadas do PO](../plans/Decisoes-de-Produto-Inteligencia-e-Experiencia-2026-12-09.md), [brief de continuidade por cota](../plans/Continuidade-por-Cota-brief-2026-12-09.md), [política de armazenamento/memória/retenção e inventário original](../plans/Armazenamento-Memoria-e-Retencao-politica-2026-12-09.md).
 5. Auditoria original e revisão Sol de 2026-12-08 como evidência histórica; as correções posteriores estão no Gate e no Git.
 
 ## Entrega atual e pendências
 
-O PO aceitou tecnicamente o S-01. O S-02 foi entregue para avaliação com 976 testes JS, 84 Rust, lint, typecheck, Clippy, 12 verificações WebDriver e seletor nativo exercitado na carga extraída. `pnpm test` fixa quatro workers e o smoke de bundle usa leitores injetados. O Gate registra a revisão independente e as evidências.
+O PO aceitou tecnicamente S-01 e S-02. O incremento de IPC foi entregue para avaliação com 978 testes JS, 87 Rust, lint, typecheck, Clippy e 14 verificações WebDriver no executável extraído. A [ADR-0025](../adr/0025-identidade-e-autorizacao-do-ipc-local.md) registra o modelo de confiança e a separação do token de ferramenta. `pnpm test` fixa quatro workers e o smoke do bundle usa leitores injetados.
 
 `dispatch.options` e `dispatch.preview` locais e o Routing Studio com schema v2 estão implementados. O protótipo de autorização possui fixtures por conta/workspace/geração/alvo. Descoberta nativa confiável e revalidação no lançamento permanecem necessárias. Não existe despacho real habilitado; tabelas e contratos de sessões/handoffs não equivalem ao runtime pronto.
 
@@ -31,7 +31,7 @@ Pendências do Gate incluem instalação limpa isolada, ícones na janela/taskba
 
 Na rodada de empacotamento anterior, três amostras com 60 s de espera deram medianas de 225,41 MiB de memória privada e 497,89 MiB de working set. `first-useful-data` ficou sem amostra com leituras de provedores desativadas. Essas medições pertencem ao pacote anterior. Os detalhes estão no [relatório do Gate](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md).
 
-O S-01 cobre a revalidação de novas operações, a revogação de watchers e a retomada após a recuperação do core. O limite para operações já admitidas está na [ADR-0017](../adr/0017-contrato-de-edicao-manual.md). O S-02 restringe a WebView e exige seleção nativa para cadastrar novas raízes. Identidade e ACLs do IPC, concorrência residual do filesystem e autorização contextual efetiva permanecem abertos.
+O S-01 cobre a revalidação de novas operações, a revogação de watchers e a retomada após a recuperação do core. O limite para operações já admitidas está na [ADR-0017](../adr/0017-contrato-de-edicao-manual.md). O S-02 restringe a WebView e exige seleção nativa para cadastrar novas raízes. O incremento do IPC cobre ACLs Win32, identidade do core para o shell e autorização de ferramentas. Concorrência residual do filesystem, autenticação independente do servidor pela CLI e autorização contextual antes de despacho real permanecem fora do aceite desta rodada.
 
 ## Distribuição do próximo trabalho
 
