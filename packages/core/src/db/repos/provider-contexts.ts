@@ -45,11 +45,13 @@ function snapshot(window: QuotaWindow): QuotaSnapshotValue {
 export class ProviderContextsRepo {
   private readonly pending = new Map<ProviderId, { revision: string; startedAt: number }>();
   private readonly verifiedHere = new Map<ProviderId, string>();
+  private readonly handle: DatabaseHandle;
+  private readonly now: () => number;
 
-  constructor(
-    private readonly handle: DatabaseHandle,
-    private readonly now = Date.now,
-  ) {}
+  constructor(handle: DatabaseHandle, now = Date.now) {
+    this.handle = handle;
+    this.now = now;
+  }
 
   beginDiscovery(provider: ProviderId): Discovery {
     const key = ProviderIdSchema.parse(provider);

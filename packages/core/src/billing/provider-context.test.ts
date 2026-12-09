@@ -75,6 +75,17 @@ describe('authenticated provider evidence', () => {
       const contexts = new ProviderContextsRepo(db, () => now);
       const first = contexts.finishDiscovery(contexts.beginDiscovery('claude'), identity);
       if (!first) throw new Error('Missing first context');
+      for (const invalid of [{ effort: null }, { serviceTier: ' DEFAULT ' }]) {
+        const snapshot = evidence();
+        const untrusted = {
+          ...snapshot,
+          capabilities: snapshot.capabilities.map((item) => ({
+            ...item,
+            effectiveTarget: { ...item.effectiveTarget, ...invalid },
+          })),
+        };
+        expect(() => contexts.recordEvidence(first, untrusted as ContextEvidence)).toThrow();
+      }
       expect(contexts.recordEvidence(first, evidence())).toBe(true);
       expect(contexts.recordEvidence(first, evidence())).toBe(false);
       expect(contexts.current('claude')?.evidence.quota).toHaveLength(1);
