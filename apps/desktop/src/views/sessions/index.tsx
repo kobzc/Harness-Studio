@@ -1,13 +1,17 @@
 import { skipToken, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useT } from '../../i18n';
 import { coreCall } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
+import { openRunInDock } from '../runs/queries';
+import { RunDetails, runButton } from '../runs/RunDetails';
 import { SessionsList } from './SessionsList';
 
 export function SessionsView() {
   const { t } = useT();
   const coreReady = useUiStore((s) => s.coreStatus.state === 'ready');
   const projectId = useUiStore((s) => s.activeProjectId);
+  const [selection, setSelection] = useState<{ projectId: string; runId: string } | null>(null);
   const sessions = useQuery({
     queryKey: ['sessions', 'list', projectId],
     enabled: coreReady && projectId !== null,
@@ -22,16 +26,39 @@ export function SessionsView() {
     );
   }
   if (sessions.data !== undefined && sessions.data.length > 0) {
-    return <SessionsList sessions={sessions.data} />;
+    const selected =
+      selection?.projectId === projectId
+        ? sessions.data.find((session) => session.runId === selection.runId)
+        : undefined;
+    return (
+      <div className="space-y-2 overflow-auto">
+        <SessionsList
+          sessions={sessions.data}
+          onOpen={(runId) => {
+            if (projectId) setSelection({ projectId, runId });
+          }}
+        />
+        {projectId && selected?.runId && (
+          <div className="border-t border-line">
+            <div className="p-3 pb-0">
+              <button
+                type="button"
+                className={runButton}
+                onClick={() => {
+                  if (selected.runId)
+                    openRunInDock({ projectId, id: selected.runId, provider: selected.provider });
+                }}
+              >
+                {t('runs.openDock')}
+              </button>
+            </div>
+            <RunDetails key={selected.runId} projectId={projectId} runId={selected.runId} />
+          </div>
+        )}
+      </div>
+    );
   }
-  return (
-    <div className="space-y-2 p-4">
-      <p className="inline-flex rounded border border-line bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-muted">
-        {t('workspace.unavailable', { version: '0.2' })}
-      </p>
-      <p className="text-xs text-muted">{t('workspace.sessions.empty')}</p>
-    </div>
-  );
+  return <p className="p-4 text-xs text-muted">{t('workspace.sessions.empty')}</p>;
 }
 
 export default SessionsView;

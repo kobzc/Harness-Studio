@@ -71,6 +71,13 @@ export function useCoreBootstrap(): boolean {
       } else if (notification.method === 'policy.updated') {
         void qc.invalidateQueries({ queryKey: ['routing'] });
         void qc.invalidateQueries({ queryKey: ['dispatch', notification.params.projectId] });
+      } else if (notification.method === 'run.event' && notification.params.projectId) {
+        const { projectId } = notification.params;
+        void qc.invalidateQueries({ queryKey: ['fixture-runs', projectId] });
+        if (notification.params.type !== 'run.progress') {
+          void qc.invalidateQueries({ queryKey: ['tasks', projectId] });
+          void qc.invalidateQueries({ queryKey: ['sessions', 'list', projectId] });
+        }
       } else if (notification.method === 'projects.removed') {
         void qc.invalidateQueries({ queryKey: PROJECTS_KEY });
       } else if (notification.method === 'core.status') {
@@ -96,6 +103,10 @@ export function useCoreBootstrap(): boolean {
     if (!isCoreReady) {
       return;
     }
+    void qc.invalidateQueries({ queryKey: ['fixture-runs'] });
+    void qc.invalidateQueries({ queryKey: ['sessions'] });
+    void qc.invalidateQueries({ queryKey: ['tasks'] });
+    void qc.invalidateQueries({ queryKey: ['verify-latest'] });
     let cancelled = false;
     const generation = projectSelectionGeneration();
     const previousProject = useUiStore.getState().activeProjectId;
@@ -174,7 +185,7 @@ export function useCoreBootstrap(): boolean {
     return () => {
       cancelled = true;
     };
-  }, [isCoreReady]);
+  }, [isCoreReady, qc]);
 
   return hydrated;
 }

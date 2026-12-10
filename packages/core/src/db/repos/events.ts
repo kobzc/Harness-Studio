@@ -124,6 +124,25 @@ export class EventsRepo {
     return rows.map(mapEventRow);
   }
 
+  /** Cursor by insertion order, independent of the wall clock. A cursor belongs to one run. */
+  pageRun(projectId: string, runId: string, limit: number, after?: string) {
+    const cursor =
+      after === undefined
+        ? { seq: 0 }
+        : this.handle.db
+            .prepare(
+              'SELECT rowid AS seq FROM events WHERE project_id = ? AND run_id = ? AND event_id = ?',
+            )
+            .get(projectId, runId, after);
+    if (!cursor || typeof cursor.seq !== 'number') return null;
+    const rows = this.handle.db
+      .prepare(`SELECT * FROM events
+      WHERE project_id = ? AND run_id = ? AND rowid > ? ORDER BY rowid LIMIT ?`)
+      .all(projectId, runId, cursor.seq, limit + 1);
+    const events = rows.slice(0, limit).map(mapEventRow);
+    return { events, nextCursor: rows.length > limit ? (events.at(-1)?.eventId ?? null) : null };
+  }
+
   listByRun(runId: string): HarnessEvent[] {
     const rows = this.handle.db
       .prepare(

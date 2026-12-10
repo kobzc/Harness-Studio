@@ -21,6 +21,15 @@ import type {
 import type { QuotaWindow } from './quota.js';
 import type { RoutingPolicy } from './routing.js';
 import type { RoutingPolicyV2 } from './routing-v2.js';
+import type {
+  FixtureEventPage,
+  FixtureEventsSchema,
+  FixtureListSchema,
+  FixtureRunSchema,
+  FixtureRunSummary,
+  FixtureStartSchema,
+  FixtureStopSchema,
+} from './runs.js';
 import type { SessionSummary } from './sessions.js';
 import type { AppLocale } from './settings.js';
 
@@ -252,6 +261,11 @@ export interface RpcMethods {
     params: Record<string, never>;
     result: CapabilityRow[];
   };
+  'dispatch.runFixture': { params: z.input<typeof FixtureStartSchema>; result: FixtureRunSummary };
+  'runs.list': { params: z.input<typeof FixtureListSchema>; result: FixtureRunSummary[] };
+  'runs.get': { params: z.input<typeof FixtureRunSchema>; result: FixtureRunSummary };
+  'runs.events': { params: z.input<typeof FixtureEventsSchema>; result: FixtureEventPage };
+  'runs.stop': { params: z.input<typeof FixtureStopSchema>; result: FixtureRunSummary };
   'dispatch.options': { params: { projectId: string }; result: DispatchOption[] };
   'dispatch.preview': { params: z.input<typeof DispatchPreviewSchema>; result: DispatchPreview };
   'attestations.list': {
@@ -298,6 +312,7 @@ export interface RpcMethods {
     params: { id: string };
     result: { digest: string; commands: Array<{ run: string[]; cwd: string; envKeys: string[] }> };
   };
+  'verify.latest': { params: { projectId: string; taskId: string }; result: VerifyResult | null };
   'verify.run': {
     params: {
       projectId: string;

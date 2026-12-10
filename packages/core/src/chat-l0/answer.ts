@@ -524,6 +524,7 @@ function buildLastTaskAnswer(
   m: ChatTranslator,
 ): ChatAnswer {
   const tasks = repos.tasks.listByProject(projectId);
+  const [fixture] = tasks[0] ? repos.fixtureRuns.list(projectId, 1, tasks[0].id) : [];
   const blocks: ChatAnswerBlock[] = [];
 
   if (tasks.length === 0) {
@@ -558,6 +559,21 @@ function buildLastTaskAnswer(
     }
   }
 
+  if (fixture) {
+    blocks.push(
+      textBlock(
+        m('lastTask.fixture', {
+          provider: fixture.provider,
+          status: fixture.status,
+          version: fixture.policyVersion,
+        }),
+        'info',
+      ),
+    );
+    if (fixture.checkpoint)
+      blocks.push(textBlock(m('lastTask.checkpoint', { id: fixture.checkpoint.id }), 'info'));
+    blocks.push(linkBlock(m('lastTask.sessions'), 'sessions'));
+  }
   blocks.push(linkBlock(m('lastTask.link'), 'tasks'));
 
   return {
@@ -565,7 +581,7 @@ function buildLastTaskAnswer(
     title: m('lastTask.title'),
     blocks,
     asOf,
-    sources: ['tasks.list'],
+    sources: ['tasks.list', ...(fixture ? ['runs.list', 'handoffs'] : [])],
   };
 }
 
@@ -612,7 +628,20 @@ function buildErrorsAnswer(
   );
   const failedScripts = collectProjectScriptErrors(projectId, repos);
 
-  const errorItems: ChatListItemData[] = [];
+  const fixtureFailures = repos.events.listRecent(10, { projectId, type: 'run.failed' });
+  const errorItems: ChatListItemData[] = fixtureFailures.flatMap((event) => {
+    const run = event.runId ? repos.fixtureRuns.get(projectId, event.runId) : null;
+    return run
+      ? [
+          {
+            label: m('errors.fixture', { provider: run.provider }),
+            detail: run.error ?? run.id,
+            badge: run.id,
+            tone: 'error' as const,
+          },
+        ]
+      : [];
+  });
 
   for (const run of failedRuns.slice(0, 10)) {
     const badSteps = run.result.steps.filter(
@@ -677,6 +706,7 @@ function buildErrorsAnswer(
     blocks.push(listBlock(errorItems, m('errors.listTitle')));
   }
 
+  if (fixtureFailures.length > 0) blocks.push(linkBlock(m('lastTask.sessions'), 'sessions'));
   blocks.push(linkBlock(m('errors.link'), 'tasks'));
 
   return {
@@ -684,7 +714,11 @@ function buildErrorsAnswer(
     title: m('errors.title'),
     blocks,
     asOf,
-    sources: ['verification_runs', 'script_runs'],
+    sources: [
+      'verification_runs',
+      'script_runs',
+      ...(fixtureFailures.length > 0 ? ['events:run.failed'] : []),
+    ],
   };
 }
 

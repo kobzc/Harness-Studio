@@ -5,7 +5,13 @@ import { groupSessionsByWarmth } from './groupByWarmth';
 import { WarmthChip } from './WarmthChip';
 
 /** Sessions grouped by cache temperature. Renders nothing for an empty list (no empty headers). */
-export function SessionsList({ sessions }: { sessions: readonly SessionSummary[] }) {
+export function SessionsList({
+  sessions,
+  onOpen,
+}: {
+  sessions: readonly SessionSummary[];
+  onOpen?: (runId: string) => void;
+}) {
   const { t } = useT();
   return (
     <section aria-label={t('sessions.list.label')} className="space-y-3 p-2">
@@ -20,16 +26,31 @@ export function SessionsList({ sessions }: { sessions: readonly SessionSummary[]
               {group.sessions.map((session) => (
                 <li
                   key={session.id}
-                  className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-hover"
+                  className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-md px-2 py-1.5 text-xs hover:bg-hover"
                 >
-                  <span className="min-w-0">
+                  <span className="min-w-0 flex-1 basis-36">
                     <span className="block truncate font-medium text-fg">
-                      {formatProviderName(session.provider)} ·{' '}
+                      {formatProviderName(session.provider)}
+                    </span>
+                    <span className="block truncate font-code text-[11px] text-muted">
                       {session.effectiveModel ?? session.requestedModel}
                     </span>
                     <span className="block truncate text-[11px] text-subtle">{session.role}</span>
                   </span>
-                  <WarmthChip warmth={session.warmth} />
+                  <div className="flex max-w-full flex-wrap items-center gap-1">
+                    <WarmthChip warmth={session.warmth} />
+                    {session.runId && onOpen && (
+                      <button
+                        type="button"
+                        className="rounded px-2 py-1 text-accent hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+                        onClick={() => {
+                          if (session.runId) onOpen(session.runId);
+                        }}
+                      >
+                        {t('runs.history')}
+                      </button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>

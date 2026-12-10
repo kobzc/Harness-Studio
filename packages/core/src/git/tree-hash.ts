@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
+import { lstat, open, readFile, readlink, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   canonicalizeRepoPath,
@@ -8,6 +8,7 @@ import {
   isPathInsideRoot,
   type RunGitOptions,
   runGit,
+  sameFilesystemPath,
 } from './git.js';
 
 /** Lists all untracked non-ignored files in deterministic code-point order. */
@@ -116,4 +117,99 @@ export async function treeStateHash(
   }
 
   return hash.digest('hex');
+}
+
+/** Fixture continuity fingerprints the Git index and raw workspace bytes without diff drivers or filters. */
+export async function fixtureTreeSnapshot(
+  root: string,
+): Promise<{ headSha: string; treeStateHash: string }> {
+  const git = async (args: string[], allowNonZero = false) => {
+    const result = await runGit(root, ['-c', 'core.fsmonitor=false', ...args], { allowNonZero });
+    if (result.truncated) throw new Error('Git output exceeded the checkpoint capture limit.');
+    return result;
+  };
+  const top = await git(['rev-parse', '--show-toplevel']);
+  if (!sameFilesystemPath(root, await realpath(top.stdout.trim()))) {
+    throw new Error('Fixture continuity requires the registered Git worktree root.');
+  }
+  const readHead = async () => {
+    const head = await git(['rev-parse', '--verify', '--quiet', 'HEAD'], true);
+    if (head.code === 1) return 'UNBORN';
+    if (head.code !== 0 || !/^[a-f0-9]{40,64}$/i.test(head.stdout.trim())) {
+      throw new Error('Unable to read the current Git revision.');
+    }
+    return head.stdout.trim();
+  };
+  const readIndex = () => git(['ls-files', '--stage', '-z']);
+  const readUntracked = () => git(['ls-files', '--others', '--exclude-standard', '-z']);
+  const [headSha, idx, extra] = await Promise.all([readHead(), readIndex(), readUntracked()]);
+  const hash = createHash('sha256');
+  feedFramed(hash, 'HEAD', headSha);
+  feedFramed(hash, 'INDEX', idx.stdout);
+  feedFramed(hash, 'UNTRACKED', extra.stdout);
+  const paths = new Set(extra.stdout.split('\0').filter(Boolean));
+  for (const entry of idx.stdout.split('\0').filter(Boolean)) {
+    const tab = entry.indexOf('\t');
+    if (tab < 1) throw new Error('Invalid Git index entry.');
+    if (!entry.startsWith('160000 ')) paths.add(entry.slice(tab + 1));
+  }
+  for (const path of [...paths].sort(compareCodePoints)) {
+    if (path.includes('\uFFFD'))
+      throw new Error('A Git path could not be decoded for the checkpoint.');
+    const target = resolve(root, path);
+    if (!isPathInsideRoot(root, target)) throw new Error('A Git path escaped the project root.');
+    const parent = await realpath(resolve(target, '..')).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    });
+    if (parent !== null && !sameFilesystemPath(parent, root) && !isPathInsideRoot(root, parent)) {
+      throw new Error('A Git path parent escaped the project root.');
+    }
+    const entry = await lstat(target).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    });
+    if (entry === null) {
+      feedFramed(hash, path, 'missing');
+    } else if (entry.isSymbolicLink()) {
+      feedFramed(hash, path, `symlink:${await readlink(target)}`);
+    } else if (entry.isFile()) {
+      const resolved = await realpath(target);
+      if (!isPathInsideRoot(root, resolved))
+        throw new Error('A Git file escaped the project root.');
+      const file = await open(resolved, 'r');
+      try {
+        const before = await file.stat();
+        if (!before.isFile()) throw new Error('A Git file changed during checkpoint capture.');
+        const digest = createHash('sha256');
+        for await (const chunk of file.createReadStream({ autoClose: false })) digest.update(chunk);
+        const after = await file.stat();
+        if (
+          before.size !== after.size ||
+          before.mtimeMs !== after.mtimeMs ||
+          before.ctimeMs !== after.ctimeMs
+        ) {
+          throw new Error('A Git file changed during checkpoint capture.');
+        }
+        feedFramed(hash, path, `file:${digest.digest('hex')}`);
+      } finally {
+        await file.close();
+      }
+    } else {
+      feedFramed(hash, path, 'nonfile');
+    }
+  }
+  const [afterHead, afterIndex, afterUntracked] = await Promise.all([
+    readHead(),
+    readIndex(),
+    readUntracked(),
+  ]);
+  if (
+    afterHead !== headSha ||
+    afterIndex.stdout !== idx.stdout ||
+    afterUntracked.stdout !== extra.stdout
+  ) {
+    throw new Error('Git changed during checkpoint capture. Try again with a stable checkout.');
+  }
+  return { headSha, treeStateHash: hash.digest('hex') };
 }

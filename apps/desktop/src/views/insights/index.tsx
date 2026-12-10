@@ -3,6 +3,7 @@ import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { QuotaCard } from '../../indicators/QuotaCard';
 import { useQuota, useQuotaRefresh } from '../../indicators/useQuota';
+import { RecentRuns } from '../runs/RecentRuns';
 import { MethodologyNote } from './MethodologyNote';
 import { MetricCard } from './MetricCard';
 import { SavingsSources } from './SavingsSources';
@@ -57,6 +58,8 @@ export function InsightsView() {
           ))}
         </div>
       </section>
+
+      <RecentRuns />
 
       <section aria-labelledby="hs-insights-indicators" className="space-y-3">
         <h3

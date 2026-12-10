@@ -9,6 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useT } from '../../i18n';
+import { FixtureControls } from '../runs/FixtureControls';
 import { ReportView } from './ReportView';
 
 export interface VerifyProgressStep {
@@ -171,6 +172,8 @@ export function TaskDetail({
             {isVerifying ? t('tasks.verifying') : t('tasks.verifyRun')}
           </button>
         </div>
+
+        <FixtureControls projectId={projectId} taskId={task.id} />
 
         <VerifyProgressPanel
           verifySteps={verifySteps}

@@ -80,6 +80,23 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "routing.studio.get" => (Access::Workspace, &["projectId"]),
         "git.fileVersions" => (Access::Read, &["projectId", "path"]),
         "routing.version" => (Access::Read, &["projectId", "policyVersion"]),
+        "runs.list" => (Access::Read, &["projectId", "taskId", "limit"]),
+        "runs.get" => (Access::Read, &["projectId", "runId"]),
+        "runs.events" => (Access::Read, &["projectId", "runId", "limit", "after"]),
+        "verify.latest" => (Access::Read, &["projectId", "taskId"]),
+        "dispatch.runFixture" => (
+            Access::Workspace,
+            &[
+                "projectId",
+                "taskId",
+                "requestId",
+                "provider",
+                "target",
+                "scenario",
+                "checkpointId",
+            ],
+        ),
+        "runs.stop" => (Access::Workspace, &["projectId", "runId", "action"]),
         "dispatch.preview" => (Access::Read, &["projectId", "taskClass", "scope", "target"]),
         "routing.simulate" => (
             Access::Read,

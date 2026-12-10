@@ -19,6 +19,7 @@ import {
 } from '../git/git.js';
 import { getGitStatus } from '../git/status.js';
 import { listUntrackedFiles, treeStateHash } from '../git/tree-hash.js';
+import { runSummary } from '../runs/service.js';
 import { getProjectSpecStatus } from '../spec/status.js';
 
 const MAX_SYMBOL_FILE_BYTES = 512 * 1024;
@@ -162,10 +163,7 @@ export async function buildProjectReport(
       task = foundTask;
     }
 
-    const latestRun =
-      (options.taskId !== undefined
-        ? options.repos.verification.getLatestForProject(project.id, options.taskId)
-        : null) ?? options.repos.verification.getLatestForProject(project.id);
+    const latestRun = options.repos.verification.getLatestForProject(project.id, options.taskId);
     verification = latestRun?.result ?? null;
   } else if (options.taskId !== undefined && options.repos !== undefined) {
     const foundTask = options.repos.tasks.getById(options.taskId);
@@ -223,9 +221,41 @@ export async function buildProjectReport(
     generatedAt: options.generatedAt,
   });
 
+  const repos = options.repos;
+  const fixtureRuns =
+    resolvedProjectId !== null && repos
+      ? repos.fixtureRuns.list(resolvedProjectId, 25, options.taskId).map((run) => ({
+          ...runSummary(run),
+          verificationEvents: repos.events.listRecent(25, {
+            projectId: run.projectId,
+            runId: run.id,
+            type: 'verify.finished',
+          }),
+        }))
+      : [];
+
+  const fixtureSection =
+    fixtureRuns.length > 0
+      ? [
+          '',
+          '## Execuções recentes por fixture',
+          '',
+          '| Execução | Adaptador | Estado | Política | Checkpoint | Verify |',
+          '| --- | --- | --- | --- | --- | --- |',
+          ...fixtureRuns.map((run) => {
+            const checkpoints = [run.sourceCheckpointId, run.checkpoint?.id]
+              .filter(Boolean)
+              .join(', ');
+            const verifyEvents = run.verificationEvents.map((event) => event.eventId).join(', ');
+            return `| ${run.id} | ${run.provider} | ${run.status} | v${run.policyVersion} | ${checkpoints || '—'} | ${verifyEvents || '—'} |`;
+          }),
+          '',
+        ].join('\n')
+      : '';
+
   return {
-    markdown: built.markdown,
-    json: built.json as unknown as Record<string, unknown>,
+    markdown: built.markdown + fixtureSection,
+    json: { ...built.json, ...(fixtureRuns.length > 0 ? { fixtureRuns } : {}) },
     report: built.json,
   };
 }

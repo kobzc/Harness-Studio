@@ -5,7 +5,9 @@ import type { DatabaseHandle } from '../sqlite.js';
 import type { DbRow } from './shared.js';
 
 type CreateSession = Pick<SessionSummary, 'projectId' | 'provider' | 'requestedModel' | 'role'> &
-  Partial<Pick<SessionSummary, 'runId' | 'parentSessionId' | 'effort' | 'worktree'>>;
+  Partial<
+    Pick<SessionSummary, 'runId' | 'parentSessionId' | 'effectiveModel' | 'effort' | 'worktree'>
+  >;
 
 function projectSession(row: DbRow): SessionSummary {
   return SessionSummarySchema.parse({
@@ -38,10 +40,13 @@ function projectSession(row: DbRow): SessionSummary {
 
 /** Core-owned storage. The desktop may list sessions but cannot insert or change them. */
 export class SessionsRepo {
-  constructor(
-    private readonly handle: DatabaseHandle,
-    private readonly now: () => Date = () => new Date(),
-  ) {}
+  private readonly handle: DatabaseHandle;
+  private readonly now: () => Date;
+
+  constructor(handle: DatabaseHandle, now: () => Date = () => new Date()) {
+    this.handle = handle;
+    this.now = now;
+  }
 
   create(input: CreateSession): SessionSummary {
     const session = projectSession({
@@ -51,7 +56,7 @@ export class SessionsRepo {
       parent_session_id: input.parentSessionId ?? null,
       provider: input.provider,
       requested_model: input.requestedModel,
-      effective_model: null,
+      effective_model: input.effectiveModel ?? null,
       role: input.role,
       effort: input.effort ?? null,
       state: 'queued',
@@ -62,9 +67,9 @@ export class SessionsRepo {
     this.handle.db
       .prepare(
         `INSERT INTO sessions (
-          id, project_id, run_id, parent_session_id, provider, requested_model, role, effort,
+          id, project_id, run_id, parent_session_id, provider, requested_model, effective_model, role, effort,
           state, worktree, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         session.id,
@@ -73,6 +78,7 @@ export class SessionsRepo {
         session.parentSessionId,
         session.provider,
         session.requestedModel,
+        session.effectiveModel,
         session.role,
         session.effort,
         session.state,

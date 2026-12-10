@@ -15,7 +15,7 @@ import {
   type TaskClass,
 } from '@hs/protocol';
 import { checkCoverage } from '../billing/guard.js';
-import { authorizeReadOnlyTarget, type ProviderContext } from '../billing/provider-context.js';
+import { evaluateReadOnlyAdmission, type ProviderContext } from '../billing/provider-context.js';
 
 export interface RouteContext {
   project: Project;
@@ -100,7 +100,7 @@ function inspectTarget(
   }
   const authenticated = context.providerContexts?.[provider];
   if (authenticated && context.now !== undefined) {
-    const verdict = authorizeReadOnlyTarget(
+    const verdict = evaluateReadOnlyAdmission(
       authenticated,
       context.project,
       target,

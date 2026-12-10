@@ -17,9 +17,12 @@ const supportedFlags = new Set([
   '--native-verify',
   '--matrix',
   '--radar',
+  '--fixture-runs',
 ]);
 const nativePicker = flags.includes('--native') || flags.includes('--native-picker');
-const nativeVerify = flags.includes('--native') || flags.includes('--native-verify');
+const fixtureRunsEnabled = flags.includes('--fixture-runs');
+const nativeVerify =
+  fixtureRunsEnabled || flags.includes('--native') || flags.includes('--native-verify');
 const matrixEnabled = flags.includes('--matrix');
 const radarEnabled = flags.includes('--radar');
 if (
@@ -29,7 +32,7 @@ if (
   flags.some((flag) => !supportedFlags.has(flag))
 ) {
   throw Error(
-    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify] [--matrix] [--radar]',
+    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify] [--matrix] [--radar] [--fixture-runs]',
   );
 }
 const app = resolve(appArg);
@@ -47,6 +50,8 @@ await mkdir(fixture);
 await mkdir(gitFixture);
 await writeFile(sample, initialText);
 await writeFile(gitSample, gitText);
+if (fixtureRunsEnabled)
+  await writeFile(join(gitFixture, 'SPEC.md'), '- [x] AC-1 - Fixture execution\n');
 if (matrixEnabled) {
   await writeFile(join(gitFixture, 'detalhe.ts'), '// Segunda aba da matriz QA-02\n');
 }
@@ -96,6 +101,7 @@ const seed = await runCoreMain({
   stdout() {},
 });
 let project;
+let gitProject;
 try {
   seed.repos.settings.set('locale', 'pt-BR');
   if (radarEnabled) {
@@ -136,7 +142,7 @@ try {
       reason: 'timeout',
     });
   }
-  seed.projects.open((await seed.projects.add(gitFixture)).id);
+  gitProject = seed.projects.open((await seed.projects.add(gitFixture)).id);
   project = seed.projects.open((await seed.projects.add(fixture)).id);
 } finally {
   await seed.close();
@@ -872,14 +878,91 @@ try {
   checks.push('All four Zero-Cota prompts rendered local answers');
   await screenshot('zero-cota');
 
+  let fixtureFlow = null;
+  const desktopRpc = (method, params) =>
+    execute(
+      'return window.__TAURI_INTERNALS__.invoke("core_call", { method: arguments[0], params: arguments[1] });',
+      method,
+      params,
+    );
+  const selectValue = async (selector, value) => {
+    await eventually(`select option ${value}`, () =>
+      execute(
+        `
+      const element = document.querySelector(arguments[0]);
+      if (!element || !Array.from(element.options).some(option => option.value === arguments[1])) return false;
+      element.value = arguments[1];
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    `,
+        selector,
+        value,
+      ),
+    );
+  };
+  if (fixtureRunsEnabled) {
+    await button('Routing');
+    await button('Aplicar (0 tokens)');
+    await eventually('Git project has its own active routing policy', () =>
+      execute(
+        'return document.querySelector("[data-testid=routing-version-badge]")?.textContent === "v1";',
+      ),
+    );
+  }
   await press('\uE009', 'k');
   await clickText('Abrir Tarefas e relatórios', '[role=option]');
   const taskTitle = 'Verificar fixture local';
   await command(`/element/${await findElement('#task-title-input')}/value`, 'POST', {
     text: taskTitle,
   });
+  if (fixtureRunsEnabled) await selectValue('#task-specref-select', 'AC-1');
   await button('Criar tarefa');
   await clickText(taskTitle, 'li button span.font-medium');
+  const taskRunParams = { projectId: gitProject.id };
+  let firstFixture;
+  const newest = async () => (await desktopRpc('runs.list', { ...taskRunParams, limit: 1 }))[0];
+  const waitRun = (label, matches) =>
+    eventually(label, async () => {
+      const run = await newest();
+      return run && matches(run) ? run : null;
+    });
+  const taskAdapter = '[data-testid=task-detail] select[id$=-provider]';
+  const taskScenario = '[data-testid=task-detail] select[id$=-scenario]';
+  const waitStartEnabled = () =>
+    eventually('fixture controls are ready', () =>
+      execute(
+        'return [...document.querySelectorAll("[data-testid=run-fixture-start]")].some(el => el.getClientRects().length && !el.disabled);',
+      ),
+    );
+  const runText = (runId, expected) =>
+    eventually(expected, () =>
+      execute(
+        "return document.querySelector('[data-testid=\"dock-pane-' + arguments[0] + '\"]')?.innerText.includes(arguments[1]);",
+        runId,
+        expected,
+      ),
+    );
+  if (fixtureRunsEnabled) {
+    await waitStartEnabled();
+    await selectValue(taskAdapter, 'antigravity');
+    await button('Executar fixture');
+    firstFixture = await waitRun('initial fixture result', (run) => run.status === 'done');
+    assert.equal(firstFixture.specRef, 'AC-1');
+    assert.equal(firstFixture.policyVersion, 1);
+    assert.equal(firstFixture.provider, 'antigravity');
+    assert.equal(
+      (await desktopRpc('tasks.list', taskRunParams)).find(
+        (task) => task.id === firstFixture.taskId,
+      )?.status,
+      'done_unverified',
+    );
+    await runText(firstFixture.id, 'Resultado registrado');
+    await runText(firstFixture.id, 'Progresso registrado');
+    await screenshot('fixture-agent-dock');
+    checks.push(
+      'Created a task with Spec AC-1 and followed the Antigravity fixture through its persisted events to completion',
+    );
+  }
   if (nativeVerify) {
     await button('Executar verificação');
     handleNativeDialog('confirm-verify');
@@ -901,6 +984,174 @@ try {
   );
   checks.push('Created a task on the Git fixture and rendered its deterministic report');
   await screenshot('task-report');
+  if (fixtureRunsEnabled) {
+    await runText(firstFixture.id, 'Verify registrado');
+    assert.equal(
+      (await desktopRpc('tasks.list', taskRunParams)).find(
+        (task) => task.id === firstFixture.taskId,
+      )?.status,
+      'completed_verified',
+    );
+    const result = await desktopRpc('report.build', {
+      ...taskRunParams,
+      taskId: firstFixture.taskId,
+    });
+    assert.ok(
+      result.json.fixtureRuns.some(
+        (run) =>
+          run.id === firstFixture.id &&
+          run.verificationEvents.some(
+            (event) => event.type === 'verify.finished' && event.payload.status === 'passed',
+          ),
+      ),
+    );
+    await eventually('the report view includes fixture run references', () =>
+      execute(
+        'return document.querySelector("[data-testid=report-view]")?.innerText.includes(arguments[0]);',
+        firstFixture.id,
+      ),
+    );
+    checks.push(
+      'Verify ran via native consent and its persisted event appeared both in the Agent Dock and in the task report',
+    );
+
+    await waitStartEnabled();
+    await selectValue(taskScenario, 'extended');
+    await button('Executar fixture');
+    const pausedRun = await waitRun(
+      'second fixture has durable progress',
+      (run) => run.id !== firstFixture.id && run.progress.completed >= 2,
+    );
+    const dockButton = (runId, label) =>
+      clickText(label, `[data-testid="dock-pane-${runId}"] button`);
+    await dockButton(pausedRun.id, 'Pausar e salvar checkpoint');
+    const paused = await waitRun(
+      'manual pause with a durable checkpoint',
+      (run) => run.id === pausedRun.id && run.checkpoint?.capsule.reason === 'user_pause',
+    );
+    assert.equal(paused.checkpoint.capsule.completed, 2);
+    await runText(paused.id, 'Checkpoint salvo');
+    await screenshot('fixture-paused');
+
+    await button('Harness Studio · abrir o Dispatcher');
+    await clickText('Direto', '[role=radiogroup] label');
+    const openFixtureControls = async () => {
+      const open = await execute(
+        'return document.querySelector("[data-dispatcher-mode=direct] details")?.open;',
+      );
+      if (!open) await clickText('Execução por fixture', 'summary');
+    };
+    await openFixtureControls();
+    await selectValue('[data-dispatcher-mode=direct] details label select', firstFixture.taskId);
+    const direct = '[data-dispatcher-mode=direct] select[id$=-provider]';
+    await selectValue(direct, 'codex');
+    await selectValue('[data-dispatcher-mode=direct] select[id$=-scenario]', 'extended');
+    await waitStartEnabled();
+    await button('Continuar do checkpoint');
+    const running = await waitRun(
+      'Dispatcher started Codex from the checkpoint',
+      (run) =>
+        run.status === 'running' &&
+        run.provider === 'codex' &&
+        run.sourceCheckpointId === paused.checkpoint.id,
+    );
+    assert.equal(running.progress.completed, 2);
+
+    const oldToken = (await readFile(tokenPath, 'utf8')).trim();
+    await execute('return window.__TAURI_INTERNALS__.invoke("core_restart");');
+    await eventually(
+      'fixture core restarted',
+      async () =>
+        (await readFile(tokenPath, 'utf8')).trim() !== oldToken &&
+        (await execute(
+          'return window.__TAURI_INTERNALS__.invoke("core_status").then(status => status.state === "ready");',
+        )),
+    );
+    const recovered = await waitRun(
+      'interrupted Codex run was recovered',
+      (run) =>
+        run.id === running.id &&
+        run.stopReason === 'core_restart' &&
+        run.checkpoint?.capsule.completed === 2,
+    );
+    await runText(recovered.id, 'Recuperada após reiniciar o core');
+    await screenshot('fixture-recovered');
+
+    await openFixtureControls();
+    await selectValue('[data-dispatcher-mode=direct] details label select', firstFixture.taskId);
+    await selectValue(direct, 'claude');
+    await selectValue('[data-dispatcher-mode=direct] select[id$=-scenario]', 'success');
+    await waitStartEnabled();
+    await button('Continuar do checkpoint');
+    const continued = await waitRun(
+      'Claude finished the recovered checkpoint',
+      (run) =>
+        run.provider === 'claude' &&
+        run.sourceCheckpointId === recovered.checkpoint.id &&
+        run.status === 'done',
+    );
+    await runText(continued.id, 'Checkpoint carregado');
+    await runText(continued.id, 'Fixture continuation completed for AC-1.');
+    const sessions = await desktopRpc('sessions.list', taskRunParams);
+    assert.equal(
+      sessions.find((item) => item.id === continued.sessionId)?.parentSessionId,
+      recovered.sessionId,
+    );
+    await button('Sessões');
+    await button('Histórico da execução');
+    await eventually('session history opens independently of the Dock', () =>
+      execute(
+        'return [...document.querySelectorAll("[data-testid=fixture-run-detail]")].some(node => !node.closest("[data-pane-kind]") && node.getClientRects().length > 0);',
+      ),
+    );
+    await screenshot('fixture-session-history');
+    checks.push(
+      'Paused after progress, handed off to Codex in the Dispatcher, restarted the core mid-run, and completed the recovered checkpoint in Claude',
+    );
+
+    await clickText('Zero-Cota', '[role=radiogroup] label');
+    await button('Última tarefa');
+    await eventually('Zero-Cota reads the latest durable run', () =>
+      execute(
+        'return document.querySelector(\'[data-intent="last_task"]\')?.innerText.includes("claude");',
+      ),
+    );
+    await button('Routing');
+    await eventually('Routing Studio shows the recorded policy version', () =>
+      execute(
+        'return document.body.innerText.includes("Decisões de roteamento registradas pelas fixtures") && document.body.innerText.includes("Política de roteamento v1");',
+      ),
+    );
+    await press('\uE009', 'k');
+    await clickText('Abrir Insights', '[role=option]');
+    await eventually('Radar shows recent fixture activity under quota', () =>
+      execute('return document.body.innerText.includes("Execuções recentes por fixture");'),
+    );
+    checks.push(
+      'Zero-Cota, Routing Studio and the Radar displayed projections from the same fixture runs',
+    );
+    await assert.rejects(
+      withCoreRpc((rpc) =>
+        rpc('dispatch.runFixture', {
+          ...taskRunParams,
+          taskId: firstFixture.taskId,
+          requestId: randomUUID(),
+        }),
+      ),
+      /requires the supervised Harness Studio desktop/,
+    );
+    checks.push('The local tool credential could not start a fixture via the supervised core');
+    fixtureFlow = {
+      taskId: firstFixture.taskId,
+      initialRunId: firstFixture.id,
+      manualCheckpointId: paused.checkpoint.id,
+      interruptedRunId: recovered.id,
+      recoveredCheckpointId: recovered.checkpoint.id,
+      continuedRunId: continued.id,
+      policyVersion: continued.policyVersion,
+      specRef: continued.specRef,
+    };
+  }
 
   await button('Maximizar');
   await eventually('native window is maximized', () =>
@@ -1054,6 +1305,27 @@ try {
       gitFixtureName,
     ),
   );
+  if (fixtureFlow) {
+    await press('\uE009', 'k');
+    await clickText('Abrir Tarefas e relatórios', '[role=option]');
+    await clickText(taskTitle, 'li button span.font-medium');
+    await eventually('Verify from the fixture task is still visible after restarting the app', () =>
+      execute(
+        'return document.querySelector("[data-testid=verify-step-local_fixture]")?.innerText.includes("passou");',
+      ),
+    );
+    await button('Gerar relatório');
+    await eventually('the regenerated report includes the recovered handoff after relaunch', () =>
+      execute(
+        'return document.querySelector("[data-testid=report-view]")?.innerText.includes(arguments[0]);',
+        fixtureFlow.recoveredCheckpointId,
+      ),
+    );
+    await screenshot('fixture-report-after-relaunch');
+    checks.push(
+      'Relaunch restored persisted Verify evidence and regenerated the report with the recovered checkpoint',
+    );
+  }
   const relaunchedChildren = snapshotDirectChildren(shell.pid);
   await closeWindow().catch((error) => {
     if (shell.exitCode === null) throw error;
@@ -1071,6 +1343,9 @@ try {
     sha256: createHash('sha256')
       .update(await readFile(app))
       .digest('hex'),
+    coreSha256: createHash('sha256')
+      .update(await readFile(join(dirname(app), 'core/main.mjs')))
+      .digest('hex'),
     webviewVersion,
     evidence,
     checks,
@@ -1085,6 +1360,7 @@ try {
     nativeDialogs: { picker: nativePicker, verify: nativeVerify },
     matrix,
     syntheticQuota: radarEnabled,
+    fixtureFlow,
     providerReadsDisabled: true,
   };
   await writeFile(join(evidence, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);

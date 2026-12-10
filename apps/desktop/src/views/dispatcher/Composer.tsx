@@ -3,6 +3,7 @@ import { Lock, Send, Zap } from 'lucide-react';
 import { type FormEvent, type KeyboardEvent, useId, useState } from 'react';
 import { type MessageKey, useT } from '../../i18n';
 import type { DispatcherMode } from '../../store/layout';
+import { DispatcherFixtures } from '../runs/FixtureControls';
 import { ModeSwitch } from './ModeSwitch';
 import { ResumePicker } from './ResumePicker';
 import { TargetPicker } from './TargetPicker';
@@ -127,6 +128,7 @@ export function Composer({
           </button>
         </div>
       </form>
+      {mode === 'direct' && <DispatcherFixtures projectId={projectId} target={target} />}
 
       {!sends && (
         <p

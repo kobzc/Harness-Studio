@@ -74,6 +74,10 @@ describe('TasksView', () => {
         switch (args.method) {
           case 'tasks.list':
             return [...tasks];
+          case 'runs.list':
+            return [];
+          case 'verify.latest':
+            return null;
           case 'spec.status':
             return [...specItems];
           case 'tasks.create': {

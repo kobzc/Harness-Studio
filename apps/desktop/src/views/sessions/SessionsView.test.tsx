@@ -100,15 +100,14 @@ describe('SessionsView (sidebar)', () => {
     useUiStore.getState().reset();
   });
 
-  it('shows the honest v0.2 empty state and no group headers when sessions.list is empty', async () => {
+  it('offers the fixture entry points and omits group headers when sessions.list is empty', async () => {
     const core = installFakeCore({ handlers: { 'sessions.list': () => [] } });
     useUiStore.getState().setCoreStatus({ state: 'ready' });
     useUiStore.getState().setActiveProjectId('p1');
     renderWithQuery(<SessionsView />);
     await waitFor(() => expect(core.calls('sessions.list')).toHaveLength(1));
-    expect(screen.getByText('Indisponível nesta fase · v0.2')).toBeInTheDocument();
     expect(
-      screen.getByText(/temperatura de cache chegam junto com as sessões/i),
+      screen.getByText(/execute uma fixture em tarefas ou no dispatcher/i),
     ).toBeInTheDocument();
     expect(screen.queryAllByRole('heading', { level: 4 })).toHaveLength(0);
   });

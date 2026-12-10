@@ -209,7 +209,7 @@ export function StatusBar() {
     : project
       ? t('workspace.status.zeroQuota.ready')
       : t('workspace.status.zeroQuota.waiting');
-  const sessionsTitle = `${t('workspace.status.sessions')} · ${t('workspace.unavailable', { version: '0.2' })}`;
+  const sessionsTitle = t('workspace.status.sessions');
 
   return (
     <footer className="flex h-[26px] shrink-0 items-center gap-0.5 overflow-hidden border-t border-line bg-chrome px-1.5 text-[11px] whitespace-nowrap text-chrome-fg">

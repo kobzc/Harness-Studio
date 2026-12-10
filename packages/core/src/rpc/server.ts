@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import {
   type JsonRpcId,
@@ -11,12 +12,13 @@ import { createRepositories, type Repositories } from '../db/repos/index.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import { ProjectsService } from '../projects/service.js';
 import { RoutingService } from '../routing/service.js';
+import { FixtureRunService } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner } from '../scripts-registry/runner.js';
 import { TasksService } from '../tasks/service.js';
 import type { QuotaScheduler } from '../telemetry/quota/scheduler.js';
 import {
-  acquireTokenOwnership,
+  acquireCoreOwnership,
   CORE_PROTOCOL_VERSION,
   CoreHelloParamsSchema,
   generateAuthToken,
@@ -242,6 +244,14 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     });
 
   const quotaScheduler = options.quotaScheduler;
+  const runs = options.registry
+    ? undefined
+    : new FixtureRunService(
+        db,
+        repos,
+        (err) => reportError(err),
+        (event) => broadcast('run.event', event),
+      );
   const registry =
     options.registry ??
     createCoreMethodRegistry({
@@ -249,6 +259,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       projects,
       tasks,
       routing,
+      runs,
       scriptRegistry,
       scriptRunner,
       rawDir: paths.rawDir,
@@ -509,13 +520,17 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     reportError(err);
   });
 
-  // The pipe must be ours before any token can be published. The token lock also
-  // covers custom configurations that point different pipes at the same file.
+  // A different pipe or token path must never admit a second core for the same run history.
   let releaseToken: (() => void) | undefined;
+  let releaseDatabase: (() => void) | undefined;
   const closeListener = () => new Promise<void>((resolve) => server.close(() => resolve()));
   try {
     await listenOnPipe(server, paths.pipePath);
-    releaseToken = acquireTokenOwnership(paths.tokenPath);
+    releaseToken = acquireCoreOwnership(paths.tokenPath, 'token');
+    if (db.path !== ':memory:' && !db.path.startsWith('file::memory:')) {
+      releaseDatabase = acquireCoreOwnership(realpathSync(db.path), 'database');
+    }
+    runs?.recover();
     if (options.supervision) {
       await options.supervision.publish(paths.tokenPath);
       for (const session of clients) session.socket.destroy();
@@ -533,6 +548,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       if (releaseToken) removeTokenFileIfOwned(paths.tokenPath, token);
     } finally {
       releaseToken?.();
+      releaseDatabase?.();
       if (ownsDb) db.close();
     }
     throw err;
@@ -577,6 +593,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
         return;
       }
       closed = true;
+      runs?.close();
       unsubscribeQuota?.();
       if (options.ownsQuotaScheduler) {
         quotaScheduler?.stop();
@@ -592,6 +609,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       } finally {
         await closeListener();
         releaseToken?.();
+        releaseDatabase?.();
         if (ownsDb) {
           db.close();
         }

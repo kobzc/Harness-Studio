@@ -99,6 +99,11 @@ const en = {
   'errors.script': 'Script "{script}"',
   'errors.link': 'Open Tasks & Verification',
 
+  'lastTask.fixture': 'Latest fixture: {provider}, {status}, routing policy v{version}.',
+  'lastTask.checkpoint': 'Checkpoint {id}.',
+  'lastTask.sessions': 'Open Sessions',
+  'errors.fixture': 'Fixture failure in {provider}',
+
   'unknown.title': 'Outside Layer 0 (0 tokens)',
   'unknown.intro':
     'Chat Central Layer 0 is 100% deterministic (0 tokens, no LLM call). Pick one of the supported questions below:',
@@ -203,6 +208,11 @@ const ptBR: Record<ChatMessageKey, string> = {
   'errors.script': 'Script "{script}"',
   'errors.link': 'Abrir Tarefas & Verificação',
 
+  'lastTask.fixture': 'Última fixture: {provider}, {status}, política de roteamento v{version}.',
+  'lastTask.checkpoint': 'Checkpoint {id}.',
+  'lastTask.sessions': 'Abrir Sessões',
+  'errors.fixture': 'Falha de fixture em {provider}',
+
   'unknown.title': 'Consulta fora da Camada 0 (0 tokens)',
   'unknown.intro':
     'A Camada 0 do Chat Central é 100% determinística (0 tokens, sem chamada de LLM). Selecione uma das perguntas suportadas abaixo:',
@@ -305,6 +315,11 @@ const es: Record<ChatMessageKey, string> = {
   'errors.verificationDetail': 'Estado {status} · finalizada el {endedAt}',
   'errors.script': 'Script "{script}"',
   'errors.link': 'Abrir Tareas y Verificación',
+
+  'lastTask.fixture': 'Última fixture: {provider}, {status}, política de enrutamiento v{version}.',
+  'lastTask.checkpoint': 'Checkpoint {id}.',
+  'lastTask.sessions': 'Abrir Sesiones',
+  'errors.fixture': 'Fallo de fixture en {provider}',
 
   'unknown.title': 'Consulta fuera de la Capa 0 (0 tokens)',
   'unknown.intro':

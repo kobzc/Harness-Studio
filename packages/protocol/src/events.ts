@@ -8,6 +8,8 @@ export const EVENT_ORIGINS = [
   'trigger',
   'script',
   'user',
+  'core',
+  'adapter',
 ] as const;
 export type EventOrigin = (typeof EVENT_ORIGINS)[number];
 export const EventOriginSchema = z.enum(EVENT_ORIGINS);

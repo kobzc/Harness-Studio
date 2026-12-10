@@ -7,7 +7,7 @@ import {
 } from '@hs/protocol';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Play, Plus } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { coreCall, subscribeCoreNotification } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
@@ -29,6 +29,13 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
   const [verifySteps, setVerifySteps] = useState<VerifyProgressStep[]>([]);
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifyTaskId, setVerifyTaskId] = useState<string | null>(null);
+  const pendingVerify = useRef<{ taskId?: string } | null>(null);
+  const latestVerify = useQuery({
+    queryKey: ['verify-latest', projectId, selectedTaskId],
+    enabled: isCoreReady && selectedTaskId !== null,
+    queryFn: () => coreCall('verify.latest', { projectId, taskId: selectedTaskId ?? '' }),
+  });
 
   const tasksQuery = useQuery<Task[]>({
     queryKey: ['tasks', projectId],
@@ -51,7 +58,11 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
       if (!active || notification.method !== 'verify.progress') {
         return;
       }
-      if (notification.params.projectId !== projectId) {
+      if (
+        notification.params.projectId !== projectId ||
+        !pendingVerify.current ||
+        notification.params.taskId !== pendingVerify.current.taskId
+      ) {
         return;
       }
       const { stepId, status } = notification.params;
@@ -97,6 +108,8 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
 
   const verifyMutation = useMutation({
     mutationFn: async (taskId?: string) => {
+      pendingVerify.current = { taskId };
+      setVerifyTaskId(taskId ?? null);
       setVerifySteps([]);
       setVerifyResult(null);
       setVerifyError(null);
@@ -114,12 +127,24 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
       setVerifyError(err instanceof Error ? err.message : String(err));
       void queryClient.invalidateQueries({ queryKey: ['spec-status', projectId] });
     },
+    onSettled: () => {
+      pendingVerify.current = null;
+      void queryClient.invalidateQueries({ queryKey: ['verify-latest', projectId] });
+    },
   });
 
   const tasks = tasksQuery.data ?? [];
   const specItems = specStatusQuery.data ?? [];
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
 
+  const showingVerify = selectedTaskId === verifyTaskId;
+  const visibleVerify =
+    (showingVerify ? verifyResult : null) ??
+    (showingVerify && verifyMutation.isPending ? null : (latestVerify.data ?? null));
+  const visibleSteps =
+    showingVerify && verifySteps.length > 0
+      ? verifySteps
+      : (visibleVerify?.steps.map((step) => ({ stepId: step.id, status: step.status })) ?? []);
   const handleCreateSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (title.trim().length === 0 || createTaskMutation.isPending) {
@@ -315,18 +340,18 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
               key={selectedTask.id}
               projectId={projectId}
               task={selectedTask}
-              verifySteps={verifySteps}
+              verifySteps={visibleSteps}
               isVerifying={verifyMutation.isPending}
-              verifyResult={verifyResult}
-              verifyError={verifyError}
+              verifyResult={visibleVerify}
+              verifyError={showingVerify ? verifyError : null}
               onRunVerify={(taskId) => verifyMutation.mutate(taskId)}
             />
           ) : (
             <>
               <VerifyProgressPanel
-                verifySteps={verifySteps}
-                verifyResult={verifyResult}
-                verifyError={verifyError}
+                verifySteps={visibleSteps}
+                verifyResult={visibleVerify}
+                verifyError={showingVerify ? verifyError : null}
               />
               <ReportView key={`${projectId}:project`} projectId={projectId} />
             </>

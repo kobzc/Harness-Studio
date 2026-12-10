@@ -205,7 +205,7 @@ describe('Direto mode', () => {
     const send = sendButton(UNAVAILABLE);
     expect(send).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent(
-      'O modo Direto abre uma sessão real de agente, que chega na v0.2. Nada é enviado nesta fase.',
+      'A fixture roda localmente. Enviar a um provedor exige autorização.',
     );
     await user.keyboard('{Control>}{Enter}{/Control}');
     expect(core.calls('chat.ask')).toEqual([]);

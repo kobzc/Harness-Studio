@@ -107,12 +107,58 @@ export type ContextDecision =
         | 'tier_requires_confirmation';
     };
 
+export interface ReadOnlyAdmission {
+  projectId: string;
+  projectRoot: string;
+  accountRef: string;
+  workspaceRef: string;
+  generation: number;
+  revision: string;
+  target: DispatchTarget;
+}
+
 const sameTarget = (a: DispatchTarget, b: DispatchTarget) =>
   a.provider === b.provider &&
   a.model === b.model &&
   a.effort === b.effort &&
   a.speed === b.speed &&
   a.serviceTier === b.serviceTier;
+
+/** A core-only binding. A launcher must supply a current authenticated observation again. */
+export function evaluateReadOnlyAdmission(
+  context: ProviderContext | null,
+  project: Pick<Project, 'id' | 'rootPath' | 'allowedProviders'>,
+  target: DispatchTarget,
+  quotaFloor: number,
+  now: number,
+  expected?: ReadOnlyAdmission,
+): Exclude<ContextDecision, { allowed: true }> | { allowed: true; binding: ReadOnlyAdmission } {
+  if (!context?.accountRef || !context.workspaceRef) {
+    return { allowed: false, reason: 'coverage_unverified' };
+  }
+  const binding: ReadOnlyAdmission = {
+    projectId: project.id,
+    projectRoot: project.rootPath,
+    accountRef: context.accountRef,
+    workspaceRef: context.workspaceRef,
+    generation: context.generation,
+    revision: context.revision,
+    target: { ...target },
+  };
+  if (
+    expected &&
+    (expected.projectId !== binding.projectId ||
+      expected.projectRoot !== binding.projectRoot ||
+      expected.accountRef !== binding.accountRef ||
+      expected.workspaceRef !== binding.workspaceRef ||
+      expected.generation !== binding.generation ||
+      expected.revision !== binding.revision ||
+      !sameTarget(expected.target, target))
+  )
+    return { allowed: false, reason: 'coverage_unverified' };
+  const decision = authorizeReadOnlyTarget(context, project, target, quotaFloor, now);
+  return decision.allowed ? { allowed: true, binding } : decision;
+}
 
 /**
  * Assesses the exact read-only action with evidence from an active discovery in this core.

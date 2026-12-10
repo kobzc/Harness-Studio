@@ -67,8 +67,7 @@ describe('WorkspaceShell', () => {
     expect(await within(footer).findByText('feature/shell')).toBeInTheDocument();
     expect(within(footer).getByText('core pronto')).toBeInTheDocument();
     expect(within(footer).getByText('Zero-Cota pronto')).toBeInTheDocument();
-    // Sessions have no source in this phase: labelled, never "0".
-    expect(within(footer).getByText('sessões · v0.2')).toBeInTheDocument();
+    expect(within(footer).getByText('sessões')).toBeInTheDocument();
     expect(within(footer).queryByText(/\b0\b/)).not.toBeInTheDocument();
 
     expect(core.calls('settings.get').map((p) => p.key)).toEqual(
@@ -407,7 +406,9 @@ describe('WorkspaceShell', () => {
 
     await user.click(within(nav).getByRole('button', { name: 'Sessões' }));
     const sidebar = screen.getByRole('complementary', { name: 'Barra lateral' });
-    expect(within(sidebar).getByText('Indisponível nesta fase · v0.2')).toBeInTheDocument();
+    expect(
+      within(sidebar).getByText(/execute uma fixture em tarefas ou no dispatcher/i),
+    ).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: 'Sessões' })).toHaveAttribute(
       'aria-pressed',
       'true',

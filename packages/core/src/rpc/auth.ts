@@ -21,19 +21,19 @@ export function generateAuthToken(): string {
 }
 
 /**
- * Uses SQLite's process-level file lock for the token path, even when callers
- * choose different pipes. The empty lock database stays on disk so all processes
+ * Uses SQLite's process-level file lock for an IPC token or operational database.
+ * The empty lock database stays on disk so all processes
  * lock the same file; the OS releases the lock even after an abrupt exit.
  */
-export function acquireTokenOwnership(tokenPath: string): () => void {
-  mkdirSync(dirname(tokenPath), { recursive: true });
-  const lock = new DatabaseSync(`${tokenPath}.owner`, { timeout: 0 });
+export function acquireCoreOwnership(path: string, resource: 'token' | 'database'): () => void {
+  mkdirSync(dirname(path), { recursive: true });
+  const lock = new DatabaseSync(`${path}.owner`, { timeout: 0 });
   try {
     lock.exec('BEGIN IMMEDIATE');
   } catch (error) {
     lock.close();
     if (error instanceof Error && 'errcode' in error && error.errcode === 5) {
-      throw Object.assign(new Error('Core token already has an active owner'), {
+      throw Object.assign(new Error(`Core ${resource} already has an active owner`), {
         code: 'EADDRINUSE',
       });
     }

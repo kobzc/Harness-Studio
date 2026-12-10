@@ -6,6 +6,7 @@ import { openDatabase } from '../db/sqlite.js';
 import {
   authorizeReadOnlyTarget,
   type ContextEvidence,
+  evaluateReadOnlyAdmission,
   type ProviderIdentity,
 } from './provider-context.js';
 
@@ -156,6 +157,28 @@ describe('authenticated provider evidence', () => {
       ) => authorizeReadOnlyTarget(copy, selected, exact, 15, time);
 
       expect(decide()).toEqual({ allowed: true });
+      const admission = evaluateReadOnlyAdmission(context, project, target, 15, clock);
+      if (!admission.allowed) throw new Error('Missing exact admission binding');
+      expect(
+        evaluateReadOnlyAdmission(context, project, target, 15, clock, admission.binding).allowed,
+      ).toBe(true);
+      for (const changed of [
+        { ...context, accountRef: 'different-account' },
+        { ...context, workspaceRef: 'different-workspace' },
+        { ...context, generation: context.generation + 1 },
+        { ...context, revision: 'different-revision' },
+      ]) {
+        expect(
+          evaluateReadOnlyAdmission(changed, project, target, 15, clock, admission.binding),
+        ).toEqual({
+          allowed: false,
+          reason: 'coverage_unverified',
+        });
+      }
+      expect(
+        evaluateReadOnlyAdmission(context, project, target, 15, clock + 120_001, admission.binding)
+          .allowed,
+      ).toBe(false);
       expect(decide(context, { ...target, effort: 'max' })).toMatchObject({
         allowed: false,
         reason: 'capability_unverified',

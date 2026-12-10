@@ -2,6 +2,8 @@ import { Bot } from 'lucide-react';
 import { Fragment, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { selectVisiblePanes, useLayoutStore } from '../../store/layout';
+import { useUiStore } from '../../store/ui';
+import { RunDetails } from '../../views/runs/RunDetails';
 import { DispatcherSlot } from '../DispatcherHost';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { DockPane } from './DockPane';
@@ -10,11 +12,11 @@ import { PANE_MIN_HEIGHT, type PaneWeights, resizeWeights, weightOf } from './pa
 
 /**
  * The Agent Dock body: ordered panes with splitters, collapse, maximize and reorder, plus the
- * honest empty state while there is no session pane. Only the Dispatcher pane exists in this
- * phase; session panes arrive with real sessions (v0.2).
+ * empty state while there is no session pane.
  */
 export function AgentDock() {
   const { t } = useT();
+  const projectId = useUiStore((s) => s.activeProjectId);
   const dockPanes = useLayoutStore((s) => s.dockPanes);
   const maximizedPaneId = useLayoutStore((s) => s.maximizedPaneId);
   const [weights, setWeights] = useState<PaneWeights>({});
@@ -74,6 +76,8 @@ export function AgentDock() {
                     <ErrorBoundary>
                       {pane.kind === 'dispatcher' ? (
                         <DispatcherSlot location="dock" />
+                      ) : projectId ? (
+                        <RunDetails key={projectId} projectId={projectId} runId={pane.id} />
                       ) : (
                         <div className="grid flex-1 place-items-center p-4 text-center text-xs text-muted">
                           {t('workspace.dock.empty')}

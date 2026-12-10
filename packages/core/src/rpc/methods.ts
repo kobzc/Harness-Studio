@@ -4,6 +4,11 @@ import {
   AppLocaleSchema,
   DispatchPreviewSchema,
   DispatchProjectSchema,
+  FixtureEventsSchema,
+  FixtureListSchema,
+  FixtureRunSchema,
+  FixtureStartSchema,
+  FixtureStopSchema,
   GeminiDockOnUndockSchema,
   type GeminiDockSettings,
   GeminiDockSettingsSchema,
@@ -58,6 +63,7 @@ import {
 import { buildProjectReport, ReportBuildError } from '../report/build.js';
 import { decideRoute, listDispatchOptions } from '../routing/decision.js';
 import { RoutingService, RoutingServiceError } from '../routing/service.js';
+import { FixtureRunError, type FixtureRunService, runSummary } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
 import { getProjectSpecStatus } from '../spec/status.js';
@@ -124,6 +130,7 @@ export interface CoreMethodDeps {
   repos: Repositories;
   projects: ProjectsService;
   tasks?: TasksService;
+  runs?: FixtureRunService;
   routing?: RoutingService;
   scriptRegistry?: ScriptRegistry;
   scriptRunner?: ScriptRunner;
@@ -1011,6 +1018,15 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     },
   });
 
+  registry.register('verify.latest', {
+    paramsSchema: DispatchProjectSchema.extend({ taskId: z.string().min(1) }),
+    handler: (params) => {
+      const { projectId, taskId } = params as { projectId: string; taskId: string };
+      requireProject(projectId);
+      return deps.repos.verification.getLatestForProject(projectId, taskId)?.result ?? null;
+    },
+  });
+
   registry.register('verify.run', {
     paramsSchema: VerifyRunParamsSchema,
     handler: async (rawParams, context) => {
@@ -1056,6 +1072,10 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       }
 
       try {
+        const [latestFixture] =
+          taskId && sameFilesystemPath(project.rootPath, targetWorktree)
+            ? deps.repos.fixtureRuns.list(projectId, 1, taskId)
+            : [];
         const result = await runVerifyBundle({
           repoRoot: targetWorktree,
           expectedConfigDigest,
@@ -1072,12 +1092,22 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           deps: createCoreVerifyDeps(deps.rawDir),
         });
 
-        deps.repos.verification.insert({
-          projectId: project.id,
-          taskId: taskId ?? null,
-          worktreePath: targetWorktree,
-          result,
-        });
+        if (deps.runs) {
+          deps.runs.recordVerification(
+            projectId,
+            taskId ?? null,
+            targetWorktree,
+            result,
+            latestFixture?.status === 'done' ? runSummary(latestFixture) : undefined,
+          );
+        } else {
+          deps.repos.verification.insert({
+            projectId,
+            taskId: taskId ?? null,
+            worktreePath: targetWorktree,
+            result,
+          });
+        }
 
         return result;
       } catch (err) {
@@ -1147,6 +1177,122 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     ),
     now: Date.now(),
   });
+
+  const runs = deps.runs;
+  if (runs) {
+    const failRun = (err: unknown): never => {
+      if (err instanceof FixtureRunError) {
+        throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
+      }
+      throw err;
+    };
+    const requireRuntimeProject = (projectId: string, ctx: RpcCallContext) => {
+      if (ctx.supervised && deps.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) !== projectId) {
+        throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The project is no longer active', {
+          code: 'E_DESKTOP_NOT_AUTHORIZED',
+        });
+      }
+    };
+    registry.register('dispatch.runFixture', {
+      paramsSchema: FixtureStartSchema,
+      handler: async (raw, ctx) => {
+        const request = raw as z.output<typeof FixtureStartSchema>;
+        const project = requireProject(request.projectId);
+        const checkActive = () => requireRuntimeProject(project.id, ctx);
+        checkActive();
+        try {
+          return await runs.start(project, request, checkActive, () => {
+            const context = dispatchContext(project.id);
+            const task = deps.repos.tasks.getById(request.taskId);
+            const routeRequest = {
+              taskClass: task?.class ?? 'N1',
+              role: 'implementation',
+              access: 'read_only',
+              scope: 'localized',
+            } as const;
+            const preview = decideRoute(context, routeRequest);
+            const policyVersion =
+              deps.repos.routingPolicies.getLatest(project.id)?.policyVersion ?? 0;
+            const options = [preview.target, ...preview.alternatives];
+            const matching = options.find((option) => option?.target.provider === request.provider);
+            if (request.provider && !request.target && !matching) {
+              return {
+                route: {
+                  accepted: false,
+                  target: null,
+                  reason: 'no_route',
+                  alternatives: options.filter((item) => item !== null),
+                },
+                policyVersion,
+              };
+            }
+            return {
+              route:
+                request.target || matching
+                  ? decideRoute(context, {
+                      ...routeRequest,
+                      target: request.target ?? matching?.target,
+                    })
+                  : preview,
+              policyVersion,
+            };
+          });
+        } catch (err) {
+          failRun(err);
+        }
+      },
+    });
+    registry.register('runs.list', {
+      paramsSchema: FixtureListSchema,
+      handler: (raw) => {
+        const { projectId, limit, taskId } = raw as z.output<typeof FixtureListSchema>;
+        return deps.repos.fixtureRuns
+          .list(requireProject(projectId).id, limit, taskId)
+          .map(runSummary);
+      },
+    });
+    registry.register('runs.get', {
+      paramsSchema: FixtureRunSchema,
+      handler: (raw) => {
+        const { projectId, runId } = raw as z.output<typeof FixtureRunSchema>;
+        try {
+          return runSummary(runs.get(projectId, runId));
+        } catch (err) {
+          failRun(err);
+        }
+      },
+    });
+    registry.register('runs.events', {
+      paramsSchema: FixtureEventsSchema,
+      handler: (raw) => {
+        const { projectId, runId, limit, after } = raw as z.output<typeof FixtureEventsSchema>;
+        try {
+          runs.get(projectId, runId);
+          const page = deps.repos.events.pageRun(projectId, runId, limit, after);
+          if (!page)
+            throw new FixtureRunError(
+              'RUN_CURSOR_INVALID',
+              'The cursor does not belong to this run.',
+            );
+          return page;
+        } catch (err) {
+          failRun(err);
+        }
+      },
+    });
+    registry.register('runs.stop', {
+      paramsSchema: FixtureStopSchema,
+      handler: (raw, ctx) => {
+        const { projectId, runId, action } = raw as z.output<typeof FixtureStopSchema>;
+        requireRuntimeProject(projectId, ctx);
+        try {
+          return runs.stop(projectId, runId, action);
+        } catch (err) {
+          failRun(err);
+        }
+      },
+    });
+  }
 
   registry.register('dispatch.options', {
     paramsSchema: DispatchProjectSchema,
