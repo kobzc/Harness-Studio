@@ -80,6 +80,7 @@ export class ToolApprovals {
     worktree,
     operation,
     paths,
+    detail,
     signal,
     check,
     notify,
@@ -89,6 +90,7 @@ export class ToolApprovals {
     worktree: string;
     operation: ToolApproval['operation'];
     paths: string[];
+    detail?: string;
     signal: AbortSignal;
     check(): boolean;
     notify(card: ToolApproval, state: 'pending' | 'approved' | 'declined'): void;
@@ -102,6 +104,7 @@ export class ToolApprovals {
       runId,
       operation,
       paths: safe,
+      ...(detail ? { detail } : {}),
       expiresAt: new Date(Date.now() + 60_000).toISOString(),
     };
     return new Promise((resolve) => {

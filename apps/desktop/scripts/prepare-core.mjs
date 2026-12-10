@@ -17,3 +17,7 @@ execFileSync(process.execPath, [coreBuildScript], {
 
 mkdirSync(dirname(coreBundleDest), { recursive: true });
 copyFileSync(coreBundleSrc, coreBundleDest);
+copyFileSync(
+  resolve(repoRoot, 'packages/core/dist/status-line.mjs'),
+  resolve(dirname(coreBundleDest), 'status-line.mjs'),
+);

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { ProviderId } from '@hs/protocol';
+import type { Repositories } from '../db/repos/index.js';
 import type { DatabaseHandle } from '../db/sqlite.js';
 
 export interface CachePair {
@@ -53,8 +54,34 @@ export function calibrateWarmCache(pairs: readonly CachePair[], seed: number) {
 export interface CacheCalibration {
   provider: ProviderId;
   model: string;
+  scope: {
+    accountRef: string;
+    workspaceRef: string;
+    generation: number;
+    runtime: string;
+    version: string;
+    target: string;
+  };
   result: NonNullable<ReturnType<typeof calibrateWarmCache>>;
   pairs: Array<{ freshRunId: string; resumedRunId: string }>;
+}
+
+export function activeCacheProfiles(repos: Repositories, projectId: string): CacheCalibration[] {
+  const current = new Map<ProviderId, ReturnType<Repositories['providerContexts']['current']>>();
+  return (repos.settings.get<CacheCalibration[]>(`cache_calibration:${projectId}`) ?? []).filter(
+    (profile) => {
+      if (!profile.scope) return false; // Legacy profiles combined incompatible contexts.
+      if (!current.has(profile.provider))
+        current.set(profile.provider, repos.providerContexts.current(profile.provider));
+      const context = current.get(profile.provider);
+      return (
+        context?.mode === 'subscription' &&
+        context.accountRef === profile.scope.accountRef &&
+        context.workspaceRef === profile.scope.workspaceRef &&
+        context.generation === profile.scope.generation
+      );
+    },
+  );
 }
 
 /** Pairs use real, attributed turns with the same sanitized prompt, policy, task, target and base. */
@@ -62,16 +89,23 @@ export function calibrateProjectCache(db: DatabaseHandle, projectId: string): Ca
   const records = db.db
     .prepare(`SELECT r.id, r.provider, r.task_id, r.model_ref_json, r.policy_version,
         a.base_sha, s.effective_model, s.role, p.ended_at AS parent_ended,
+        a.account_ref, a.workspace_ref, a.context_generation, r.runtime_id, r.cli_version,
+        pa.account_ref AS parent_account, pa.workspace_ref AS parent_workspace,
+        pa.context_generation AS parent_generation,
+        pr.runtime_id AS parent_runtime, pr.cli_version AS parent_version,
+        pr.model_ref_json AS parent_target,
         st.ts AS turn_time, json_extract(st.payload_json,'$.promptDigest') AS prompt_digest,
         json_extract(st.payload_json,'$.nativeResume') AS resumed,
         json_extract(u.payload_json,'$.input') AS input, json_extract(u.payload_json,'$.cacheRead') AS hits,
         json_extract(u.payload_json,'$.cacheWrite') AS written
       FROM operational_attempts a JOIN runs r ON r.id=a.run_id
       JOIN sessions s ON s.id=a.session_id LEFT JOIN sessions p ON p.id=s.parent_session_id
+      LEFT JOIN operational_attempts pa ON pa.session_id=p.id AND pa.project_id=a.project_id AND pa.task_id=a.task_id
+      LEFT JOIN runs pr ON pr.id=pa.run_id
       JOIN events st ON st.run_id=r.id AND st.type='operation.started' AND st.origin='core'
       JOIN events u ON u.run_id=r.id AND u.type='usage.turn' AND u.origin='core'
       WHERE a.project_id=? AND r.permission_profile='read-only' AND s.role='implementation'
-      AND a.account_ref IS NOT NULL AND a.workspace_ref IS NOT NULL
+      AND a.account_ref IS NOT NULL AND a.workspace_ref IS NOT NULL AND a.context_generation IS NOT NULL
       AND s.effective_model=json_extract(u.payload_json,'$.model')
       AND json_extract(u.payload_json,'$.isSubagent')=0
       AND json_extract(st.payload_json,'$.promptDigest') IS NOT NULL
@@ -88,7 +122,15 @@ export function calibrateProjectCache(db: DatabaseHandle, projectId: string): Ca
   for (const row of records) {
     const amount = Number(row.input) + Number(row.hits) + Number(row.written);
     if (!amount || typeof row.hits !== 'number') continue;
-    const group = `${row.provider}:${row.effective_model}`;
+    const scope = {
+      accountRef: String(row.account_ref),
+      workspaceRef: String(row.workspace_ref),
+      generation: Number(row.context_generation),
+      runtime: String(row.runtime_id),
+      version: String(row.cli_version),
+      target: String(row.model_ref_json),
+    };
+    const group = JSON.stringify([row.provider, row.effective_model, scope]);
     const key = JSON.stringify([
       group,
       row.task_id,
@@ -102,7 +144,16 @@ export function calibrateProjectCache(db: DatabaseHandle, projectId: string): Ca
       const bucket = fresh.get(key) ?? [];
       bucket.push(sample);
       fresh.set(key, bucket);
-    } else if (row.resumed === 1 && row.parent_ended) {
+    } else if (
+      row.resumed === 1 &&
+      row.parent_ended &&
+      row.parent_account === row.account_ref &&
+      row.parent_workspace === row.workspace_ref &&
+      row.parent_generation === row.context_generation &&
+      row.parent_runtime === row.runtime_id &&
+      row.parent_version === row.cli_version &&
+      row.parent_target === row.model_ref_json
+    ) {
       const ageSec =
         (Date.parse(String(row.turn_time)) - Date.parse(String(row.parent_ended))) / 1000;
       if (ageSec > 0 && ageSec <= 3600) resumed.push({ ...sample, ageSec, key, group });
@@ -126,11 +177,16 @@ export function calibrateProjectCache(db: DatabaseHandle, projectId: string): Ca
     const seed = createHash('sha256').update(JSON.stringify(pairs)).digest().readUInt32LE();
     const result = calibrateWarmCache(pairs, seed);
     if (!result) return [];
-    const [provider, model] = key.split(':') as [ProviderId, string];
+    const [provider, model, scope] = JSON.parse(key) as [
+      ProviderId,
+      string,
+      CacheCalibration['scope'],
+    ];
     return [
       {
         provider,
         model,
+        scope,
         result,
         pairs: pairs.map(({ freshRunId, resumedRunId }) => ({ freshRunId, resumedRunId })),
       },

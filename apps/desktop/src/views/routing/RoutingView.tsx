@@ -161,7 +161,12 @@ function CacheCalibrationControl({ projectId }: { projectId: string }) {
     mutationFn: (enabled: boolean) => coreCall('cache.affinity', { projectId, enabled }),
     onSuccess: (result) => client.setQueryData(key, result),
   });
-  const error = status.error ?? calibration.error ?? affinity.error;
+  const threshold = useMutation({
+    mutationFn: (thresholdPercent: number) =>
+      coreCall('cache.threshold', { projectId, thresholdPercent }),
+    onSuccess: (result) => client.setQueryData(key, result),
+  });
+  const error = status.error ?? calibration.error ?? affinity.error ?? threshold.error;
   return (
     <details
       className="space-y-2 rounded-xl border border-line bg-panel/50 p-4 text-xs"
@@ -187,10 +192,33 @@ function CacheCalibrationControl({ projectId }: { projectId: string }) {
             />
             {t('cache.affinity')}
           </label>
+          {status.data && (
+            <label className="flex items-center gap-2">
+              {t('cache.threshold')}
+              <input
+                type="number"
+                min={1}
+                max={100}
+                step={1}
+                key={status.data.thresholdPercent}
+                className="w-16 rounded border border-line bg-ground px-2 py-1"
+                defaultValue={status.data.thresholdPercent}
+                disabled={threshold.isPending}
+                onBlur={(event) => {
+                  if (
+                    event.currentTarget.validity.valid &&
+                    event.currentTarget.valueAsNumber !== status.data?.thresholdPercent
+                  )
+                    threshold.mutate(event.currentTarget.valueAsNumber);
+                }}
+                required
+              />
+            </label>
+          )}
           {status.data?.profiles.length === 0 && <p className="text-muted">{t('cache.noPairs')}</p>}
           <ul className="space-y-1">
             {status.data?.profiles.map(({ provider, model, result }) => (
-              <li key={`${provider}:${model}`}>
+              <li key={`${provider}:${model}:${result.seed}`}>
                 {model} ·{' '}
                 {t('cache.interval', {
                   count: result.pairs,

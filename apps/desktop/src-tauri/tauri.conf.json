@@ -61,7 +61,8 @@
       "icons/icon.png"
     ],
     "resources": {
-      "resources/core/main.mjs": "core/main.mjs"
+      "resources/core/main.mjs": "core/main.mjs",
+      "resources/core/status-line.mjs": "core/status-line.mjs"
     },
     "windows": {
       "nsis": {

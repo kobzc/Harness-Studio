@@ -287,16 +287,37 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
   });
   const pending: Array<[string, unknown]> = [];
   const usage = new CodexTokenNormalizer({ defaultModel: target.model });
+  let contextUsedFraction: number | undefined;
   function onMessage(method: string, params: unknown) {
     if (!turnId) {
       if (pending.length < 120) pending.push([method, params]);
       return;
     }
-    if (method === 'thread/tokenUsage/updated' && !request.resumeSession) {
-      const scope = z.object({ threadId: Id, turnId: Id }).safeParse(params);
+    if (method === 'thread/tokenUsage/updated') {
+      const scope = z
+        .object({
+          threadId: Id,
+          turnId: Id,
+          tokenUsage: z
+            .object({
+              modelContextWindow: z.number().positive().nullable(),
+              last: z.object({
+                inputTokens: z.number().nonnegative(),
+                outputTokens: z.number().nonnegative(),
+              }),
+            })
+            .optional(),
+        })
+        .safeParse(params);
       if (scope.success && scope.data.threadId === sessionRef && scope.data.turnId === turnId) {
+        const info = scope.data.tokenUsage;
+        if (info?.modelContextWindow)
+          contextUsedFraction = Math.min(
+            1,
+            (info.last.inputTokens + info.last.outputTokens) / info.modelContextWindow,
+          );
         try {
-          usage.push({ method, params });
+          if (!request.resumeSession) usage.push({ method, params });
         } catch {
           /* Drift leaves usage unavailable. */
         }
@@ -346,11 +367,15 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
       const delta = usage.getTurnDelta(sessionRef, turnId);
       complete({
         status: quota ? 'waiting_quota' : turn.status === 'completed' ? 'done' : turn.status,
+        ...(typeof turn.error?.codexErrorInfo === 'string'
+          ? { failureCode: turn.error.codexErrorInfo }
+          : {}),
         sessionRef,
         effectsUnknown: active.size > 0,
         text: text || null,
         ...(turn.status === 'completed' && active.size === 0 ? { effectiveTarget: target } : {}),
         ...(delta?.verified ? { usage: [delta] } : {}),
+        ...(contextUsedFraction === undefined ? {} : { contextUsedFraction }),
       });
     }
   }

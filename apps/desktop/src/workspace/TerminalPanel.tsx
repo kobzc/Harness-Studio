@@ -1,10 +1,13 @@
 import '@xterm/xterm/css/xterm.css';
+import { PROVIDER_IDS, type ProviderId } from '@hs/protocol';
 import { invoke } from '@tauri-apps/api/core';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../i18n';
+import { formatProviderName } from '../indicators/formatQuota';
 import { isTauriRuntime } from '../lib/core';
+import { useActiveProject } from '../lib/projects';
 import { runButton } from '../views/runs/RunDetails';
 
 type TerminalOutput = { bytes: number[]; truncated: boolean; ended: boolean };
@@ -19,10 +22,13 @@ function control(token: string, action: Action) {
 
 export default function TerminalPanel({ projectId }: { projectId: string }) {
   const { t } = useT();
+  const project = useActiveProject();
   const host = useRef<HTMLElement>(null);
   const [opening, setOpening] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [provider, setProvider] = useState<ProviderId | ''>('');
+  const [statusline, setStatusline] = useState(false);
   const labels = useRef(t);
   labels.current = t;
   const mounted = useRef(false);
@@ -37,7 +43,12 @@ export default function TerminalPanel({ projectId }: { projectId: string }) {
     setOpening(true);
     setError(null);
     try {
-      const id = await invoke<string>('terminal_open', { projectId, cols: 80, rows: 24 });
+      const id = await invoke<string>('terminal_open', {
+        projectId,
+        cols: 80,
+        rows: 24,
+        ...(provider ? { provider, statusline: provider === 'claude' && statusline } : {}),
+      });
       if (mounted.current) setToken(id);
       else await control(id, { type: 'close' });
     } catch (cause) {
@@ -128,6 +139,31 @@ export default function TerminalPanel({ projectId }: { projectId: string }) {
         />
       ) : (
         <div className="flex flex-wrap items-center gap-3 px-3 py-2">
+          <select
+            aria-label={t('terminal.kind')}
+            value={provider}
+            className="rounded border border-line bg-ground px-2 py-1 text-xs"
+            disabled={opening}
+            onChange={(event) => setProvider(event.target.value as typeof provider)}
+          >
+            <option value="">{t('terminal.manualShell')}</option>
+            {PROVIDER_IDS.filter((item) => project?.allowedProviders.includes(item)).map((item) => (
+              <option key={item} value={item}>
+                {formatProviderName(item)}
+              </option>
+            ))}
+          </select>
+          {provider === 'claude' && (
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={statusline}
+                disabled={opening}
+                onChange={(event) => setStatusline(event.target.checked)}
+              />
+              {t('terminal.statusLine')}
+            </label>
+          )}
           <button
             type="button"
             className={runButton}

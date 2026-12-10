@@ -59,6 +59,7 @@ pub async fn core_call(
         }
         Access::ConfirmProviderLogin => confirm_provider_login(&state, &window, &params).await,
         Access::ConfirmTool => confirm_tool(&state, &window, params).await,
+        Access::ConfirmRewind => confirm_rewind(&state, &window, params).await,
         Access::OpenGemini => {
             window
                 .opener()
@@ -82,6 +83,64 @@ pub async fn core_call(
             Ok(result)
         }
     }
+}
+
+async fn confirm_rewind(
+    state: &AppState,
+    window: &WebviewWindow,
+    mut params: Value,
+) -> Result<Value, CoreCallError> {
+    let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+    let revision = *state.selection.revision.lock().await;
+    let preview = call_core(
+        state,
+        "workspace.rewindPlan",
+        json!({"projectId":params["projectId"],"runId":params["runId"]}),
+    )
+    .await?;
+    if !preview["digest"].is_string() || preview["digest"] != params["digest"] {
+        return Err(denied());
+    }
+    let paths = preview["paths"].as_array().ok_or_else(denied)?;
+    let list = paths
+        .iter()
+        .take(20)
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
+    let title = match locale.as_str() {
+        Some("en") => "Create a clean worktree from the approved base? The previous worktree remains available.",
+        Some("es") => "¿Crear un árbol limpio desde la base aprobada? El árbol anterior seguirá disponible.",
+        _ => "Criar uma worktree limpa a partir da base aprovada? A worktree anterior ficará disponível.",
+    };
+    let (send, receive) = oneshot::channel();
+    window
+        .dialog()
+        .message(format!(
+            "{title}\n\n{}\n{}\n\n{}\n{list}",
+            preview["previousPath"],
+            preview["baseSha"],
+            paths.len()
+        ))
+        .title("Harness Studio")
+        .parent(window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |accepted| {
+            let _ = send.send(accepted);
+        });
+    if !receive.await.unwrap_or(false) {
+        return Err(denied());
+    }
+    let selection = state.selection.current(revision).await.ok_or_else(denied)?;
+    params["nativeApproved"] = json!(true);
+    let reply = state
+        .pipe_client
+        .begin_call("workspace.rewind", params)
+        .await?;
+    drop(selection);
+    reply.wait().await.map_err(CoreCallError::from)
 }
 
 async fn confirm_tool(
@@ -111,12 +170,13 @@ async fn confirm_tool(
         window
             .dialog()
             .message(format!(
-                "{operation}\n\n{}",
+                "{operation}\n\n{}\n\n{}",
                 paths
                     .iter()
                     .map(Value::to_string)
                     .collect::<Vec<_>>()
-                    .join("\n")
+                    .join("\n"),
+                card["detail"].as_str().unwrap_or_default()
             ))
             .title("Harness Studio")
             .parent(window)
@@ -314,6 +374,8 @@ pub async fn terminal_open(
     project_id: String,
     cols: u16,
     rows: u16,
+    provider: Option<String>,
+    statusline: Option<bool>,
 ) -> Result<String, String> {
     #[cfg(windows)]
     {
@@ -332,6 +394,17 @@ pub async fn terminal_open(
         if active.as_str() != Some(&project_id) {
             return Err("The project is no longer active".into());
         }
+        let provider_name = match provider.as_deref() {
+            None => "",
+            Some("codex") => "Codex",
+            Some("claude") => "Claude Code",
+            Some("antigravity") => "Antigravity",
+            _ => return Err("Unknown interactive harness".into()),
+        };
+        let collect = statusline == Some(true);
+        if collect && provider.as_deref() != Some("claude") {
+            return Err("The status line collector requires Claude Code".into());
+        }
         let locale = call_core(&state, "settings.get", json!({"key":"locale"}))
             .await
             .map_err(|e| format!("{e:?}"))?;
@@ -340,10 +413,19 @@ pub async fn terminal_open(
             Some("es") => "¿Abrir una terminal manual? Los comandos se ejecutan con tus permisos de Windows.",
             _ => "Abrir um terminal manual? Os comandos serão executados com suas permissões do Windows.",
         };
+        let detail = match (provider.as_deref(), locale.as_str()) {
+            (None, _) => "",
+            (_, Some("en")) => "The provider CLI opens for manual use. Commands you enter may use your subscription.",
+            (_, Some("es")) => "La CLI se abre para uso manual. Los comandos que escribas pueden consumir la suscripción.",
+            (_, _) => "A CLI abrirá para uso manual. Os comandos que você inserir podem consumir a assinatura.",
+        };
         let (send, receive) = oneshot::channel();
         window
             .dialog()
-            .message(format!("{message}\n\n{}", project.root_path))
+            .message(format!(
+                "{message}\n\n{}\n{provider_name}\n{detail}",
+                project.root_path
+            ))
             .title("Harness Studio")
             .parent(&window)
             .kind(MessageDialogKind::Warning)
@@ -363,13 +445,70 @@ pub async fn terminal_open(
             .await
             .map_err(|e| format!("{e:?}"))?;
         let terminal = Arc::clone(&state.terminal);
-        tokio::task::spawn_blocking(move || terminal.start(&root, cols, rows))
+        let launch: Option<crate::terminal::Launch> = if let Some(provider) = provider {
+            let payload = call_core(&state, "terminal.begin", json!({
+                "projectId": project_id, "provider": provider, "collector": collect, "nativeApproved": true
+            })).await.map_err(|e| format!("{e:?}"))?;
+            Some(serde_json::from_value(payload).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let session = launch.as_ref().map(|entry| entry.id.clone());
+        let opened = tokio::task::spawn_blocking(move || terminal.start(&root, cols, rows, launch))
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())
+            .and_then(|result| result);
+        if let Some(id) = session {
+            if let Ok(token) = &opened {
+                if let Err(error) = call_core(
+                    &state,
+                    "terminal.started",
+                    json!({"id":id,"projectId":project_id}),
+                )
+                .await
+                {
+                    state.terminal.close();
+                    let _ = call_core(&state, "terminal.finish", json!({"id":id,"state":"failed"}))
+                        .await;
+                    return Err(format!("{error:?}"));
+                }
+                let terminal = Arc::clone(&state.terminal);
+                let pipe = Arc::clone(&state.pipe_client);
+                let token = token.clone();
+                tokio::spawn(async move {
+                    use crate::terminal::Interaction;
+                    let status = loop {
+                        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                        match terminal.interaction_state(&token) {
+                            None => break "interrupted",
+                            Some(Interaction::Exited) => break "done",
+                            Some(Interaction::Failed) => break "failed",
+                            Some(Interaction::Running) => {
+                                if collect
+                                    && pipe
+                                        .call("terminal.sample", json!({"id":id}))
+                                        .await
+                                        .is_err()
+                                {
+                                    break "interrupted";
+                                }
+                            }
+                        }
+                    };
+                    let _ = pipe
+                        .call("terminal.finish", json!({"id":id,"state":status}))
+                        .await;
+                });
+            } else {
+                let _ =
+                    call_core(&state, "terminal.finish", json!({"id":id,"state":"failed"})).await;
+            }
+        }
+        opened
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, state, project_id, cols, rows);
+        let _ = (window, state, project_id, cols, rows, provider, statusline);
         Err("The integrated terminal requires Windows".into())
     }
 }
@@ -748,6 +887,7 @@ pub async fn core_status(state: State<'_, AppState>) -> Result<CoreStatus, Strin
 /// Node.js (so installing Node no longer requires restarting the app).
 #[tauri::command]
 pub async fn core_restart(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.terminal.close();
     let mut revision = state.selection.revision.lock().await;
     *revision = revision.wrapping_add(1);
     let supervisor = Arc::clone(&state.supervisor);

@@ -203,7 +203,7 @@ export class OperationalStore {
     const row = this.db.db
       .prepare(`SELECT r.native_session_ref FROM runs r JOIN operational_attempts a ON a.run_id = r.id
       WHERE r.id = ? AND a.project_id = ? AND r.provider = ? AND r.runtime_id = ?
-      AND a.account_ref = ? AND a.workspace_ref = ? AND r.model_ref_json = ?
+      AND a.account_ref = ? AND a.workspace_ref = ? AND a.context_generation = ? AND r.model_ref_json = ?
       AND r.permission_profile = ? AND r.status IN ('interrupted', 'waiting_quota')`)
       .get(
         source.id,
@@ -212,6 +212,7 @@ export class OperationalStore {
         runtime,
         binding.accountRef,
         binding.workspaceRef,
+        binding.generation,
         JSON.stringify(binding.target),
         binding.action === 'isolated_write_session' ? 'workspace-write' : 'read-only',
       );
@@ -259,6 +260,45 @@ export class OperationalStore {
       payload,
       rawRef: null,
     });
+  }
+
+  recordFailure(attempt: OperationalAttempt, failureSignature: string) {
+    this.db.db
+      .prepare('UPDATE operational_attempts SET failure_signature=? WHERE run_id=?')
+      .run(failureSignature, attempt.id);
+    const sequence = this.db.db
+      .prepare(`SELECT a.failure_signature FROM operational_attempts a
+      JOIN runs r ON r.id=a.run_id
+      WHERE a.project_id=? AND a.task_id=? AND r.status NOT IN ('starting','running')
+      ORDER BY a.rowid DESC LIMIT 4`)
+      .all(attempt.projectId, attempt.taskId);
+    if (
+      sequence.length >= 3 &&
+      sequence.slice(0, 3).every((row) => row.failure_signature === failureSignature) &&
+      sequence[3]?.failure_signature !== failureSignature
+    )
+      return this.append(attempt, 'task.impasse', { failureSignature, occurrences: 3 });
+    return null;
+  }
+
+  hasImpasse(projectId: string, taskId: string, target: DispatchTarget) {
+    const latest = this.db.db
+      .prepare(`SELECT a.failure_signature, r.model_ref_json, r.status
+      FROM operational_attempts a JOIN runs r ON r.id=a.run_id
+      WHERE a.project_id=? AND a.task_id=? AND r.status NOT IN ('starting','running')
+      ORDER BY a.rowid DESC LIMIT 3`)
+      .all(projectId, taskId);
+    const first = latest[0];
+    return (
+      !!first?.failure_signature &&
+      latest.length === 3 &&
+      latest.every(
+        (row) =>
+          row.status !== 'interrupted' &&
+          row.failure_signature === first.failure_signature &&
+          row.model_ref_json === JSON.stringify(target),
+      )
+    );
   }
 
   recordProgress(attempt: OperationalAttempt, event: TurnEvent) {

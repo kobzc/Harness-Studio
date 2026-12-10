@@ -1118,9 +1118,31 @@ try {
     assert.deepEqual(await desktopRpc('orchestrator.requests', taskRunParams), []);
     assert.deepEqual(await desktopRpc('cache.calibrate', taskRunParams), {
       enabled: false,
+      thresholdPercent: 70,
       profiles: [],
     });
     await assert.rejects(desktopRpc('cache.affinity', { ...taskRunParams, enabled: true }));
+    assert.equal(
+      (await desktopRpc('cache.threshold', { ...taskRunParams, thresholdPercent: 80 }))
+        .thresholdPercent,
+      80,
+    );
+    await assert.rejects(
+      desktopRpc('terminal.begin', {
+        ...taskRunParams,
+        provider: 'claude',
+        collector: true,
+        nativeApproved: true,
+      }),
+    );
+    await assert.rejects(
+      desktopRpc('workspace.rewind', {
+        ...taskRunParams,
+        runId: randomUUID(),
+        digest: 'a'.repeat(64),
+        nativeApproved: true,
+      }),
+    );
     assert.equal((await desktopRpc('desktop.geminiStatus', {})).docked, false);
     await desktopRpc('settings.set', { key: 'capture_shortcut', value: true });
     assert.equal((await desktopRpc('desktop.captureShortcut', {})).registered, true);

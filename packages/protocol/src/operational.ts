@@ -120,7 +120,8 @@ export const OperationalCapsuleSchema = z.strictObject({
 export type OperationalCapsule = z.infer<typeof OperationalCapsuleSchema>;
 
 export const DelegationRequestSchema = z.strictObject({
-  role: z.enum(['planning', 'analysis', 'research', 'tests', 'review']),
+  role: RoutingRoleSchema,
+  access: z.enum(['read_only', 'isolated_write']).default('read_only'),
   target: DispatchTargetSchema,
   prompt: z.string().trim().min(1).max(2800),
 });
@@ -141,5 +142,22 @@ export interface ToolApproval {
   runId: string;
   operation: 'read_file' | 'isolated_patch';
   paths: string[];
+  detail?: string;
   expiresAt: string;
+}
+
+export const RewindApplySchema = OperationalRunSchema.extend({
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export interface RewindPlan {
+  digest: string;
+  previousPath: string;
+  previousHead: string;
+  baseSha: string;
+  previousHash: string;
+  paths: string[];
+}
+export interface RewindRecord extends RewindPlan {
+  replacementPath: string;
+  checkpointId: string;
 }

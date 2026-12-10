@@ -14,6 +14,7 @@ pub enum Access<'a> {
     ConfirmContinuation { project_id: &'a str },
     ConfirmProviderLogin,
     ConfirmTool,
+    ConfirmRewind,
     OpenGemini,
     DockGemini,
     UndockGemini,
@@ -144,6 +145,7 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "cache.status" => (Access::Read, &["projectId"]),
         "cache.calibrate" => (Access::Workspace, &["projectId"]),
         "cache.affinity" => (Access::Workspace, &["projectId", "enabled"]),
+        "cache.threshold" => (Access::Workspace, &["projectId", "thresholdPercent"]),
         "catalog.usePrices" => (Access::Workspace, &["version"]),
         "catalog.refresh" => (Access::Workspace, &["projectId"]),
         "catalog.preference" => (Access::Workspace, &["automatic"]),
@@ -169,6 +171,8 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "workspace.draft" => (Access::Workspace, &["projectId", "taskId"]),
         "workspace.adoptRun" => (Access::Workspace, &["projectId", "runId"]),
         "workspace.review" => (Access::Read, &["projectId", "draftId"]),
+        "workspace.rewindPlan" | "workspace.rewinds" => (Access::Read, &["projectId", "runId"]),
+        "workspace.rewind" => (Access::ConfirmRewind, &["projectId", "runId", "digest"]),
         "workspace.publish" => (
             Access::ConfirmWorkspace {
                 project_id: params

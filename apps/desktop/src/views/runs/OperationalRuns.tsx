@@ -263,6 +263,7 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
         </p>
       )}
       <QuotaContinuation run={row} />
+      {row.access === 'isolated_write' && <AssistedRewind run={row} />}
       <ApprovalCards projectId={projectId} runId={runId} active={row.status === 'running'} />
       <DeliveryRating key={row.id} run={row} />
       {row.access === 'isolated_write' && row.status === 'done' && (
@@ -319,6 +320,88 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
   );
 }
 
+function AssistedRewind({ run }: { run: OperationalAttempt }) {
+  const { t } = useT();
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const key = [...runKey(run.projectId), 'rewinds', run.id];
+  const source = { projectId: run.projectId, runId: run.id };
+  const history = useQuery({
+    queryKey: key,
+    enabled: open,
+    queryFn: () => coreCall('workspace.rewinds', source),
+  });
+  const inspect = useMutation({ mutationFn: () => coreCall('workspace.rewindPlan', source) });
+  const apply = useMutation({
+    mutationFn: (digest: string) => coreCall('workspace.rewind', { ...source, digest }),
+    onSuccess: () => {
+      inspect.reset();
+      void client.invalidateQueries({ queryKey: runKey(run.projectId) });
+    },
+  });
+  const allowed =
+    !run.queue &&
+    !run.continuedByRunId &&
+    ['failed', 'interrupted', 'reconciliation_required'].includes(run.status);
+  if (!allowed && run.status !== 'done') return null;
+  const error = inspect.error ?? apply.error ?? history.error;
+  return (
+    <details
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="rounded border border-line p-2"
+    >
+      <summary className="cursor-pointer font-medium">{t('rewind.title')}</summary>
+      {open && (
+        <div className="mt-2 space-y-2">
+          {allowed && (
+            <button
+              type="button"
+              className={runButton}
+              disabled={inspect.isPending || apply.isPending}
+              onClick={() => inspect.mutate()}
+            >
+              {t('rewind.preview')}
+            </button>
+          )}
+          {inspect.data && (
+            <div className="space-y-2">
+              <p className="text-muted">{t('rewind.preserve')}</p>
+              <code>{inspect.data.baseSha}</code>
+              <ul className="max-h-36 overflow-auto">
+                {inspect.data.paths.map((path) => (
+                  <li key={path}>
+                    <code>{path}</code>
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className={runButton}
+                disabled={apply.isPending}
+                onClick={() => {
+                  if (inspect.data) apply.mutate(inspect.data.digest);
+                }}
+              >
+                {t('rewind.confirm')}
+              </button>
+            </div>
+          )}
+          {history.data?.map((item) => (
+            <p key={item.checkpointId} className="break-all text-muted">
+              {t('rewind.previous')} <code>{item.previousPath}</code>
+            </p>
+          ))}
+          {error && (
+            <p role="alert" className="text-crit">
+              {coreErrorInfo(error).message}
+            </p>
+          )}
+        </div>
+      )}
+    </details>
+  );
+}
+
 function ApprovalCards({
   projectId,
   runId,
@@ -351,6 +434,11 @@ function ApprovalCards({
             {t(card.operation === 'read_file' ? 'bridge.readFile' : 'bridge.patch')}
           </p>
           <p className="whitespace-pre-line font-code">{card.paths.join('\n')}</p>
+          {card.detail && (
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-code">
+              {card.detail}
+            </pre>
+          )}
           <div className="flex gap-2">
             <button
               type="button"

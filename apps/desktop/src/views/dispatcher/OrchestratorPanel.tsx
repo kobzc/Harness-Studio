@@ -163,8 +163,12 @@ function DelegationPlan({ projectId, ready }: { projectId: string; ready: boolea
       {tickets.data.map((ticket) => (
         <li key={ticket.id} className="space-y-2 rounded border border-line bg-ground p-2">
           <p className="font-medium">
-            {t(`next.delegate.${ticket.role}`)} · {formatProviderName(ticket.target.provider)} ·{' '}
-            {ticket.target.model}
+            {t(
+              ticket.role === 'implementation'
+                ? 'next.isolatedWrite'
+                : `next.delegate.${ticket.role}`,
+            )}{' '}
+            · {formatProviderName(ticket.target.provider)} · {ticket.target.model}
           </p>
           <p className="whitespace-pre-wrap break-words">{ticket.prompt}</p>
           <p className="text-muted">{t(`bridge.state.${ticket.state}`)}</p>

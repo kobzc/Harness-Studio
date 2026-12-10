@@ -355,6 +355,9 @@ importers:
       '@hs/scripts':
         specifier: workspace:*
         version: link:../scripts
+      parse5:
+        specifier: ^8.1.1
+        version: 8.1.1
       ulid:
         specifier: ^3.0.2
         version: 3.0.2

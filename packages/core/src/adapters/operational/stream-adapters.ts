@@ -21,10 +21,40 @@ const ClaudeResult = z.object({
   type: z.literal('result'),
   session_id: z.string().max(256),
   is_error: z.boolean(),
+  subtype: z.string().max(80).optional(),
   result: z.string().optional(),
   model_usage_since_last_result: z.record(z.string(), z.unknown()).optional(),
 });
 type Resolved = Awaited<ReturnType<typeof resolveProviderCommand>>;
+export function claudeToolArgs(request: Pick<TurnRequest, 'access' | 'bridgeUrl'>): string[] {
+  const writes = request.access === 'isolated_write';
+  if (writes && !request.bridgeUrl)
+    throw new Error('Claude write approval transport is unavailable.');
+  const bridge = request.bridgeUrl
+    ? [
+        '--mcp-config',
+        JSON.stringify({ mcpServers: { hs: { type: 'http', url: request.bridgeUrl } } }),
+      ]
+    : [];
+  return [
+    '--permission-mode',
+    writes ? 'default' : 'plan',
+    '--restricted',
+    '--strict-mcp-config',
+    '--tools',
+    writes ? 'Read,Grep,Glob,Edit,Write' : 'Read,Grep,Glob',
+    ...bridge,
+    ...(writes
+      ? [
+          '--settings',
+          JSON.stringify({ permissions: { ask: ['Edit', 'Write'] } }),
+          '--permission-prompt-tool',
+          'mcp__hs__permission_prompt',
+        ]
+      : []),
+  ];
+}
+
 async function runClaude(
   resolved: Resolved,
   cliVersion: string,
@@ -45,12 +75,7 @@ async function runClaude(
     '--output-format',
     'stream-json',
     '--verbose',
-    '--permission-mode',
-    'plan',
-    '--restricted',
-    '--tools',
-    'Read,Grep,Glob',
-    '--strict-mcp-config',
+    ...claudeToolArgs(request),
     '--model',
     target.model,
     '--effort',
@@ -108,6 +133,12 @@ async function runClaude(
           !matched ||
           Boolean(request.resumeSession && request.resumeSession !== result.session_id),
         usage: counters,
+        ...(!matched
+          ? { failureCode: 'effective_model_mismatch' }
+          : result.subtype
+            ? { failureCode: result.subtype }
+            : {}),
+        ...(!result.is_error && matched ? { effectiveTarget: target } : {}),
       };
       return true;
     },

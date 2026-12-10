@@ -33,12 +33,36 @@ export function SessionsList({
                       {formatProviderName(session.provider)}
                     </span>
                     <span className="block truncate font-code text-[11px] text-muted">
-                      {session.effectiveModel ?? session.requestedModel}
+                      {session.effectiveModel ??
+                        (session.role === 'interactive'
+                          ? t('terminal.interactive')
+                          : session.requestedModel)}
                     </span>
-                    <span className="block truncate text-[11px] text-subtle">{session.role}</span>
+                    <span className="block truncate text-[11px] text-subtle">
+                      {session.role === 'interactive'
+                        ? t(
+                            session.state === 'running'
+                              ? 'ops.status.running'
+                              : session.state === 'done'
+                                ? 'ops.status.done'
+                                : session.state === 'failed'
+                                  ? 'ops.status.failed'
+                                  : session.state === 'interrupted'
+                                    ? 'ops.status.interrupted'
+                                    : 'ops.status.starting',
+                          )
+                        : session.role}
+                    </span>
                   </span>
                   <div className="flex max-w-full flex-wrap items-center gap-1">
                     <WarmthChip warmth={session.warmth} />
+                    {session.warmth.contextUsedFraction != null && (
+                      <span className="px-1 text-muted">
+                        {t('sessions.contextUsed', {
+                          percent: Math.round(session.warmth.contextUsedFraction * 100),
+                        })}
+                      </span>
+                    )}
                     {session.runId && onOpen && (
                       <button
                         type="button"

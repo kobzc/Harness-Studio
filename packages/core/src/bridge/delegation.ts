@@ -10,6 +10,7 @@ import type { DbRow } from '../db/repos/shared.js';
 import { redact } from '../raw/redact.js';
 import { OperationError } from '../runs/errors.js';
 import type { OperationalStore } from '../runs/operational-store.js';
+import { activeCacheProfiles } from '../sessions/warm-cache.js';
 import type { BridgeTool } from './mcp.js';
 
 function decode(row: DbRow): DelegationRequest {
@@ -27,6 +28,11 @@ function decode(row: DbRow): DelegationRequest {
 
 const limit = 30;
 const noArgs = z.strictObject({});
+const reviewInput = z.strictObject({
+  verdict: z.enum(['pass', 'changes_requested', 'inconclusive']),
+  summary: z.string().trim().min(1).max(2000),
+});
+const scriptInput = z.strictObject({ id: z.literal('git.diff-summary') });
 
 export class DelegationQueue {
   private readonly automatic = new Map<string, number>();
@@ -78,6 +84,7 @@ export class DelegationQueue {
     return this.list(projectId).find(
       (ticket) =>
         ticket.state === 'pending' &&
+        ticket.access === 'read_only' &&
         ticket.mode === 'semi_autonomous' &&
         this.automatic.has(ticket.parentRunId) &&
         this.store.get(projectId, ticket.parentRunId)?.status === 'done',
@@ -93,6 +100,7 @@ export class DelegationQueue {
     providers,
     check,
     notify,
+    runScript,
   }: {
     parent: OperationalAttempt;
     mode: DelegationRequest['mode'];
@@ -100,8 +108,13 @@ export class DelegationQueue {
     budget: number;
     isCurrent(): boolean;
     providers: readonly ProviderId[];
-    check(target: DelegationRequest['target'], role: DelegationRequest['role']): void;
+    check(
+      target: DelegationRequest['target'],
+      role: DelegationRequest['role'],
+      access: DelegationRequest['access'],
+    ): void;
     notify(type: string, payload: Record<string, unknown>): void;
+    runScript?: () => Promise<unknown>;
   }): BridgeTool[] {
     if (mode === 'semi_autonomous') this.automatic.set(parent.id, Date.now() + 10 * 60_000);
     const admit = () => {
@@ -116,7 +129,10 @@ export class DelegationQueue {
         call: (raw) => {
           noArgs.parse(raw);
           admit();
-          const sessions = this.store.repos.sessions.list(parent.projectId);
+          const sessions = this.store.repos.sessions.list(
+            parent.projectId,
+            activeCacheProfiles(this.store.repos, parent.projectId),
+          );
           return providers.map((provider) => ({
             provider,
             quota: this.store.repos.quota.listLatestWindows(provider),
@@ -128,6 +144,20 @@ export class DelegationQueue {
           }));
         },
       },
+      ...(runScript
+        ? [
+            {
+              name: 'hs_run_script',
+              description: 'Run the local read-only Git diff summary on this isolated worktree.',
+              inputSchema: z.toJSONSchema(scriptInput),
+              call: (raw: unknown) => {
+                admit();
+                scriptInput.parse(raw);
+                return runScript();
+              },
+            },
+          ]
+        : []),
       {
         name: 'hs_handoff_read',
         description: 'Read the sanitized checkpoint evidence for this task.',
@@ -160,15 +190,26 @@ export class DelegationQueue {
       {
         name: 'hs_delegate_peer',
         description:
-          'Queue a scoped read-only peer turn. The desktop enforces its route, budget and approval.',
+          'Queue a scoped peer turn. Isolated implementation writes require individual approval.',
         inputSchema: z.toJSONSchema(DelegationRequestSchema),
         call: (raw) => {
           admit();
           const input = DelegationRequestSchema.parse(raw);
           if (input.target.speed !== 'standard' || input.target.serviceTier !== 'standard')
             throw new Error('Only standard coverage is allowed.');
-          check(input.target, input.role);
+          if ((input.role === 'implementation') !== (input.access === 'isolated_write'))
+            throw new Error(
+              'An implementation delegation requires separate isolated write approval.',
+            );
+          check(input.target, input.role, input.access);
+          const sanitized = JSON.stringify({ ...input, prompt: redact(input.prompt) });
           const id = this.store.db.transaction(() => {
+            const duplicate = this.store.db.db
+              .prepare(
+                "SELECT 1 FROM delegation_requests WHERE parent_run_id=? AND input_json=? AND state IN ('pending','claimed','started','blocked')",
+              )
+              .get(parent.id, sanitized);
+            if (duplicate) throw new Error('This delegation is already recorded.');
             const counts = this.store.db.db
               .prepare(
                 "SELECT count(*) AS n FROM delegation_requests WHERE task_id=? AND project_id=? AND state IN ('pending', 'claimed', 'started', 'blocked')",
@@ -186,7 +227,7 @@ export class DelegationQueue {
                 parent.id,
                 parent.projectId,
                 parent.taskId,
-                JSON.stringify({ ...input, prompt: redact(input.prompt) }),
+                sanitized,
                 mode,
                 policyVersion,
                 new Date().toISOString(),
@@ -197,11 +238,36 @@ export class DelegationQueue {
             id,
             role: input.role,
             provider: input.target.provider,
+            access: input.access,
             mode,
           });
           return { id, state: 'pending' };
         },
       },
     ];
+  }
+
+  reviewTool(
+    parent: OperationalAttempt,
+    isCurrent: () => boolean,
+    notify: (type: string, payload: Record<string, unknown>) => void,
+  ): BridgeTool {
+    let submitted = false;
+    return {
+      name: 'hs_submit_review',
+      description: 'Record one independent review of this task. This is evidence for the desktop.',
+      inputSchema: z.toJSONSchema(reviewInput),
+      call: (raw) => {
+        const review = reviewInput.parse(raw);
+        if (submitted || !isCurrent() || parent.role !== 'review' || parent.access !== 'read_only')
+          throw new Error('Independent review is unavailable.');
+        notify('operation.review_submitted', {
+          verdict: review.verdict,
+          summary: redact(review.summary),
+        });
+        submitted = true;
+        return { recorded: true };
+      },
+    };
   }
 }

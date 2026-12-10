@@ -7,6 +7,7 @@ import { MIGRATION_006_SQL } from './migrations/006_operational_attempts.js';
 import { MIGRATION_007_SQL } from './migrations/007_project_context.js';
 import { MIGRATION_008_SQL } from './migrations/008_governed_automation.js';
 import { MIGRATION_009_SQL } from './migrations/009_backlog.js';
+import { MIGRATION_010_SQL } from './migrations/010_continuity.js';
 import type { DatabaseHandle } from './sqlite.js';
 
 export {
@@ -19,6 +20,7 @@ export {
   MIGRATION_007_SQL,
   MIGRATION_008_SQL,
   MIGRATION_009_SQL,
+  MIGRATION_010_SQL,
 };
 
 export interface Migration {
@@ -54,6 +56,7 @@ export const CORE_MIGRATIONS: readonly Migration[] = [
   { version: 7, name: '007_project_context', sql: MIGRATION_007_SQL },
   { version: 8, name: '008_governed_automation', sql: MIGRATION_008_SQL },
   { version: 9, name: '009_backlog', sql: MIGRATION_009_SQL },
+  { version: 10, name: '010_continuity', sql: MIGRATION_010_SQL },
 ];
 
 function hasSchemaMigrationsTable(handle: DatabaseHandle): boolean {

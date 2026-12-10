@@ -17,6 +17,7 @@ export function SessionsView() {
   const sessions = useQuery({
     queryKey: ['sessions', 'list', projectId],
     enabled: coreReady && projectId !== null,
+    refetchInterval: coreReady && projectId !== null ? 3000 : false,
     queryFn: projectId === null ? skipToken : () => coreCall('sessions.list', { projectId }),
   });
 

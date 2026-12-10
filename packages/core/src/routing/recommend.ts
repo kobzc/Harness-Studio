@@ -66,6 +66,7 @@ export function recommend(
   connections: ProviderConnection[],
   signals?: (target: DispatchTarget) => PersonalSignals,
   affinity?: (target: DispatchTarget) => boolean,
+  publicBenchmark?: (target: DispatchTarget) => RecommendedTarget['benchmark'] | undefined,
 ): Recommendation {
   const asOf = new Date(context.now ?? Date.now()).toISOString();
   const preview = decideRoute(context, request);
@@ -99,10 +100,9 @@ export function recommend(
             : 100 - window.usedPct,
       )
       .filter((value): value is number => value !== null);
-    const bench =
-      request.nature === 'investigation' || request.nature === 'cross_module'
-        ? terminalBench.get(`${provider}:${model}`)
-        : undefined;
+    const usesBenchmark = request.nature === 'investigation' || request.nature === 'cross_module';
+    const bench = usesBenchmark ? terminalBench.get(`${provider}:${model}`) : undefined;
+    const observed = usesBenchmark ? publicBenchmark?.(option.target) : undefined;
     const tokenEstimate =
       request.inputTokens &&
       request.outputTokens &&
@@ -134,15 +134,17 @@ export function recommend(
           .flatMap((window) => window.resetsAt ?? [])
           .sort()
           .at(-1) ?? null,
-      benchmark: bench
-        ? {
-            ...bench,
-            source: benchmarkSource,
-            capturedOn: '2026-12-10',
-            metric: 'Terminal-Bench 4.1',
-            sameEffort: effort === bench.effort,
-          }
-        : null,
+      benchmark:
+        observed ??
+        (bench
+          ? {
+              ...bench,
+              source: benchmarkSource,
+              capturedOn: '2026-12-10',
+              metric: 'Terminal-Bench 4.1',
+              sameEffort: effort === bench.effort,
+            }
+          : null),
       apiCost:
         input &&
         output &&

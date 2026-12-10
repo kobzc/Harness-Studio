@@ -40,6 +40,7 @@ import type {
 import type {
   CacheAffinitySchema,
   CacheProfileStatus,
+  CacheThresholdSchema,
   CatalogPreferenceSchema,
   CatalogStatus,
   DeliveryFeedback,
@@ -67,6 +68,9 @@ import type {
   OperationalRunSchema,
   ProviderConnection,
   ProviderProbeSchema,
+  RewindApplySchema,
+  RewindPlan,
+  RewindRecord,
   ToolApproval,
   ToolApprovalKeySchema,
 } from './operational.js';
@@ -339,6 +343,7 @@ export interface RpcMethods {
   'cache.status': { params: { projectId: string }; result: CacheProfileStatus };
   'cache.calibrate': { params: { projectId: string }; result: CacheProfileStatus };
   'cache.affinity': { params: z.input<typeof CacheAffinitySchema>; result: CacheProfileStatus };
+  'cache.threshold': { params: z.input<typeof CacheThresholdSchema>; result: CacheProfileStatus };
   'operations.autoGrant': {
     params: z.input<typeof QuotaConsentSchema>;
     result: { expiresAt: string };
@@ -367,6 +372,12 @@ export interface RpcMethods {
   };
   'workspace.draft': { params: z.input<typeof WriteDraftSchema>; result: WriteDraft };
   'workspace.adoptRun': { params: z.input<typeof OperationalRunSchema>; result: WriteDraft };
+  'workspace.rewindPlan': { params: z.input<typeof OperationalRunSchema>; result: RewindPlan };
+  'workspace.rewind': { params: z.input<typeof RewindApplySchema>; result: RewindRecord };
+  'workspace.rewinds': {
+    params: z.input<typeof OperationalRunSchema>;
+    result: Array<{ previousPath: string; checkpointId: string; createdAt: string }>;
+  };
   'workspace.review': { params: z.input<typeof WriteReviewSchema>; result: WriteReview };
   'workspace.publish': { params: z.input<typeof WritePublishSchema>; result: WriteReview };
   'providers.connections': { params: Record<string, never>; result: ProviderConnection[] };

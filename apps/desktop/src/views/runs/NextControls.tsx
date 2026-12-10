@@ -193,6 +193,16 @@ export function CatalogSettings({ projectId }: { projectId: string | null }) {
                   {new Date(catalog.data.prices.lastCheck.at).toLocaleString()}
                 </p>
               )}
+              {catalog.data.prices.publicCheck && (
+                <ul className="text-muted">
+                  {catalog.data.prices.publicCheck.sources.map(({ url, status }) => (
+                    <li key={url} title={url}>
+                      {new URL(url).hostname} ·{' '}
+                      {t(status === 'verified' ? 'tasks.spec.done_verified' : 'quota.unavailable')}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           {projectId && scope.data && (

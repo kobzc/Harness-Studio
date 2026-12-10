@@ -35,8 +35,12 @@ export const PriceVersionSchema = z.strictObject({
   version: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/i),
 });
 export const CacheAffinitySchema = DispatchProjectSchema.extend({ enabled: z.boolean() });
+export const CacheThresholdSchema = DispatchProjectSchema.extend({
+  thresholdPercent: z.number().int().min(1).max(100),
+});
 export interface CacheProfileStatus {
   enabled: boolean;
+  thresholdPercent: number;
   profiles: Array<{
     provider: string;
     model: string;
@@ -60,6 +64,10 @@ export interface CatalogStatus {
     lastCheck: {
       at: string;
       status: 'updated' | 'no_change' | 'failed_network' | 'failed_validation' | 'offline';
+    } | null;
+    publicCheck?: {
+      at: string;
+      sources: Array<{ url: string; status: 'verified' | 'unavailable' }>;
     } | null;
   };
   snapshots: Array<{

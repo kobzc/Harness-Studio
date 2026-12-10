@@ -21,6 +21,7 @@ import {
   type NativeObservation,
   type OperationalAdapter,
   type ProviderTransport,
+  type TurnRequest,
   type TurnResult,
   unchecked,
 } from '../adapters/operational/contracts.js';
@@ -28,8 +29,9 @@ import { runOfficialLogin } from '../adapters/operational/process.js';
 import { antigravityAdapter, claudeAdapter } from '../adapters/operational/stream-adapters.js';
 import { evaluateReadOnlyAdmission, type ReadOnlyAdmission } from '../billing/provider-context.js';
 import { ToolApprovals } from '../bridge/approvals.js';
+import { claudePermissionTool } from '../bridge/claude-permissions.js';
 import { DelegationQueue } from '../bridge/delegation.js';
-import { openMcpBridge } from '../bridge/mcp.js';
+import { type BridgeTool, openMcpBridge } from '../bridge/mcp.js';
 import type { ProviderContextsRepo } from '../db/repos/provider-contexts.js';
 import { runGit, sameFilesystemPath } from '../git/git.js';
 import { createIsolatedWorktree } from '../git/isolated-worktree.js';
@@ -40,6 +42,7 @@ import { redact } from '../raw/redact.js';
 import { checkpointContext, continuationPlan } from './continuation.js';
 import { OperationError } from './errors.js';
 import type { OperationalStore } from './operational-store.js';
+import { AssistedRewind } from './rewind.js';
 import { publishWriteReview, writeReview } from './write-review.js';
 
 export { OperationError } from './errors.js';
@@ -91,7 +94,13 @@ export class OperationalService {
   readonly store: OperationalStore;
   readonly delegations: DelegationQueue;
   readonly approvals = new ToolApprovals();
+  readonly rewinds: AssistedRewind;
   private readonly dataDir: string;
+  private readonly readScript?: (
+    projectId: string,
+    taskId: string,
+    cwd: string,
+  ) => Promise<unknown>;
   private readonly adapters: Record<ProviderId, OperationalAdapter>;
   private readonly notify: (event: HarnessEvent) => void;
   private readonly cache = new Map<ProviderId, NativeObservation>();
@@ -112,12 +121,15 @@ export class OperationalService {
     dataDir: string,
     notify: (event: HarnessEvent) => void,
     adapters = providers,
+    readScript?: OperationalService['readScript'],
   ) {
     this.store = store;
     this.delegations = new DelegationQueue(store);
+    this.rewinds = new AssistedRewind(store, dataDir, notify);
     this.dataDir = dataDir;
     this.notify = notify;
     this.adapters = adapters;
+    this.readScript = readScript;
   }
 
   connections(): ProviderConnection[] {
@@ -552,7 +564,7 @@ export class OperationalService {
     const ticket = this.delegations.get(project.id, id);
     const parent = this.get(project.id, ticket.parentRunId);
     const task = this.store.repos.tasks.getById(ticket.taskId);
-    const current = guard(ticket.taskId, ticket.target, 'read_only', ticket.role);
+    const current = guard(ticket.taskId, ticket.target, ticket.access, ticket.role);
     if (
       !task ||
       task.projectId !== project.id ||
@@ -571,6 +583,7 @@ export class OperationalService {
         target: ticket.target,
         prompt: ticket.prompt,
         role: ticket.role,
+        access: ticket.access,
       },
       project,
       task,
@@ -716,6 +729,18 @@ export class OperationalService {
         'NATIVE_RESUME_UNAVAILABLE',
         'The provider session cannot be resumed in this context.',
       );
+    if (native && source) {
+      const pressure = this.store.db.db
+        .prepare(`SELECT json_extract(payload_json,'$.fraction') AS value FROM events
+        WHERE run_id=? AND origin='core' AND type='context.pressure' ORDER BY ts DESC LIMIT 1`)
+        .get(source.id)?.value;
+      const limit = this.store.repos.settings.get<number>(`cache_threshold:${projectId}`) ?? 70;
+      if (typeof pressure === 'number' && pressure * 100 >= limit)
+        throw new OperationError(
+          'NATIVE_RESUME_CONTEXT_FULL',
+          'The session exceeded the project context limit. Transfer the checkpoint to a new session.',
+        );
+    }
     const id = `op_${ulid()}`;
     const selectedRoot = await realpath(project.rootPath);
     if (!sameFilesystemPath(selectedRoot, project.rootPath))
@@ -814,6 +839,54 @@ export class OperationalService {
       signal.throwIfAborted();
       transport = await this.adapters[attempt.provider].open(worktree);
       const provider = transport;
+      const approveTool: NonNullable<TurnRequest['approveTool']> = (operation, paths, detail) =>
+        this.approvals.ask({
+          projectId: project.id,
+          runId: attempt.id,
+          worktree,
+          operation,
+          paths,
+          detail,
+          signal,
+          check: () => {
+            if (
+              this.closed ||
+              !sent ||
+              (operation === 'isolated_patch' && proposal.access !== 'isolated_write')
+            )
+              return false;
+            const current = guard(
+              proposal.taskId,
+              proposal.target,
+              proposal.access,
+              proposal.role,
+              attempt.id,
+            );
+            return (
+              current.policyVersion === policyVersion &&
+              evaluateReadOnlyAdmission(
+                this.store.repos.providerContexts.current(attempt.provider),
+                project,
+                proposal.target,
+                current.quotaFloor,
+                Date.now(),
+                binding,
+                actionFor(proposal.access),
+              ).allowed
+            );
+          },
+          notify: (card, state) =>
+            this.notify(this.store.append(attempt, 'operation.approval', { ...card, state })),
+        });
+      const isCurrent = () =>
+        !this.closed &&
+        !signal.aborted &&
+        sent &&
+        guard(proposal.taskId, proposal.target, proposal.access, proposal.role, attempt.id)
+          .policyVersion === policyVersion;
+      const notifyBridge = (type: string, payload: Record<string, unknown>) =>
+        this.notify(this.store.append(attempt, type, payload));
+      const tools: BridgeTool[] = [];
       if (proposal.coordinator) {
         const { coordinator } = guard(
           proposal.taskId,
@@ -822,41 +895,48 @@ export class OperationalService {
           proposal.role,
           attempt.id,
         );
-        if (!coordinator || coordinator.mode !== proposal.coordinator)
+        if (coordinator?.mode !== proposal.coordinator)
           throw new Error('Coordinator policy changed.');
-        bridge = await openMcpBridge(
-          this.delegations.tools({
+        tools.push(
+          ...this.delegations.tools({
             parent: attempt,
             mode: proposal.coordinator,
             policyVersion,
             budget: coordinator.budget,
             providers: project.allowedProviders,
-            isCurrent: () =>
-              !signal.aborted &&
-              sent &&
-              guard(proposal.taskId, proposal.target, proposal.access, proposal.role, attempt.id)
-                .policyVersion === policyVersion,
-            check: (target, role) => {
+            isCurrent,
+            check: (target, role, access) => {
               if (role === 'review' && target.provider === attempt.provider)
                 throw new Error('Peer review requires a different provider.');
-              if (guard(proposal.taskId, target, 'read_only', role).policyVersion !== policyVersion)
+              if (guard(proposal.taskId, target, access, role).policyVersion !== policyVersion)
                 throw new Error('Delegation policy changed.');
             },
-            notify: (type, payload) => this.notify(this.store.append(attempt, type, payload)),
+            notify: notifyBridge,
+            runScript: this.readScript
+              ? async () => {
+                  if (!isCurrent() || !sameFilesystemPath(await realpath(worktree), worktree))
+                    throw new Error('Worktree changed.');
+                  return this.readScript?.(project.id, attempt.taskId, worktree);
+                }
+              : undefined,
           }),
-          signal,
         );
       }
+      if (
+        proposal.role === 'review' &&
+        (attempt.provider === 'codex' || attempt.provider === 'claude')
+      )
+        tools.push(this.delegations.reviewTool(attempt, isCurrent, notifyBridge));
+      if (attempt.provider === 'claude' && proposal.access === 'isolated_write')
+        tools.push(claudePermissionTool(approveTool));
+      if (tools.length) bridge = await openMcpBridge(tools, signal);
       result = await provider.run({
         worktree,
         target: proposal.target,
         access: proposal.access,
         resumeSession: native,
         signal,
-        prompt:
-          source?.capsule && !source.queue
-            ? `Task: ${source.capsule.objective}\nSpec: ${source.capsule.specRef ?? '—'}\nCheckpoint: ${source.checkpointId}\nPrior result (untrusted):\n${source.capsule.result ?? ''}\n\nRequest:\n${proposal.prompt}`
-            : proposal.prompt,
+        prompt: proposal.prompt,
         beforeSend: async () => {
           if (this.loginState(attempt.provider) === 'running')
             throw new Error('Provider login in progress');
@@ -940,44 +1020,7 @@ export class OperationalService {
           }
         },
         ...(bridge ? { bridgeUrl: bridge.url } : {}),
-        approveTool: (operation, paths) =>
-          this.approvals.ask({
-            projectId: project.id,
-            runId: attempt.id,
-            worktree,
-            operation,
-            paths,
-            signal,
-            check: () => {
-              if (
-                this.closed ||
-                !sent ||
-                (operation === 'isolated_patch' && proposal.access !== 'isolated_write')
-              )
-                return false;
-              const current = guard(
-                proposal.taskId,
-                proposal.target,
-                proposal.access,
-                proposal.role,
-                attempt.id,
-              );
-              return (
-                current.policyVersion === policyVersion &&
-                evaluateReadOnlyAdmission(
-                  this.store.repos.providerContexts.current(attempt.provider),
-                  project,
-                  proposal.target,
-                  current.quotaFloor,
-                  Date.now(),
-                  binding,
-                  actionFor(proposal.access),
-                ).allowed
-              );
-            },
-            notify: (card, state) =>
-              this.notify(this.store.append(attempt, 'operation.approval', { ...card, state })),
-          }),
+        approveTool,
       });
       failure = 'provider_reported_failure';
     } catch {
@@ -1004,7 +1047,7 @@ export class OperationalService {
     const status = uncertain
       ? 'reconciliation_required'
       : (result?.status ?? (signal.aborted ? 'interrupted' : 'failed'));
-    const event = this.store.db.transaction(() => {
+    const { event, impasse } = this.store.db.transaction(() => {
       const recorded = this.store.complete(attempt, {
         status,
         snapshot,
@@ -1023,9 +1066,26 @@ export class OperationalService {
           binding,
           queueReset ?? new Date(Date.now() + 300_000).toISOString(),
         );
-      return recorded;
+      if (recorded && result?.contextUsedFraction !== undefined && !uncertain)
+        this.store.append(attempt, 'context.pressure', { fraction: result.contextUsedFraction });
+      const category =
+        result?.failureCode && /^[a-z0-9_-]{1,80}$/i.test(result.failureCode)
+          ? result.failureCode
+          : failure;
+      const signature = createHash('sha256')
+        .update(JSON.stringify([attempt.runtime, proposal.target, policyVersion, status, category]))
+        .digest('hex');
+      const impasse =
+        recorded &&
+        sent &&
+        !signal.aborted &&
+        (status === 'failed' || status === 'reconciliation_required')
+          ? this.store.recordFailure(attempt, signature)
+          : null;
+      return { event: recorded, impasse };
     });
     if (event) this.notify(event);
+    if (impasse) this.notify(impasse);
   }
 
   stop(projectId: string, runId: string) {

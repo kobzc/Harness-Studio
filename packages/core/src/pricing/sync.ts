@@ -8,6 +8,7 @@ import {
   PRICE_UNITS,
   type PriceRateRow,
 } from '../db/repos/pricing.js';
+import { loadPublicEvidence, mergePublicRates } from './public-sources.js';
 import { PRICE_TABLE_SOURCES, PRICE_TABLE_VERSION_2026_12_01 } from './seed-2026-12-01.js';
 
 const endpoint =
@@ -195,14 +196,27 @@ export class PriceCatalog {
         at: string;
         status: 'updated' | 'no_change' | 'failed_network' | 'failed_validation' | 'offline';
       }>('price_snapshot_check'),
+      publicCheck: this.repos.settings.get<{
+        at: string;
+        sources: { url: string; status: 'verified' | 'unavailable' }[];
+      }>('public_evidence_check'),
     };
   }
 
   refresh() {
     if (this.running) return this.running;
-    const work = this.refreshOnce().finally(() => {
-      this.running = undefined;
-    });
+    const work = this.refreshOnce()
+      .then(async () => {
+        if (
+          this.load !== loadPriceManifest ||
+          process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS === '1'
+        )
+          return;
+        await this.refreshPublic();
+      })
+      .finally(() => {
+        this.running = undefined;
+      });
     this.running = work;
     return work;
   }
@@ -225,7 +239,7 @@ export class PriceCatalog {
     const handle = this.repos.productRecords.handle;
     try {
       const db = handle.db;
-      const current = activePriceVersion(this.repos);
+      const current = this.repos.settings.get<string>('price_publisher_latest') ?? seedPriceVersion;
       const data = verifyPriceManifest(raw, pricingRates(this.repos, current), at.slice(0, 10));
       handle.transaction(() => {
         const known = db
@@ -240,7 +254,7 @@ export class PriceCatalog {
           if (JSON.stringify(keys(seed)) !== JSON.stringify(keys(data.rates)))
             throw new Error('Attempt to replace the bundled rate table.');
         }
-        const newest = this.repos.settings.get<string>('price_snapshot_latest') ?? seedPriceVersion;
+        const newest = current;
         if (newest !== seedPriceVersion) {
           const prior = db
             .prepare(
@@ -257,8 +271,11 @@ export class PriceCatalog {
             at,
             JSON.stringify(data),
           );
-          this.repos.settings.set(selected, data.version);
+          this.repos.settings.set('price_publisher_latest', data.version);
           this.repos.settings.set('price_snapshot_latest', data.version);
+          if (!this.repos.settings.get<boolean>('price_snapshot_pinned')) {
+            this.repos.settings.set(selected, data.version);
+          }
           mark('updated');
         } else {
           mark('no_change');
@@ -269,9 +286,46 @@ export class PriceCatalog {
     }
   }
 
+  private async refreshPublic() {
+    const at = new Date().toISOString();
+    const today = at.slice(0, 10);
+    const quotes = await loadPublicEvidence(this.repos, today);
+    const handle = this.repos.productRecords.handle;
+    handle.transaction(() => {
+      const latest = this.repos.settings.get<string>('price_snapshot_latest') ?? seedPriceVersion;
+      const current = pricingRates(this.repos, latest);
+      const rates = mergePublicRates(current, quotes, today);
+      if (rates.length === current.length && rates.every((row, index) => row === current[index]))
+        return;
+      const version = `public-${today}-${sha256(JSON.stringify(rates)).slice(0, 12)}`;
+      const payload = {
+        schema: 1,
+        version,
+        checkedOn: today,
+        retired: [],
+        rates: rates.map((row) => ({ ...row, priceTableVersion: version })),
+      };
+      const data = verifyPriceManifest(
+        { ...payload, contentSha256: sha256(JSON.stringify(payload)) },
+        current,
+        today,
+      );
+      handle.db
+        .prepare('INSERT OR IGNORE INTO pricing_snapshots VALUES (?,?,?,?)')
+        .run(version, data.contentSha256, at, JSON.stringify(data));
+      this.repos.settings.set('price_snapshot_latest', version);
+      if (!this.repos.settings.get<boolean>('price_snapshot_pinned'))
+        this.repos.settings.set(selected, version);
+    });
+  }
+
   use(version: string) {
     if (!this.status().versions.includes(version)) throw new Error('Unknown price snapshot.');
-    this.repos.settings.set(selected, version);
+    this.repos.productRecords.handle.transaction(() => {
+      this.repos.settings.set(selected, version);
+      const latest = this.repos.settings.get<string>('price_snapshot_latest') ?? seedPriceVersion;
+      this.repos.settings.set('price_snapshot_pinned', version !== latest);
+    });
     return this.status();
   }
 }

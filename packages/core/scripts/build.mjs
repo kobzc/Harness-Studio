@@ -5,11 +5,13 @@ import { build } from 'esbuild';
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(scriptDir, '..');
 const entryPoint = resolve(pkgRoot, 'src/main.ts');
-const outfile = resolve(pkgRoot, 'dist/main.mjs');
-
 await build({
-  entryPoints: [entryPoint],
-  outfile,
+  entryPoints: {
+    main: entryPoint,
+    'status-line': resolve(pkgRoot, 'src/sessions/status-line-entry.ts'),
+  },
+  outdir: resolve(pkgRoot, 'dist'),
+  outExtension: { '.js': '.mjs' },
   bundle: true,
   platform: 'node',
   target: 'node24',

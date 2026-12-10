@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   AppLocaleSchema,
   CacheAffinitySchema,
+  CacheThresholdSchema,
   CatalogPreferenceSchema,
   ContinuationSchema,
   DelegationKeySchema,
@@ -40,6 +41,7 @@ import {
   ResourceListSchema,
   ResourceRetentionSchema,
   ResumePrepareSchema,
+  RewindApplySchema,
   RoutingPolicySchema,
   RoutingPolicyV2Schema,
   RoutingSimulationSchema,
@@ -80,6 +82,7 @@ import {
   buildSpendByDay,
   buildSummary,
 } from '../insights/index.js';
+import { benchmarkLookup } from '../pricing/public-sources.js';
 import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
 import { PriceCatalog, pricingRates } from '../pricing/sync.js';
 import { ProjectConfigError } from '../project/config.js';
@@ -99,7 +102,8 @@ import { QuotaAutomation } from '../runs/quota-automation.js';
 import { FixtureRunError, type FixtureRunService, runSummary } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
-import { type CacheCalibration, calibrateProjectCache } from '../sessions/warm-cache.js';
+import type { InteractiveSessions } from '../sessions/interactive.js';
+import { activeCacheProfiles, calibrateProjectCache } from '../sessions/warm-cache.js';
 import { getProjectSpecStatus } from '../spec/status.js';
 import { TasksService, TasksServiceError } from '../tasks/service.js';
 import { createCoreVerifyDeps } from '../verify/adapter.js';
@@ -167,6 +171,7 @@ export interface CoreMethodDeps {
   tasks?: TasksService;
   runs?: FixtureRunService;
   operations?: OperationalService;
+  interactive?: InteractiveSessions;
   routing?: RoutingService;
   scriptRegistry?: ScriptRegistry;
   scriptRunner?: ScriptRunner;
@@ -677,7 +682,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         ? []
         : deps.repos.sessions.list(
             requireProject(projectId).id,
-            deps.repos.settings.get<CacheCalibration[]>(`cache_calibration:${projectId}`) ?? [],
+            activeCacheProfiles(deps.repos, projectId),
           );
     },
   });
@@ -1331,6 +1336,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           request.projectId,
         ),
       affinityTarget ? (target) => JSON.stringify(target) === affinityTarget : undefined,
+      benchmarkLookup(deps.repos),
     );
   registry.register('dispatch.recommend', {
     paramsSchema: RecommendationSchema,
@@ -1343,10 +1349,75 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The active desktop project is required.');
     return project;
   };
-  const readCacheSettings = (projectId: string) => ({
-    enabled: deps.repos.settings.get<boolean>(`cache_affinity:${projectId}`) === true,
-    profiles: deps.repos.settings.get<CacheCalibration[]>(`cache_calibration:${projectId}`) ?? [],
-  });
+  const readCacheSettings = (projectId: string) => {
+    const profiles = activeCacheProfiles(deps.repos, projectId);
+    return {
+      enabled:
+        profiles.some((profile) => profile.result.passed) &&
+        deps.repos.settings.get<boolean>(`cache_affinity:${projectId}`) === true,
+      thresholdPercent: deps.repos.settings.get<number>(`cache_threshold:${projectId}`) ?? 70,
+      profiles: profiles.map(({ provider, model, result, pairs }) => ({
+        provider,
+        model,
+        result,
+        pairs,
+      })),
+    };
+  };
+  const operationCall = async <T>(work: () => T | Promise<T>) => {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof OperationError) {
+        throw new RpcError(RPC_DOMAIN_ERROR_CODE, error.message, { code: error.code });
+      }
+      throw error;
+    }
+  };
+  const interactive = deps.interactive;
+  if (interactive) {
+    const TerminalBegin = DispatchProjectSchema.extend({
+      provider: ProviderIdSchema,
+      collector: z.boolean(),
+      nativeApproved: z.literal(true),
+    });
+    registry.register('terminal.begin', {
+      paramsSchema: TerminalBegin,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, provider, collector } = raw as z.output<typeof TerminalBegin>;
+          return interactive.begin(requireActiveDesktop(projectId, ctx), provider, collector, () =>
+            requireActiveDesktop(projectId, ctx),
+          );
+        }),
+    });
+    const TerminalStarted = DispatchProjectSchema.extend({ id: z.ulid() });
+    registry.register('terminal.started', {
+      paramsSchema: TerminalStarted,
+      handler: (raw, ctx) => {
+        const { projectId, id } = raw as z.output<typeof TerminalStarted>;
+        requireActiveDesktop(projectId, ctx);
+        return interactive.started(id, projectId);
+      },
+    });
+    for (const method of ['terminal.sample', 'terminal.finish'] as const) {
+      const TerminalUpdate = z.strictObject({
+        id: z.ulid(),
+        state: z.enum(['done', 'failed', 'interrupted']).optional(),
+      });
+      registry.register(method, {
+        paramsSchema: TerminalUpdate,
+        handler: (raw, ctx) => {
+          if (!ctx.supervised)
+            throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The supervised desktop is required.');
+          const { id, state } = raw as z.output<typeof TerminalUpdate>;
+          return method === 'terminal.sample'
+            ? interactive.sample(id)
+            : interactive.finish(id, state ?? 'interrupted');
+        },
+      });
+    }
+  }
   registry.register('cache.status', {
     paramsSchema: DispatchProjectSchema,
     handler: (raw, ctx) =>
@@ -1377,6 +1448,15 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           'A successful paired calibration is required.',
         );
       deps.repos.settings.set(`cache_affinity:${projectId}`, enabled);
+      return readCacheSettings(projectId);
+    },
+  });
+  registry.register('cache.threshold', {
+    paramsSchema: CacheThresholdSchema,
+    handler: (raw, ctx) => {
+      const { projectId, thresholdPercent } = raw as z.output<typeof CacheThresholdSchema>;
+      requireActiveDesktop(projectId, ctx);
+      deps.repos.settings.set(`cache_threshold:${projectId}`, thresholdPercent);
       return readCacheSettings(projectId);
     },
   });
@@ -1563,16 +1643,6 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
   });
   const operations = deps.operations;
   if (operations) {
-    const operationCall = async <T>(work: () => T | Promise<T>) => {
-      try {
-        return await work();
-      } catch (error) {
-        if (error instanceof OperationError) {
-          throw new RpcError(RPC_DOMAIN_ERROR_CODE, error.message, { code: error.code });
-        }
-        throw error;
-      }
-    };
     const active = (projectId: string, context: RpcCallContext) => {
       if (
         !context.supervised ||
@@ -1747,7 +1817,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           );
         } finally {
           const ticket = operations.delegations.findAutomatic(project.id);
-          if (ticket) {
+          if (ticket && !operations.store.hasImpasse(project.id, ticket.taskId, ticket.target)) {
             try {
               const guard = routeGuard(projectId, ctx, true);
               const route = guard(ticket.taskId, ticket.target, 'read_only', ticket.role);
@@ -1818,12 +1888,14 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       const cache = readCacheSettings(projectId);
       const cachedSession = cache.enabled
         ? deps.repos.sessions
-            .list(projectId, cache.profiles)
+            .list(projectId, activeCacheProfiles(deps.repos, projectId))
             .find(
               (session) =>
                 session.id === attempt.sessionId &&
                 session.warmth.resumable &&
                 session.warmth.state === 'hot' &&
+                session.warmth.contextUsedFraction != null &&
+                session.warmth.contextUsedFraction * 100 < cache.thresholdPercent &&
                 !session.warmth.unsuitable &&
                 session.worktree === attempt.worktree,
             )
@@ -1894,6 +1966,33 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
             requireActiveDesktop(projectId, ctx),
           );
         }),
+    });
+    registry.register('workspace.rewindPlan', {
+      paramsSchema: OperationalRunSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId } = raw as z.output<typeof OperationalRunSchema>;
+          return operations.rewinds.plan(requireActiveDesktop(projectId, ctx), runId);
+        }),
+    });
+    const AuthorizedRewind = RewindApplySchema.extend({ nativeApproved: z.literal(true) });
+    registry.register('workspace.rewind', {
+      paramsSchema: AuthorizedRewind,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId, digest } = raw as z.output<typeof AuthorizedRewind>;
+          return operations.rewinds.apply(requireActiveDesktop(projectId, ctx), runId, digest, () =>
+            requireActiveDesktop(projectId, ctx),
+          );
+        }),
+    });
+    registry.register('workspace.rewinds', {
+      paramsSchema: OperationalRunSchema,
+      handler: (raw, ctx) => {
+        const { projectId, runId } = raw as z.output<typeof OperationalRunSchema>;
+        requireActiveDesktop(projectId, ctx);
+        return operations.rewinds.history(projectId, runId);
+      },
     });
     registry.register('workspace.adoptRun', {
       paramsSchema: OperationalRunSchema,

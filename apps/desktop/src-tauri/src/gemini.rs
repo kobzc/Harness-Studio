@@ -42,7 +42,7 @@ mod win {
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     use std::thread;
     use std::time::{Duration, Instant};
     use windows_sys::core::BOOL;
@@ -119,6 +119,10 @@ mod win {
             "chromiumhtml" => "chromium.exe",
             _ => return None,
         };
+        browser_executable(name)
+    }
+
+    fn browser_executable(name: &str) -> Option<PathBuf> {
         let key = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{name}");
         [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
             .into_iter()
@@ -131,6 +135,64 @@ mod win {
                         .file_name()
                         .is_some_and(|part| part.eq_ignore_ascii_case(name))
             })
+    }
+
+    fn pwa_browser(app_id: &str) -> Option<&'static str> {
+        // Chromium's published identifiers for the manually installed and managed Gemini PWA.
+        const GEMINI_IDS: [&str; 2] = [
+            "caidcmannjgahlnbpmidmiecjcoiiigg",
+            "gdfaincndogidkdcdkhapmbffkckdkhn",
+        ];
+        let (publisher, id) = app_id.split_once("._crx_")?;
+        if !GEMINI_IDS.contains(&id) {
+            return None;
+        }
+        match publisher {
+            "Chrome" => Some("chrome.exe"),
+            "MSEdge" => Some("msedge.exe"),
+            "Brave" => Some("brave.exe"),
+            "Vivaldi" => Some("vivaldi.exe"),
+            "Chromium" => Some("chromium.exe"),
+            _ => None,
+        }
+    }
+
+    fn installed_pwa() -> Option<(PathBuf, Command)> {
+        let windows = PathBuf::from(std::env::var_os("SystemRoot")?);
+        let mut query = Command::new(windows.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "Get-StartApps -Name '*Gemini*' | Where-Object { $_.Name -in @('Gemini','Google Gemini') } | Select-Object -First 8 -ExpandProperty AppID"])
+            .creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(status) = query.try_wait().ok()? {
+                if !status.success() {
+                    return None;
+                }
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = query.kill();
+                let _ = query.wait();
+                return None;
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        let output = query.wait_with_output().ok()?;
+        let stdout = String::from_utf8(output.stdout).ok()?;
+        let choices: Vec<_> = stdout
+            .lines()
+            .filter_map(|line| {
+                let id = line.trim();
+                let exe = browser_executable(pwa_browser(id)?)?;
+                Some((id, exe))
+            })
+            .collect();
+        let [(id, executable)] = choices.as_slice() else {
+            return None;
+        };
+        let mut launch = Command::new(windows.join("explorer.exe"));
+        launch.arg(format!(r"shell:AppsFolder\{id}"));
+        Some((executable.clone(), launch))
     }
 
     fn executable(pid: u32) -> Option<PathBuf> {
@@ -266,13 +328,22 @@ mod win {
     }
 
     pub fn dock(desktop: isize, settings: &Settings) -> Result<Docked, String> {
-        let path =
-            default_browser().ok_or("The default browser does not support the Gemini Dock")?;
+        let (path, mut launch) = if let Some(pwa) = settings
+            .preferred_browser_profile
+            .is_none()
+            .then(installed_pwa)
+            .flatten()
+        {
+            pwa
+        } else {
+            let path =
+                default_browser().ok_or("The default browser does not support the Gemini Dock")?;
+            let mut launch = Command::new(&path);
+            launch.arg(format!("--app={URL}"));
+            (path, launch)
+        };
         let before = windows_matching(&path);
-        let mut launch = Command::new(&path);
-        launch
-            .creation_flags(CREATE_NO_WINDOW)
-            .arg(format!("--app={URL}"));
+        launch.creation_flags(CREATE_NO_WINDOW);
         if let Some(profile) = &settings.preferred_browser_profile {
             if profile.is_empty()
                 || profile.len() > 64
@@ -380,6 +451,20 @@ mod win {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn recognizes_only_supported_gemini_app_ids() {
+            assert_eq!(
+                pwa_browser("Chrome._crx_caidcmannjgahlnbpmidmiecjcoiiigg"),
+                Some("chrome.exe")
+            );
+            assert_eq!(
+                pwa_browser("MSEdge._crx_gdfaincndogidkdcdkhapmbffkckdkhn"),
+                Some("msedge.exe")
+            );
+            assert!(pwa_browser("Unknown._crx_caidcmannjgahlnbpmidmiecjcoiiigg").is_none());
+            assert!(pwa_browser("Chrome._crx_caidcmannjgahlnbpmidmiecjcoiiigga").is_none());
+        }
+
         #[test]
         fn splits_per_monitor_work_area_and_dpi() {
             let work = RECT {

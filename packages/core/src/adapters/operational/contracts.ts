@@ -20,6 +20,8 @@ export interface TurnResult {
   text: string | null;
   /** Ambiguous effects require reconciliation before using a checkpoint. */
   effectsUnknown: boolean;
+  failureCode?: string;
+  contextUsedFraction?: number;
   effectiveTarget?: DispatchTarget;
   usage?: NormalizedTokenDelta[];
 }
@@ -31,7 +33,11 @@ export interface TurnRequest {
   resumeSession?: string;
   access?: 'read_only' | 'isolated_write';
   bridgeUrl?: string;
-  approveTool?: (operation: ToolApproval['operation'], paths: string[]) => Promise<boolean>;
+  approveTool?: (
+    operation: ToolApproval['operation'],
+    paths: string[],
+    detail?: string,
+  ) => Promise<boolean>;
   signal: AbortSignal;
   beforeSend: () => Promise<void>;
   onEvent: (event: TurnEvent) => void;

@@ -7,6 +7,21 @@ pub struct TerminalState {
     session: Mutex<Option<(String, windows::Session)>>,
 }
 
+#[cfg(windows)]
+pub enum Interaction {
+    Running,
+    Exited,
+    Failed,
+}
+
+#[derive(serde::Deserialize)]
+pub struct Launch {
+    pub id: String,
+    executable: std::path::PathBuf,
+    args: Vec<String>,
+    env: std::collections::HashMap<String, String>,
+}
+
 impl TerminalState {
     pub fn close(&self) {
         #[cfg(windows)]
@@ -25,7 +40,7 @@ impl TerminalState {
 mod windows {
     use crate::core_supervisor::strip_windows_verbatim_prefix;
     use crate::job_object::KillOnCloseJob;
-    use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+    use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
     use std::io::{Read, Write};
     use std::path::{Path, PathBuf};
     use std::sync::{mpsc, Arc, Mutex};
@@ -45,23 +60,49 @@ mod windows {
         input: mpsc::SyncSender<Vec<u8>>,
         master: Box<dyn MasterPty + Send>,
         output: Arc<Mutex<Output>>,
+        child: Mutex<Box<dyn Child + Send + Sync>>,
     }
 
     impl Session {
-        pub fn start(root: &Path, cols: u16, rows: u16) -> Result<Self, String> {
-            let path = std::env::var_os("SystemRoot")
-                .map(PathBuf::from)
-                .ok_or_else(|| "Windows system directory is unavailable".to_string())?
-                .join("System32")
-                .join("cmd.exe");
+        pub fn start(
+            root: &Path,
+            cols: u16,
+            rows: u16,
+            launch: Option<super::Launch>,
+        ) -> Result<Self, String> {
+            let command = if let Some(launch) = launch {
+                if !launch.executable.is_absolute()
+                    || launch
+                        .executable
+                        .extension()
+                        .is_none_or(|ext| !ext.eq_ignore_ascii_case("exe"))
+                {
+                    return Err("The harness executable is unavailable".into());
+                }
+                let mut command = CommandBuilder::new(launch.executable);
+                command.args(launch.args);
+                command.env_clear();
+                for (key, value) in launch.env {
+                    command.env(key, value);
+                }
+                command
+            } else {
+                let path = std::env::var_os("SystemRoot")
+                    .map(PathBuf::from)
+                    .ok_or_else(|| "Windows system directory is unavailable".to_string())?
+                    .join("System32")
+                    .join("cmd.exe");
+                let mut command = CommandBuilder::new(path);
+                command.arg("/D");
+                command
+            };
             let size = dimensions(cols, rows)?;
             let pair = native_pty_system()
                 .openpty(size)
                 .map_err(|e| e.to_string())?;
             let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
             let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
-            let mut command = CommandBuilder::new(path);
-            command.arg("/D");
+            let mut command = command;
             command.cwd(strip_windows_verbatim_prefix(root));
             for (key, _) in std::env::vars_os() {
                 if key
@@ -119,6 +160,7 @@ mod windows {
                 input,
                 master: pair.master,
                 output,
+                child: Mutex::new(child),
             })
         }
 
@@ -142,6 +184,19 @@ mod windows {
                 truncated: std::mem::take(&mut state.truncated),
                 ended: state.ended,
             })
+        }
+
+        pub fn interaction(&self) -> super::Interaction {
+            let status = self
+                .child
+                .lock()
+                .ok()
+                .and_then(|mut child| child.try_wait().ok());
+            match status {
+                Some(None) => super::Interaction::Running,
+                Some(Some(status)) if status.success() => super::Interaction::Exited,
+                _ => super::Interaction::Failed,
+            }
         }
     }
 
@@ -168,9 +223,41 @@ mod windows {
         };
 
         #[test]
+        fn direct_terminal_launch_reports_nonzero_exit() {
+            let root = tempfile::tempdir().unwrap();
+            let executable = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+                .join("System32")
+                .join("cmd.exe");
+            let terminal = Session::start(
+                root.path(),
+                90,
+                24,
+                Some(crate::terminal::Launch {
+                    id: "fixture".into(),
+                    executable,
+                    args: ["/D", "/C", "exit 17"].map(String::from).into(),
+                    env: std::env::vars().collect(),
+                }),
+            )
+            .expect("open a direct test process");
+            let start = Instant::now();
+            loop {
+                let output = terminal.read().unwrap();
+                if output.bytes.windows(4).any(|bytes| bytes == b"\x1b[6n") {
+                    terminal.write(b"\x1b[1;1R".to_vec()).unwrap();
+                }
+                if matches!(terminal.interaction(), crate::terminal::Interaction::Failed) {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(8));
+                thread::sleep(Duration::from_millis(25));
+            }
+        }
+
+        #[test]
         fn terminal_io_and_child_tree_follow_the_session_lifetime() {
             let root = tempfile::tempdir().unwrap();
-            let terminal = Session::start(root.path(), 90, 24).expect("open ConPTY");
+            let terminal = Session::start(root.path(), 90, 24, None).expect("open ConPTY");
             terminal.resize(100, 28).unwrap();
             let start = Instant::now();
             let mut output = Vec::new();
@@ -219,14 +306,29 @@ pub use windows::Output;
 
 #[cfg(windows)]
 impl TerminalState {
-    pub fn start(&self, root: &std::path::Path, cols: u16, rows: u16) -> Result<String, String> {
+    pub fn start(
+        &self,
+        root: &std::path::Path,
+        cols: u16,
+        rows: u16,
+        launch: Option<Launch>,
+    ) -> Result<String, String> {
         let mut slot = self.session.lock().map_err(|e| e.to_string())?;
         if slot.is_some() {
             return Err("A terminal is already open".into());
         }
         let token = getrandom::u64().map_err(|e| e.to_string())?.to_string();
-        *slot = Some((token.clone(), windows::Session::start(root, cols, rows)?));
+        *slot = Some((
+            token.clone(),
+            windows::Session::start(root, cols, rows, launch)?,
+        ));
         Ok(token)
+    }
+
+    pub fn interaction_state(&self, token: &str) -> Option<Interaction> {
+        let slot = self.session.lock().ok()?;
+        let (_, session) = slot.as_ref().filter(|(id, _)| id == token)?;
+        Some(session.interaction())
     }
 
     pub fn control(&self, token: &str, action: Action) -> Result<Option<Output>, String> {

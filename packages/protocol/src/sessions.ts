@@ -32,6 +32,7 @@ export interface SessionWarmth {
   /** Approximate when `source` is `estimated_heuristic`. */
   ttlRemainingSec: number | null;
   hitRatio: number | null;
+  contextUsedFraction?: number | null;
   cacheReadTokens: number | null;
   cacheWriteTokens: number | null;
   lastActivityAt: string | null;
@@ -50,6 +51,7 @@ export const SessionWarmthSchema: z.ZodType<SessionWarmth> = z
     source: WarmthSourceSchema,
     ttlRemainingSec: z.number().nonnegative().nullable(),
     hitRatio: z.number().min(0).max(1).nullable(),
+    contextUsedFraction: z.number().min(0).max(1).nullable().optional(),
     cacheReadTokens: nullableTokens,
     cacheWriteTokens: nullableTokens,
     lastActivityAt: z.string().nullable(),

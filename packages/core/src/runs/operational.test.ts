@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DispatchTarget, Project } from '@hs/protocol';
+import { ulid } from 'ulid';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAcp } from '../adapters/operational/acp.js';
 import { observeCodex, runCodex } from '../adapters/operational/codex.js';
@@ -16,15 +17,19 @@ import { migrate } from '../db/migrate.js';
 import { createRepositories } from '../db/repos/index.js';
 import { ProjectContextRepo } from '../db/repos/project-context.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
+import { createIsolatedWorktree } from '../git/isolated-worktree.js';
+import { fixtureTreeSnapshot } from '../git/tree-hash.js';
 import type {
   JsonlPeerLike,
   NotificationHandler,
   ServerRequestHandler,
 } from '../proc/jsonl-peer.js';
+import { activeCacheProfiles, calibrateProjectCache } from '../sessions/warm-cache.js';
 import { continuationPlan } from './continuation.js';
 import { OperationalService } from './operational.js';
 import { OperationalStore } from './operational-store.js';
 import { QuotaAutomation } from './quota-automation.js';
+import { AssistedRewind } from './rewind.js';
 
 const target = {
   provider: 'codex',
@@ -150,6 +155,158 @@ afterEach(async () => {
   service?.close();
   db?.close();
   await rm(folder, { recursive: true, force: true });
+});
+
+it('records a recurring impasse and preserves produced files across a confirmed rewind', async () => {
+  const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
+  const baseSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8',
+  }).trim();
+  const task = store.repos.tasks.create({
+    projectId: project.id,
+    title: 'Inspect rewind',
+    baseSha,
+  });
+  const worktree = join(folder, 'worktrees', 'test-rewind');
+  await mkdir(join(folder, 'worktrees'));
+  await createIsolatedWorktree(root, folder, worktree, baseSha);
+  await writeFile(join(root, 'source.txt'), 'live project draft');
+  await writeFile(join(worktree, 'source.txt'), 'isolated agent edit');
+  await writeFile(join(worktree, 'new.txt'), 'isolated untracked output');
+  const snapshot = await fixtureTreeSnapshot(worktree);
+  let id = '';
+  for (let counter = 1; counter <= 3; counter += 1) {
+    id = ulid();
+    store.insert({
+      id,
+      projectId: project.id,
+      taskId: task.id,
+      target,
+      runtime: 'codex-appserver',
+      version: '0.173.0',
+      baseSha,
+      worktree,
+      policyVersion: 3,
+      source: null,
+      binding: {
+        projectId: project.id,
+        projectRoot: root,
+        action: 'isolated_write_session',
+        target,
+        accountRef: 'fixture-account',
+        workspaceRef: 'fixture-workspace',
+        revision: 'fixture',
+        generation: 1,
+      },
+    });
+    const run = store.get(project.id, id);
+    if (!run) throw new Error('Missing rewind fixture run.');
+    store.complete(run, {
+      status: 'failed',
+      sessionRef: 'fixture-thread',
+      text: null,
+      snapshot,
+      error: 'Fixture failure',
+      checkpoint: false,
+    });
+    expect(store.recordFailure(run, 'fixture_failed')?.type).toBe(
+      counter === 3 ? 'task.impasse' : undefined,
+    );
+  }
+  expect(store.hasImpasse(project.id, task.id, target)).toBe(true);
+  const rewind = new AssistedRewind(store, folder, () => undefined);
+  const plan = await rewind.plan(project, id);
+  expect(plan.paths).toEqual(['new.txt', 'source.txt']);
+  await writeFile(join(worktree, 'new.txt'), 'changed since preview');
+  await expect(rewind.apply(project, id, plan.digest, () => undefined)).rejects.toMatchObject({
+    code: 'REWIND_CHANGED',
+  });
+  const approved = await rewind.plan(project, id);
+  const outcome = await rewind.apply(project, id, approved.digest, () => undefined);
+  expect(await readFile(join(root, 'source.txt'), 'utf8')).toBe('live project draft');
+  expect(await readFile(join(worktree, 'new.txt'), 'utf8')).toBe('changed since preview');
+  expect(await readFile(join(outcome.replacementPath, 'source.txt'), 'utf8')).toBe('committed');
+  expect(store.get(project.id, id)?.capsule?.worktree).toBe(outcome.replacementPath);
+  expect(rewind.history(project.id, id)).toEqual([
+    expect.objectContaining({ previousPath: worktree }),
+  ]);
+  expect(store.hasImpasse(project.id, task.id, target)).toBe(false);
+}, 20_000);
+
+it('cannot combine resumed cache measurements from different authenticated contexts', () => {
+  const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
+  const task = store.repos.tasks.create({
+    projectId: project.id,
+    title: 'Cache scope',
+    baseSha: '0'.repeat(40),
+  });
+  const contexts = store.repos.providerContexts;
+  function observe(workspace: string) {
+    const auth = nativeEvidence(project, workspace).authorization;
+    if (!auth) throw new Error('Missing fixture context.');
+    const found = contexts.finishDiscovery(contexts.beginDiscovery('codex'), auth.identity);
+    if (!found?.accountRef || !found.workspaceRef) throw new Error('Fixture context unavailable.');
+    return { ...found, accountRef: found.accountRef, workspaceRef: found.workspaceRef };
+  }
+  const contextA = observe('workspace-A');
+  const contextB = observe('workspace-B');
+  function record(context: typeof contextA, resumed: boolean, parentSessionId?: string) {
+    const id = ulid();
+    const sessionId = store.insert({
+      id,
+      projectId: project.id,
+      taskId: task.id,
+      target,
+      runtime: 'codex-appserver',
+      version: '0.173.0',
+      baseSha: task.baseSha,
+      worktree: root,
+      policyVersion: 1,
+      source: null,
+      parentSessionId,
+      binding: {
+        ...context,
+        projectId: project.id,
+        projectRoot: root,
+        target,
+        revision: 'fixture',
+      },
+    });
+    const run = store.get(project.id, id);
+    if (!run) throw new Error('Missing cache fixture run.');
+    store.append(run, 'operation.started', { promptDigest: 'fixture', nativeResume: resumed });
+    store.append(run, 'usage.turn', {
+      model: target.model,
+      input: resumed ? 30 : 90,
+      cacheRead: resumed ? 70 : 10,
+      cacheWrite: 0,
+      isSubagent: false,
+    });
+    db.db
+      .prepare(
+        "UPDATE sessions SET state='done', effective_model=?, ended_at='2026-01-01T00:00:00.000Z' WHERE id=?",
+      )
+      .run(target.model, sessionId);
+    db.db.prepare("UPDATE events SET ts='2026-01-01T00:00:20.000Z' WHERE run_id=?").run(id);
+    return sessionId;
+  }
+  for (let index = 0; index < 10; index += 1) {
+    const first = record(contextA, false);
+    record(contextB, true, first);
+  }
+  expect(calibrateProjectCache(db, project.id)).toEqual([]);
+  for (let index = 0; index < 10; index += 1) {
+    const first = record(contextB, false);
+    record(contextB, true, first);
+  }
+  const profiles = calibrateProjectCache(db, project.id);
+  expect(profiles).toHaveLength(1);
+  expect(profiles[0]?.result).toMatchObject({ passed: true, pairs: 10, ttlSec: 20 });
+  store.repos.settings.set(`cache_calibration:${project.id}`, profiles);
+  expect(activeCacheProfiles(store.repos, project.id)).toHaveLength(1);
+  observe('workspace-A');
+  expect(activeCacheProfiles(store.repos, project.id)).toEqual([]);
 });
 
 describe('native provider control boundary', () => {
@@ -392,6 +549,10 @@ describe('native provider control boundary', () => {
             );
             expect((await requestPeer(args)).result.isError).toBeUndefined();
             expect((await requestPeer(args)).result.isError).toBe(true);
+            expect(
+              (await requestPeer({ ...args, role: 'implementation', access: 'isolated_write' }))
+                .result.isError,
+            ).toBeUndefined();
             return {
               status: 'done',
               effectsUnknown: false,
@@ -412,7 +573,16 @@ describe('native provider control boundary', () => {
           probe: async () => proofs('claude'),
           async run(request) {
             await request.beforeSend();
-            expect(request.bridgeUrl).toBeUndefined();
+            const bridge = request.bridgeUrl ?? '';
+            await call(bridge, 'initialize', { protocolVersion: '2025-06-18' });
+            const args = {
+              name: 'hs_submit_review',
+              arguments: { verdict: 'pass', summary: 'Reviewed scoped files.' },
+            };
+            const first = await (await call(bridge, 'tools/call', args)).json();
+            expect(first.result.isError).toBeUndefined();
+            const duplicate = await (await call(bridge, 'tools/call', args)).json();
+            expect(duplicate.result.isError).toBe(true);
             expect(request.resumeSession).toBeUndefined();
             return {
               status: 'done',
@@ -431,7 +601,7 @@ describe('native provider control boundary', () => {
         provider: 'codex' as const,
         model: target.model,
         mode: 'semi_autonomous' as const,
-        budget: 1,
+        budget: 2,
         depth: 2,
       },
     });
@@ -462,6 +632,13 @@ describe('native provider control boundary', () => {
     const next = service.delegations.findAutomatic(project.id);
     expect(next).toBeDefined();
     if (!next) throw new Error('Missing delegation');
+    expect(next.access).toBe('read_only');
+    const write = service.delegations
+      .list(project.id)
+      .find((ticket) => ticket.access === 'isolated_write');
+    if (!write) throw new Error('Missing isolated write ticket');
+    const pendingWrite = await service.prepareDelegation(project, write.id, route);
+    expect(pendingWrite.authorization).toBe('awaiting_native_evidence');
     const approved = await service.prepareDelegation(project, next.id, route);
     const duplicate = await service.prepareDelegation(project, next.id, route);
     const peer = await service.confirm(project.id, approved.id, route);
@@ -476,7 +653,7 @@ describe('native provider control boundary', () => {
         ?.parentSessionId,
     ).toBe(parent.sessionId);
     expect(service.delegations.get(project.id, next.id).childRunId).toBe(peer.id);
-  });
+  }, 20_000);
 
   it('persists an isolated worktree, a quota checkpoint, and recovers ambiguous attempts without relaunching', async () => {
     const project = store.repos.projects.add({

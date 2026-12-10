@@ -163,6 +163,7 @@ export async function runAcp(
     }
     return {
       sessionRef: sessionId,
+      failureCode: result.stopReason,
       text: resultText || null,
       status:
         result.stopReason === 'end_turn'

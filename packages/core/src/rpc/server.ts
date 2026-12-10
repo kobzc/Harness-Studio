@@ -11,12 +11,14 @@ import { getSchemaVersion } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repos/index.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import { ProjectsService } from '../projects/service.js';
+import { redact } from '../raw/redact.js';
 import { RoutingService } from '../routing/service.js';
 import { OperationalService } from '../runs/operational.js';
 import { OperationalStore } from '../runs/operational-store.js';
 import { FixtureRunService } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner } from '../scripts-registry/runner.js';
+import { InteractiveSessions } from '../sessions/interactive.js';
 import { TasksService } from '../tasks/service.js';
 import type { QuotaScheduler } from '../telemetry/quota/scheduler.js';
 import {
@@ -257,8 +259,27 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       );
   const operations = options.registry
     ? undefined
-    : new OperationalService(new OperationalStore(db, repos), paths.dataDir, (event) =>
-        broadcast('run.event', event),
+    : new OperationalService(
+        new OperationalStore(db, repos),
+        paths.dataDir,
+        (event) => broadcast('run.event', event),
+        undefined,
+        async (projectId, taskId, cwd) => {
+          const id = 'git.diff-summary';
+          const entry = scriptRegistry.get(id);
+          if (
+            !entry?.effects.readOnly ||
+            !entry.policy.includes('n0') ||
+            entry.executor.kind !== 'handler'
+          )
+            throw new Error('Read-only project script is unavailable.');
+          const result = await scriptRunner.run(id, { projectId }, { cwd, projectId, taskId });
+          return {
+            runId: result.runId,
+            status: result.status,
+            output: redact(JSON.stringify(result.output ?? null)).slice(0, 16000),
+          };
+        },
       );
   const registry =
     options.registry ??
@@ -270,6 +291,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       routing,
       runs,
       operations,
+      interactive: options.supervision ? new InteractiveSessions(repos, paths.dataDir) : undefined,
       scriptRegistry,
       scriptRunner,
       rawDir: paths.rawDir,
