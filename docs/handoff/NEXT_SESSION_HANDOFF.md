@@ -1,13 +1,13 @@
 # NEXT SESSION HANDOFF — Harness Studio
 
-**Atualizado:** 2026-12-09, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
+**Atualizado:** 2026-12-10, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
 ## Estado corrente
 
 - Repositório: `C:\Users\PrgLu\Projetos\Harness Studio`.
-- Branch de estabilização `v0.1-r/stabilize`. A base desta rodada foi `c036cb5`, com a interface integrada de `49170c1`. A branch de planejamento `plan/neon-integrated-continuity-2026-12-09` está em `8eff168`.
+- Branch de estabilização `v0.1-r/stabilize`. A base do lote funcional foi `8ad2d89`, com a interface integrada de `49170c1`. A branch de planejamento `plan/neon-integrated-continuity-2026-12-09` está em `8eff168`.
 - `origin`: `https://github.com/kobzc/Harness-Studio.git`.
-- Candidato empacotado `583c2e5de26200846068d56b24d881523ffce520`. SHA-256 do NSIS `BE6C808A23D7E70F451959EC43D7C8CEEBF13EA1A0A8F3F2FB28395B85D4C493`. As evidências anteriores de IPC pertencem ao candidato `0fe43e2`.
+- Candidato empacotado `22e9a420fd91366dca93bc77f32dbb48b633337f`. SHA-256 do NSIS `D446430F39593F11FB776152A96693AFEFB3E2A692DF886EB76ACBE899F2F668`. Use a matriz do [lote funcional](../qa/gate-v0.1-r-lote-funcional-2026-12-10.md) para os critérios vigentes.
 - A instalação existente do usuário foi preservada. O candidato foi testado por extração do NSIS, não por instalação limpa.
 - Use `v0.1-r/stabilize` como base das próximas tarefas. `main` corresponde à integração histórica da M0.
 
@@ -22,6 +22,8 @@ O histórico vigente passou pela remoção de prompts operacionais. Use somente 
 5. Auditoria original e revisão Sol de 2026-12-08 como evidência histórica; as correções posteriores estão no Gate e no Git.
 
 ## Entrega atual e pendências
+
+O lote funcional revalidou a criação quando um alias muda de destino, mitigou entradas inválidas na CLI e vinculou o pré-despacho à revisão corrente das evidências. Passaram 996 testes JS, 89 Rust e 26 verificações empacotadas, incluindo cancelamento do seletor, Verify local, reinício e recuperação do core. As três rodadas offline deram medianas de 46,9 ms para a primeira janela nativa, 237,22 MiB de memória privada e 499,00 MiB de working set. Pendências centrais: instalação e atualização isoladas, confirmação positiva da pasta Unicode via diálogo no candidato, revisão visual final, identidade do servidor da CLI e fontes nativas de autorização. [Resultados e limites](../qa/gate-v0.1-r-lote-funcional-2026-12-10.md)
 
 O incremento de filesystem corrige a publicação exclusiva de arquivos novos. A revisão independente deu parecer favorável ao diff. Passaram 992 testes JS, 88 Rust e 15 verificações WebDriver no executável extraído, incluindo recriação com confirmação após remoção externa. A corrida residual de namespace e a verificação em volumes além do NTFS local continuam pendentes. [Registro do Gate](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md#concorrência-do-filesystem--criação-exclusiva)
 

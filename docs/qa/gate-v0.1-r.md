@@ -8,6 +8,8 @@
 
 A branch local de estabilização retornou ao Gate com correções, hashes do NSIS e do executável extraído, fluxos empacotados verificados e critérios restantes. [Relatório de estabilização](gate-v0.1-r-estabilizacao-2026-12-08.md)
 
+O candidato mais recente é `22e9a42`, com 26 verificações WebDriver sobre a carga extraída e três amostras válidas de inicialização e memória. Consulte a matriz atual antes de usar os resultados históricos abaixo. [Lote funcional de 2026-12-10](gate-v0.1-r-lote-funcional-2026-12-10.md)
+
 ## Auditoria independente — classificação dos achados
 
 Legenda de estado:
