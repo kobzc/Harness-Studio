@@ -2,6 +2,14 @@
 
 **Atualizado:** 2026-12-10, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Implementação funcional em andamento
+
+O primeiro lote, `3b5e521`, inicia T2.3 do [plano v3](../plans/Harness-Studio-Plano-de-Implementacao-v3.md) pela persistência e consulta de sessões. A migração 004 mantém o vínculo com o projeto, a execução e a sessão-pai. O ciclo de vida valida as transições e compara uma revisão gravada na mesma operação. A atividade Sessões consulta o projeto selecionado e mantém o cache por projeto. A leitura segue o escopo de projetos cadastrados das demais RPCs de consulta.
+
+Passaram 97 testes direcionados de JavaScript/TypeScript em 12 arquivos, 3 testes Rust da allowlist do desktop, typecheck, lint, `cargo fmt --check` e `git diff --check`. A revisão independente do lote foi favorável após testes e correções para remoção de projeto com sessões, eventos atrasados após retorno ao mesmo estado e ordenação de horários UTC. Este lote foi verificado no código e em fixtures, sem gerar um novo pacote.
+
+O motor de execução ainda precisa criar sessões e vincular tarefas e execuções reais. Faltam a captura e paginação de eventos normalizados, o Agent Dock com execuções reais, recuperação após reinício, handoffs e retomada com contexto verificável. A listagem mantém retomada indisponível. Despacho, login e consumo de cota continuam condicionados à autorização contextual e à proteção contra cobrança, com integração restante de Routing Studio, Radar, Zero-Cota e relatórios. Os critérios do Gate encerrados sem homologação estão registrados abaixo.
+
 ## Checkpoint de encerramento da homologação
 
 O PO encerrou antecipadamente esta missão em favor da implementação funcional. O HEAD técnico do checkpoint é `eedeeb4`. O commit seguinte registra a situação do Gate. A nova missão prioriza autorização contextual e proteção contra cobrança, acompanhamento de execuções, sessões, tarefas e transferência de contexto, com integração entre Routing, Radar, Zero-Cota e relatórios. O despacho real segue bloqueado. Nenhum login ou turno de provedor foi executado.
