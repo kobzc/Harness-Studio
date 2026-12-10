@@ -34,6 +34,8 @@ export function SettingsView() {
   const locale = useUiStore((s) => s.locale);
   const geminiDock = useUiStore((s) => s.geminiDock);
   const [orbMode, setOrbMode] = useQuotaOrbMode();
+  const layoutInTopBar = useUiStore((s) => s.layoutControlsInTopBar);
+  const setLayoutInTopBar = useUiStore((s) => s.setLayoutControlsInTopBar);
 
   const changeTheme = (value: ThemeMode) => {
     const { theme, setTheme } = useUiStore.getState();
@@ -127,6 +129,34 @@ export function SettingsView() {
               onSelect={() => changeOrbMode('percent')}
             >
               <span>{t('settings.orbMode.percent')}</span>
+            </Choice>
+          </div>
+        </fieldset>
+      </Section>
+
+      <Section
+        id="layout"
+        title={t('settings.section.layout')}
+        hint={t('settings.layoutControls.hint')}
+      >
+        <fieldset>
+          <legend className="mb-1 text-xs font-medium text-fg">
+            {t('settings.layoutControls')}
+          </legend>
+          <div className="grid gap-1.5 sm:grid-cols-2">
+            <Choice
+              name="hs-layout-controls"
+              checked={!layoutInTopBar}
+              onSelect={() => setLayoutInTopBar(false)}
+            >
+              <span>{t('settings.layoutControls.flyout')}</span>
+            </Choice>
+            <Choice
+              name="hs-layout-controls"
+              checked={layoutInTopBar}
+              onSelect={() => setLayoutInTopBar(true)}
+            >
+              <span>{t('settings.layoutControls.topBar')}</span>
             </Choice>
           </div>
         </fieldset>

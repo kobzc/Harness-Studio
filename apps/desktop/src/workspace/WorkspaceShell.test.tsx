@@ -89,7 +89,9 @@ describe('WorkspaceShell', () => {
     renderWithQuery(<WorkspaceShell />);
 
     await waitForLayoutLoad(core, `layout:${PROJECT_A.id}`);
-    await user.click(screen.getByRole('button', { name: /mostrar agent dock/i }));
+    // Layout controls start collapsed into the menu above the Activity Bar gear.
+    await user.click(screen.getByRole('button', { name: 'Configurações' }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: /mostrar agent dock/i }));
     expect(layout().dock.visible).toBe(false);
 
     await waitFor(
@@ -419,6 +421,7 @@ describe('WorkspaceShell', () => {
     expect(screen.getByRole('tab', { name: 'Routing' })).toHaveAttribute('aria-selected', 'true');
 
     await user.click(within(nav).getByRole('button', { name: 'Configurações' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Abrir Configurações' }));
     expect(screen.getByRole('tab', { name: 'Configurações' })).toHaveAttribute(
       'aria-selected',
       'true',

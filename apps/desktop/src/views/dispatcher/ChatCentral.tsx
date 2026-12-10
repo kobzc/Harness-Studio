@@ -86,6 +86,9 @@ export function ChatCentral() {
   const { t, locale } = useT();
   const mode = useLayoutStore((s) => s.dispatcherMode);
   const setMode = useLayoutStore((s) => s.setDispatcherMode);
+  // The bottom panel is short: a compact header (the panel already names the Dispatcher) keeps
+  // the composer in view; the thread scrolls and the whole view scrolls only as a last resort.
+  const compact = useLayoutStore((s) => s.dispatcherLocation === 'panel');
 
   const [input, setInput] = useState('');
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -169,9 +172,17 @@ export function ChatCentral() {
   };
 
   return (
-    <section className="@container mx-auto flex h-full max-w-5xl flex-col gap-4 p-4">
-      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
-        <div className="space-y-1">
+    <section
+      className={`@container mx-auto flex h-full max-w-5xl flex-col overflow-y-auto ${
+        compact ? 'gap-2.5 px-4 py-2.5' : 'gap-4 p-4'
+      }`}
+    >
+      <header
+        className={`flex flex-wrap items-start justify-between gap-3 ${
+          compact ? '' : 'border-b border-line pb-4'
+        }`}
+      >
+        <div className={compact ? 'sr-only' : 'space-y-1'}>
           <div className="flex flex-wrap items-center gap-2.5">
             <MessageSquare className="h-5 w-5 text-accent" aria-hidden="true" />
             <h1 className="text-xl font-semibold tracking-tight text-fg">{t('chat.title')}</h1>
@@ -208,7 +219,9 @@ export function ChatCentral() {
           {mode === 'zero' && <QuickChips disabled={isSubmitting} onSelect={handleChipSelect} />}
           {mode === 'orchestrator' && <OrchestratorPanel />}
 
-          <div className="flex-1 space-y-4 overflow-y-auto pr-1">
+          <div
+            className={`flex-1 space-y-4 overflow-y-auto pr-1 ${compact ? 'min-h-8' : 'min-h-12'}`}
+          >
             {turns.length === 0 ? (
               <div className="rounded-xl border border-dashed border-line bg-panel/40 p-6 text-center text-sm text-muted">
                 {t('chat.emptyThread')}

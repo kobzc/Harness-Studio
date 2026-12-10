@@ -28,7 +28,8 @@ export function saveActiveFileTab(rootPath: string | null): void {
 
 /**
  * Ctrl+K palette and Ctrl+P "Ir para arquivo…" (also while typing), Ctrl+S save the active file
- * (also inside the editor), Ctrl+B side bar, Ctrl+J Agent Dock, Ctrl+O open a folder, Ctrl+W close
+ * (also inside the editor), Ctrl+B side bar, Ctrl+J bottom panel while the Dispatcher lives there
+ * (otherwise the Agent Dock), Ctrl+O open a folder, Ctrl+W close
  * the active tab (the Dispatcher tab is not closable; unsaved edits ask first).
  */
 export function useWorkspaceShortcuts(): void {
@@ -88,7 +89,11 @@ export function useWorkspaceShortcuts(): void {
         layout.toggleSidebar();
       } else if (key === 'j') {
         event.preventDefault();
-        layout.toggleDock();
+        if (layout.dispatcherLocation === 'panel') {
+          layout.togglePanel();
+        } else {
+          layout.toggleDock();
+        }
       } else if (key === 'w') {
         event.preventDefault();
         if (ownsLayout) {

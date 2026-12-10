@@ -12,12 +12,17 @@ export interface SplitterProps {
   onChange: (value: number) => void;
   /**
    * Which side of the splitter the resized region is on. `before` (side bar): moving right
-   * grows it. `after` (Agent Dock): moving left grows it.
+   * grows it. `after` (Agent Dock, bottom panel): moving left/up grows it.
    */
   region: 'before' | 'after';
+  /**
+   * `vertical` (default): a column divider resized along x with ArrowLeft/ArrowRight.
+   * `horizontal`: a row divider (bottom panel) resized along y with ArrowUp/ArrowDown.
+   */
+  orientation?: 'vertical' | 'horizontal';
 }
 
-/** Vertical divider: pointer drag, Arrow keys (16 px) and double-click to restore the default. */
+/** Divider: pointer drag, Arrow keys (16 px) and double-click to restore the default. */
 export function Splitter({
   label,
   value,
@@ -26,17 +31,22 @@ export function Splitter({
   defaultValue,
   onChange,
   region,
+  orientation = 'vertical',
 }: SplitterProps) {
   const [dragging, setDragging] = useState(false);
-  const drag = useRef<{ pointerId: number; startX: number; startValue: number } | null>(null);
+  const drag = useRef<{ pointerId: number; start: number; startValue: number } | null>(null);
   const sign = region === 'before' ? 1 : -1;
+  const horizontal = orientation === 'horizontal';
+  const [decrease, increase] = horizontal ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+  const coordinate = (event: PointerEvent<HTMLDivElement>) =>
+    horizontal ? event.clientY : event.clientX;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+    if (event.key !== decrease && event.key !== increase) {
       return;
     }
     event.preventDefault();
-    const direction = event.key === 'ArrowRight' ? 1 : -1;
+    const direction = event.key === increase ? 1 : -1;
     onChange(clamp(value + direction * sign * SPLITTER_KEY_STEP_PX, min, max));
   };
 
@@ -46,7 +56,7 @@ export function Splitter({
     }
     event.preventDefault();
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    drag.current = { pointerId: event.pointerId, startX: event.clientX, startValue: value };
+    drag.current = { pointerId: event.pointerId, start: coordinate(event), startValue: value };
     setDragging(true);
   };
 
@@ -55,7 +65,7 @@ export function Splitter({
     if (!current || current.pointerId !== event.pointerId) {
       return;
     }
-    onChange(clamp(current.startValue + sign * (event.clientX - current.startX), min, max));
+    onChange(clamp(current.startValue + sign * (coordinate(event) - current.start), min, max));
   };
 
   const endDrag = (event: PointerEvent<HTMLDivElement>) => {
@@ -71,7 +81,7 @@ export function Splitter({
     // biome-ignore lint/a11y/useSemanticElements: a focusable, resizable separator has no native element
     <div
       role="separator"
-      aria-orientation="vertical"
+      aria-orientation={orientation}
       aria-label={label}
       aria-valuenow={value}
       aria-valuemin={min}
@@ -84,7 +94,11 @@ export function Splitter({
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      className="relative z-10 w-px shrink-0 cursor-col-resize touch-none bg-line transition-colors before:absolute before:inset-y-0 before:-right-[3px] before:-left-[3px] before:content-[''] hover:bg-accent focus-visible:bg-accent focus-visible:outline-none data-[dragging=true]:bg-accent"
+      className={`relative z-10 shrink-0 touch-none bg-line transition-colors before:absolute before:content-[''] hover:bg-accent focus-visible:bg-accent focus-visible:outline-none data-[dragging=true]:bg-accent ${
+        horizontal
+          ? 'h-px w-full cursor-row-resize before:inset-x-0 before:-top-[3px] before:-bottom-[3px]'
+          : 'w-px cursor-col-resize before:inset-y-0 before:-right-[3px] before:-left-[3px]'
+      }`}
     />
   );
 }

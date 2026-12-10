@@ -2,6 +2,8 @@ import { Bot, FileCode2, Gauge, Route, Settings } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { useT } from '../i18n';
 import { type ActivityId, useLayoutStore } from '../store/layout';
+import { useUiStore } from '../store/ui';
+import { LayoutFlyoutGear } from './LayoutFlyout';
 
 const ICONS: Record<ActivityId, ComponentType<{ className?: string; strokeWidth?: number }>> = {
   explorer: FileCode2,
@@ -18,6 +20,7 @@ export function ActivityBar() {
   const sidebar = useLayoutStore((s) => s.sidebar);
   const activeTabId = useLayoutStore((s) => s.editor.activeTabId);
   const selectActivity = useLayoutStore((s) => s.selectActivity);
+  const layoutInTopBar = useUiStore((s) => s.layoutControlsInTopBar);
 
   const isCurrent = (id: ActivityId) =>
     id === 'explorer' || id === 'sessions'
@@ -55,7 +58,15 @@ export function ActivityBar() {
     >
       {MAIN.map(item)}
       <span className="flex-1" />
-      {item('settings')}
+      {/* With the layout controls collapsed out of the top bar, they live above the gear. */}
+      {layoutInTopBar ? (
+        item('settings')
+      ) : (
+        <LayoutFlyoutGear
+          current={isCurrent('settings')}
+          onOpenSettings={() => selectActivity('settings')}
+        />
+      )}
     </nav>
   );
 }

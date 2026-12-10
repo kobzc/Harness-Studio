@@ -12,6 +12,7 @@ import { ActivityBar } from './ActivityBar';
 import { AgentDockRegion } from './AgentDockRegion';
 import { CloseAppDialog } from './CloseAppDialog';
 import { DispatcherHost } from './DispatcherHost';
+import { DispatcherPanelRegion } from './DispatcherPanel';
 import { EditorArea } from './EditorArea';
 import { SideBar } from './SideBar';
 import { Splitter } from './Splitter';
@@ -24,9 +25,10 @@ import { useProjectWatcher } from './useProjectWatcher';
 import { useWorkspaceShortcuts } from './useWorkspaceShortcuts';
 
 /**
- * Workspace shell (ADR-0014): top bar (identity + search), activity bar, side bar, editor
- * area with typed tabs, Agent Dock and status bar (operational state). Exactly one
- * `DispatcherHost` lives here; its content moves between the Dispatcher tab and the Dock.
+ * Workspace shell (ADR-0014): integrated title bar (identity + search + window controls),
+ * activity bar, side bar, editor area with typed tabs and the bottom panel, Agent Dock and status
+ * bar (operational state). Exactly one `DispatcherHost` lives here; its content moves between the
+ * Dispatcher tab, the bottom panel and the Dock.
  */
 export function WorkspaceShell() {
   const { t } = useT();
@@ -62,7 +64,9 @@ export function WorkspaceShell() {
           </>
         )}
         <main className="min-w-0 flex-1">
-          <EditorArea preferencesLoaded={hydrated} />
+          <DispatcherPanelRegion>
+            <EditorArea preferencesLoaded={hydrated} />
+          </DispatcherPanelRegion>
         </main>
         {dock.visible && (
           <>

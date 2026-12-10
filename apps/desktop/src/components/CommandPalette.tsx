@@ -1,8 +1,8 @@
 import { Command } from 'cmdk';
 import {
   ArrowLeftRight,
-  ArrowLeftToLine,
   ArrowRightToLine,
+  ArrowUpToLine,
   Bot,
   FileCode2,
   FileText,
@@ -12,6 +12,7 @@ import {
   ListChecks,
   Maximize,
   MessageSquareText,
+  PanelBottom,
   PanelLeft,
   PanelRight,
   Route,
@@ -24,7 +25,12 @@ import { type MessageKey, useT } from '../i18n';
 import { getAppWindowTransport, toggleFullscreen } from '../lib/appWindow';
 import { matchFiles } from '../lib/fileMatch';
 import { useActiveProject, useProjectActions, useProjectsList } from '../lib/projects';
-import { type LayoutState, singletonTab, useLayoutStore } from '../store/layout';
+import {
+  type DispatcherLocation,
+  type LayoutState,
+  singletonTab,
+  useLayoutStore,
+} from '../store/layout';
 import { useUiStore } from '../store/ui';
 import { useProjectFiles } from '../views/explorer/queries';
 import { fileTab } from '../views/explorer/tabs';
@@ -43,7 +49,21 @@ interface PaletteCommand {
 const ITEM =
   'flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-fg aria-selected:bg-accent-soft aria-disabled:cursor-not-allowed aria-disabled:text-muted';
 
-function workspaceCommands(dispatcherInTab: boolean, rootPath: string | null): PaletteCommand[] {
+const MOVE_DISPATCHER: ReadonlyArray<{
+  location: DispatcherLocation;
+  label: MessageKey;
+  icon: ComponentType<{ className?: string }>;
+}> = [
+  { location: 'tab', label: 'palette.undockDispatcher', icon: ArrowUpToLine },
+  { location: 'panel', label: 'palette.panelDispatcher', icon: PanelBottom },
+  { location: 'dock', label: 'palette.dockDispatcher', icon: ArrowRightToLine },
+];
+
+function workspaceCommands(
+  dispatcherLocation: DispatcherLocation,
+  rootPath: string | null,
+): PaletteCommand[] {
+  const inPanel = dispatcherLocation === 'panel';
   return [
     {
       id: 'go-to-file',
@@ -95,12 +115,15 @@ function workspaceCommands(dispatcherInTab: boolean, rootPath: string | null): P
       icon: Settings,
       run: (l) => l.openTab(singletonTab('settings')),
     },
-    {
-      id: 'move-dispatcher',
-      label: dispatcherInTab ? 'palette.dockDispatcher' : 'palette.undockDispatcher',
-      icon: dispatcherInTab ? ArrowRightToLine : ArrowLeftToLine,
-      run: (l) => l.moveDispatcher(dispatcherInTab ? 'dock' : 'tab'),
-    },
+    // The two positions the Dispatcher is not in (tab, bottom panel, Agent Dock).
+    ...MOVE_DISPATCHER.filter((move) => move.location !== dispatcherLocation).map(
+      (move): PaletteCommand => ({
+        id: `move-dispatcher-${move.location}`,
+        label: move.label,
+        icon: move.icon,
+        run: (l) => l.moveDispatcher(move.location),
+      }),
+    ),
     {
       id: 'toggle-sidebar',
       label: 'palette.toggleSidebar',
@@ -113,8 +136,19 @@ function workspaceCommands(dispatcherInTab: boolean, rootPath: string | null): P
       label: 'palette.toggleDock',
       icon: PanelRight,
       run: (l) => l.toggleDock(),
-      shortcut: 'Ctrl+J',
+      ...(inPanel ? {} : { shortcut: 'Ctrl+J' }),
     },
+    ...(inPanel
+      ? [
+          {
+            id: 'toggle-panel',
+            label: 'palette.togglePanel' as const,
+            icon: PanelBottom,
+            run: (l: LayoutState) => l.togglePanel(),
+            shortcut: 'Ctrl+J',
+          },
+        ]
+      : []),
     ...(getAppWindowTransport()
       ? [
           {
@@ -177,7 +211,7 @@ export function CommandPalette() {
   const rootPath = useActiveProject()?.rootPath ?? null;
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const activeProjectId = useUiStore((s) => s.activeProjectId);
-  const dispatcherInTab = useLayoutStore((s) => s.dispatcherLocation === 'tab');
+  const dispatcherLocation = useLayoutStore((s) => s.dispatcherLocation);
   const actions = useProjectActions();
   const projects = useProjectsList();
   const { t } = useT();
@@ -271,7 +305,7 @@ export function CommandPalette() {
                 heading={t('palette.groupNavigation')}
                 className="mb-2 text-[11px] font-medium text-muted"
               >
-                {workspaceCommands(dispatcherInTab, rootPath).map((command) => {
+                {workspaceCommands(dispatcherLocation, rootPath).map((command) => {
                   const Icon = command.icon;
                   const label = t(command.label);
                   return (

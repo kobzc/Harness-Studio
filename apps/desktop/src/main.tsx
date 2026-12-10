@@ -6,7 +6,7 @@ import '@fontsource-variable/jetbrains-mono';
 import { App } from './App';
 import './index.css';
 import { applyLocale, detectLocale, readStoredLocale } from './i18n/core';
-import { useUiStore } from './store/ui';
+import { readLayoutControlsInTopBar, useUiStore } from './store/ui';
 import { readStoredTheme } from './theme/theme';
 
 // Seed the store from the pre-paint mirror so the first React render matches the painted theme;
@@ -18,6 +18,7 @@ useUiStore.setState({
   theme: storedTheme.mode,
   themeName: storedTheme.name,
   locale: initialLocale,
+  layoutControlsInTopBar: readLayoutControlsInTopBar(),
 });
 
 const rootEl = document.getElementById('root');

@@ -17,6 +17,29 @@ export function isQuotaOrbMode(value: unknown): value is QuotaOrbMode {
   return (QUOTA_ORB_MODES as readonly unknown[]).includes(value);
 }
 
+/**
+ * "Mostrar controles de layout na barra superior" (DESIGN.md). Off by default: the controls then
+ * live in the flyout above the Activity Bar gear. A WebView-local shell preference (localStorage),
+ * like the pre-paint theme and locale mirrors; it carries no project or account data.
+ */
+export const LAYOUT_CONTROLS_STORAGE_KEY = 'hs.layoutControlsInTopBar';
+
+export function readLayoutControlsInTopBar(): boolean {
+  try {
+    return localStorage.getItem(LAYOUT_CONTROLS_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function rememberLayoutControlsInTopBar(value: boolean): void {
+  try {
+    localStorage.setItem(LAYOUT_CONTROLS_STORAGE_KEY, String(value));
+  } catch {
+    // Storage unavailable: the choice lasts for this window only.
+  }
+}
+
 export const DEFAULT_GEMINI_DOCK: GeminiDockSettings = GeminiDockSettingsSchema.parse(undefined);
 
 /** A failed project action, kept untranslated so the text follows the locale at render time. */
@@ -44,6 +67,7 @@ export interface UiState {
   activeProjectId: string | null;
   geminiDock: GeminiDockSettings;
   quotaOrbMode: QuotaOrbMode;
+  layoutControlsInTopBar: boolean;
   /** Opening without a mode shows the commands. */
   setCommandPaletteOpen: (open: boolean, mode?: CommandPaletteMode) => void;
   setProjectSwitcherOpen: (open: boolean) => void;
@@ -56,6 +80,7 @@ export interface UiState {
   setActiveProjectId: (projectId: string | null) => void;
   setGeminiDock: (settings: GeminiDockSettings) => void;
   setQuotaOrbMode: (mode: QuotaOrbMode) => void;
+  setLayoutControlsInTopBar: (value: boolean) => void;
   reset: () => void;
 }
 
@@ -73,6 +98,7 @@ const initialState = {
   activeProjectId: null as string | null,
   geminiDock: { ...DEFAULT_GEMINI_DOCK },
   quotaOrbMode: 'compact' as QuotaOrbMode,
+  layoutControlsInTopBar: false,
 };
 
 export const useUiStore = create<UiState>((set) => ({
@@ -93,6 +119,10 @@ export const useUiStore = create<UiState>((set) => ({
   setActiveProjectId: (activeProjectId) => set({ activeProjectId }),
   setGeminiDock: (geminiDock) => set({ geminiDock }),
   setQuotaOrbMode: (quotaOrbMode) => set({ quotaOrbMode }),
+  setLayoutControlsInTopBar: (layoutControlsInTopBar) => {
+    rememberLayoutControlsInTopBar(layoutControlsInTopBar);
+    set({ layoutControlsInTopBar });
+  },
   reset: () => {
     applyLocale(initialState.locale);
     set({ ...initialState, geminiDock: { ...DEFAULT_GEMINI_DOCK } });

@@ -4,7 +4,8 @@ import { create } from 'zustand';
 /**
  * Workspace layout store (ADR-0014, Arquitetura v4 §3–§5).
  *
- * Slices: `sidebar`, `dock`, `editor` (typed tabs), `dispatcherLocation`, `dispatcherMode` and the
+ * Slices: `sidebar`, `dock`, `panel` (bottom panel), `editor` (typed tabs), `dispatcherLocation`,
+ * `dispatcherMode` and the
  * Agent Dock panes (`dockPanes`, `maximizedPaneId`). Only these are persisted, per project, under `settings` key `layout:<projectId>` (`layout:_none` without a
  * project); global preferences keep their own keys in `store/ui.ts`.
  * `dispatcherTargets` (DOM nodes) and `tabOrder` (MRU, drives the mount cap) are runtime only.
@@ -55,7 +56,9 @@ export interface TabRef {
   ref?: string;
 }
 
-export type DispatcherLocation = 'tab' | 'dock';
+/** Central tab, bottom panel under the editor, or the Agent Dock on the right. */
+export const DISPATCHER_LOCATIONS = ['tab', 'panel', 'dock'] as const;
+export type DispatcherLocation = (typeof DISPATCHER_LOCATIONS)[number];
 
 export const DISPATCHER_MODES = ['zero', 'direct', 'orchestrator'] as const;
 export type DispatcherMode = (typeof DISPATCHER_MODES)[number];
@@ -85,6 +88,8 @@ export interface DockPaneState {
 export interface ProjectLayout {
   sidebar: { visible: boolean; width: number; activity: SidebarActivity };
   dock: { visible: boolean; width: number };
+  /** Bottom panel (hosts the Dispatcher while `dispatcherLocation` is `panel`). */
+  panel: { visible: boolean; height: number; maximized: boolean };
   editor: { tabs: TabRef[]; activeTabId: string | null };
   dispatcherLocation: DispatcherLocation;
   dispatcherMode: DispatcherMode;
@@ -97,6 +102,8 @@ export const SIDEBAR_WIDTH_BOUNDS = { min: 180, max: 480 } as const;
 export const DOCK_WIDTH_BOUNDS = { min: 280, max: 720 } as const;
 export const DEFAULT_SIDEBAR_WIDTH = 260;
 export const DEFAULT_DOCK_WIDTH = 380;
+export const PANEL_HEIGHT_BOUNDS = { min: 160, max: 1200 } as const;
+export const DEFAULT_PANEL_HEIGHT = 300;
 export const MOUNTED_TAB_LIMIT = 8;
 export const LAYOUT_SAVE_DEBOUNCE_MS = 500;
 export const DISPATCHER_TAB_ID = 'dispatcher';
@@ -113,6 +120,7 @@ export function defaultLayout(): ProjectLayout {
   return {
     sidebar: { visible: true, width: DEFAULT_SIDEBAR_WIDTH, activity: 'explorer' },
     dock: { visible: true, width: DEFAULT_DOCK_WIDTH },
+    panel: { visible: true, height: DEFAULT_PANEL_HEIGHT, maximized: false },
     editor: { tabs: [singletonTab('dispatcher')], activeTabId: DISPATCHER_TAB_ID },
     dispatcherLocation: 'tab',
     dispatcherMode: DEFAULT_DISPATCHER_MODE,
@@ -257,8 +265,13 @@ export function sanitizeLayout(value: unknown): ProjectLayout {
 
   const sidebar = isRecord(value.sidebar) ? value.sidebar : {};
   const dock = isRecord(value.dock) ? value.dock : {};
+  const panel = isRecord(value.panel) ? value.panel : {};
   const editor = isRecord(value.editor) ? value.editor : {};
-  const location: DispatcherLocation = value.dispatcherLocation === 'dock' ? 'dock' : 'tab';
+  const location: DispatcherLocation = (DISPATCHER_LOCATIONS as readonly unknown[]).includes(
+    value.dispatcherLocation,
+  )
+    ? (value.dispatcherLocation as DispatcherLocation)
+    : 'tab';
 
   const tabs: TabRef[] = [];
   if (Array.isArray(editor.tabs)) {
@@ -303,6 +316,14 @@ export function sanitizeLayout(value: unknown): ProjectLayout {
           ? clamp(dock.width, DOCK_WIDTH_BOUNDS.min, DOCK_WIDTH_BOUNDS.max)
           : base.dock.width,
     },
+    panel: {
+      visible: typeof panel.visible === 'boolean' ? panel.visible : base.panel.visible,
+      height:
+        typeof panel.height === 'number' && Number.isFinite(panel.height)
+          ? clamp(panel.height, PANEL_HEIGHT_BOUNDS.min, PANEL_HEIGHT_BOUNDS.max)
+          : base.panel.height,
+      maximized: panel.maximized === true,
+    },
     editor: normalizeEditor(
       {
         tabs,
@@ -334,6 +355,12 @@ export interface LayoutState extends ProjectLayout {
   resetDockWidth: () => void;
   setDockVisible: (visible: boolean) => void;
   toggleDock: () => void;
+  setPanelHeight: (height: number) => void;
+  resetPanelHeight: () => void;
+  setPanelVisible: (visible: boolean) => void;
+  /** Shows or hides the bottom panel; with the Dispatcher elsewhere, moves it into the panel. */
+  togglePanel: () => void;
+  togglePanelMaximized: () => void;
   selectActivity: (activity: ActivityId) => void;
   showSidebar: (activity: SidebarActivity) => void;
   openTab: (tab: TabRef) => void;
@@ -399,6 +426,26 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
   setDockVisible: (visible) => set((s) => ({ dock: { ...s.dock, visible } })),
   toggleDock: () => set((s) => ({ dock: { ...s.dock, visible: !s.dock.visible } })),
 
+  setPanelHeight: (height) =>
+    set((s) => ({
+      panel: {
+        ...s.panel,
+        height: clamp(height, PANEL_HEIGHT_BOUNDS.min, PANEL_HEIGHT_BOUNDS.max),
+      },
+    })),
+  resetPanelHeight: () => get().setPanelHeight(DEFAULT_PANEL_HEIGHT),
+  setPanelVisible: (visible) => set((s) => ({ panel: { ...s.panel, visible } })),
+  togglePanel: () => {
+    const { dispatcherLocation, panel } = get();
+    if (dispatcherLocation !== 'panel') {
+      get().moveDispatcher('panel');
+      return;
+    }
+    set({ panel: { ...panel, visible: !panel.visible } });
+  },
+  togglePanelMaximized: () =>
+    set((s) => ({ panel: { ...s.panel, visible: true, maximized: !s.panel.maximized } })),
+
   selectActivity: (activity) => {
     if (activity === 'explorer' || activity === 'sessions') {
       const { sidebar } = get();
@@ -454,34 +501,38 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
       if (s.dispatcherLocation === location) {
         return {};
       }
-      if (location === 'dock') {
+      if (location === 'tab') {
         const editor = normalizeEditor(
-          {
-            tabs: s.editor.tabs,
-            activeTabId:
-              s.editor.activeTabId === DISPATCHER_TAB_ID
-                ? (s.tabOrder.find((id) => id !== DISPATCHER_TAB_ID) ?? null)
-                : s.editor.activeTabId,
-          },
-          'dock',
+          { tabs: s.editor.tabs, activeTabId: DISPATCHER_TAB_ID },
+          'tab',
         );
         return {
-          dispatcherLocation: 'dock',
-          dock: { ...s.dock, visible: true },
+          dispatcherLocation: 'tab',
           editor,
-          tabOrder: s.tabOrder.filter((id) => id !== DISPATCHER_TAB_ID),
-          ...normalizePanes(s.dockPanes, 'dock', s.maximizedPaneId),
+          tabOrder: touch(s.tabOrder, DISPATCHER_TAB_ID),
+          ...normalizePanes(s.dockPanes, 'tab', s.maximizedPaneId),
         };
       }
+      // Leaving the tabs (or switching between the panel and the dock): the Dispatcher tab goes
+      // away and the most recently used other tab becomes active.
       const editor = normalizeEditor(
-        { tabs: s.editor.tabs, activeTabId: DISPATCHER_TAB_ID },
-        'tab',
+        {
+          tabs: s.editor.tabs,
+          activeTabId:
+            s.editor.activeTabId === DISPATCHER_TAB_ID
+              ? (s.tabOrder.find((id) => id !== DISPATCHER_TAB_ID) ?? null)
+              : s.editor.activeTabId,
+        },
+        location,
       );
       return {
-        dispatcherLocation: 'tab',
+        dispatcherLocation: location,
+        ...(location === 'dock'
+          ? { dock: { ...s.dock, visible: true } }
+          : { panel: { ...s.panel, visible: true } }),
         editor,
-        tabOrder: touch(s.tabOrder, DISPATCHER_TAB_ID),
-        ...normalizePanes(s.dockPanes, 'tab', s.maximizedPaneId),
+        tabOrder: s.tabOrder.filter((id) => id !== DISPATCHER_TAB_ID),
+        ...normalizePanes(s.dockPanes, location, s.maximizedPaneId),
       };
     }),
 
@@ -567,8 +618,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
     }),
 
   focusDispatcher: () => {
-    if (get().dispatcherLocation === 'tab') {
+    const location = get().dispatcherLocation;
+    if (location === 'tab') {
       get().activateTab(DISPATCHER_TAB_ID);
+    } else if (location === 'panel') {
+      get().setPanelVisible(true);
     } else {
       get().setDockVisible(true);
     }
@@ -602,6 +656,7 @@ export function pickPersistedLayout(state: ProjectLayout): ProjectLayout {
   return {
     sidebar: { ...state.sidebar },
     dock: { ...state.dock },
+    panel: { ...state.panel },
     editor: {
       tabs: state.editor.tabs.map((tab) => ({ ...tab })),
       activeTabId: state.editor.activeTabId,
