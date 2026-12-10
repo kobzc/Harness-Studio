@@ -5,29 +5,77 @@ import { mkdir, mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const [appArg, driverArg] = process.argv.slice(2);
-if (process.platform !== 'win32' || !appArg || !driverArg) {
+const [appArg, driverArg, mode] = process.argv.slice(2);
+const nativePicker = mode === '--native' || mode === '--native-picker';
+const nativeVerify = mode === '--native' || mode === '--native-verify';
+if (
+  process.platform !== 'win32' ||
+  !appArg ||
+  !driverArg ||
+  (mode && !nativePicker && !nativeVerify)
+) {
   throw Error(
-    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe>',
+    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify]',
   );
 }
 const app = resolve(appArg);
 const evidence = await mkdtemp(join(tmpdir(), 'hs-release-webdriver-'));
 const dataDir = join(evidence, 'data');
+const tokenPath = join(dataDir, 'core.token');
 const fixture = join(evidence, 'Projeto Árvore sem Git');
+const gitFixtureName = 'Projeto Git de teste';
+const gitFixture = join(evidence, gitFixtureName);
 const sample = join(fixture, 'amostra.ts');
+const gitSample = join(gitFixture, 'amostra.ts');
 const initialText = '// Harness Studio · ação\n';
+const gitText = '// raiz Git independente\n';
 await mkdir(fixture);
+await mkdir(gitFixture);
 await writeFile(sample, initialText);
+await writeFile(gitSample, gitText);
+if (nativeVerify) {
+  const verifyDir = join(gitFixture, '.harness-studio');
+  await mkdir(verifyDir);
+  await writeFile(
+    join(verifyDir, 'verify.yaml'),
+    `version: 1
+steps:
+  - id: local_fixture
+    run: [${JSON.stringify(process.execPath)}, "-e", "console.log('HS_QA_VERIFY_LOCAL')"]
+    timeout_s: 10
+`,
+  );
+}
+const gitEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: 'NUL',
+};
+const git = (...args) =>
+  execFileSync('git', args, { cwd: gitFixture, env: gitEnv, windowsHide: true, stdio: 'ignore' });
+git('-c', 'init.templateDir=', 'init');
+git('add', '--', '.');
+git(
+  '-c',
+  'user.name=Harness Studio QA',
+  '-c',
+  'user.email=qa@example.invalid',
+  'commit',
+  '--no-gpg-sign',
+  '-m',
+  'E2E fixture',
+);
 const pipe = `\\\\.\\pipe\\hs-release-webdriver-${randomUUID()}`;
 
 // Seed the isolated database before the supervised package starts.
 const { runCoreMain } = await import(pathToFileURL(join(dirname(app), 'core/main.mjs')).href);
 const seed = await runCoreMain({
   dataDir,
+  tokenPath,
   pipePath: `${pipe}-seed`,
   readers: {},
   parentPid: null,
@@ -37,6 +85,7 @@ const seed = await runCoreMain({
 let project;
 try {
   seed.repos.settings.set('locale', 'pt-BR');
+  seed.projects.open((await seed.projects.add(gitFixture)).id);
   project = seed.projects.open((await seed.projects.add(fixture)).id);
 } finally {
   await seed.close();
@@ -68,7 +117,7 @@ async function eventually(label, check) {
 }
 
 async function withCoreRpc(action, tokenOverride) {
-  const token = (tokenOverride ?? (await readFile(join(dataDir, 'core.token'), 'utf8'))).trim();
+  const token = (tokenOverride ?? (await readFile(tokenPath, 'utf8'))).trim();
   const socket = createConnection(pipe);
   const responses = new Map();
   let pending = '';
@@ -117,18 +166,22 @@ async function withCoreRpc(action, tokenOverride) {
 const debugPort = await reserveLocalPort();
 let driverPort = await reserveLocalPort();
 while (driverPort === debugPort) driverPort = await reserveLocalPort();
-const shell = spawn(app, [], {
-  windowsHide: true,
-  env: {
-    ...process.env,
-    HARNESS_STUDIO_DISABLE_PROVIDER_READS: '1',
-    HARNESS_STUDIO_DATA_DIR: dataDir,
-    HARNESS_STUDIO_PIPE: pipe,
-    WEBVIEW2_USER_DATA_FOLDER: join(evidence, 'webview'),
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort} --remote-debugging-address=127.0.0.1`,
-  },
-});
-const driver = spawn(resolve(driverArg), [`--port=${driverPort}`, '--allowed-ips=127.0.0.1'], {
+const launchedAt = performance.now();
+const startShell = () =>
+  spawn(app, [], {
+    windowsHide: true,
+    env: {
+      ...process.env,
+      HARNESS_STUDIO_DISABLE_PROVIDER_READS: '1',
+      HARNESS_STUDIO_DATA_DIR: dataDir,
+      HARNESS_STUDIO_PIPE: pipe,
+      HARNESS_STUDIO_TOKEN_FILE: tokenPath,
+      WEBVIEW2_USER_DATA_FOLDER: join(evidence, 'webview'),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort} --remote-debugging-address=127.0.0.1`,
+    },
+  });
+let shell = startShell();
+const driver = spawn(resolve(driverArg), [`--port=${driverPort}`], {
   windowsHide: true,
   stdio: 'ignore',
 });
@@ -165,17 +218,15 @@ async function findElement(selector) {
 async function click(selector) {
   await command(`/element/${await findElement(selector)}/click`, 'POST', {});
 }
-async function press(control, key) {
+async function press(...keys) {
   await command('/actions', 'POST', {
     actions: [
       {
         id: 'qa-keys',
         type: 'key',
         actions: [
-          { type: 'keyDown', value: control },
-          { type: 'keyDown', value: key },
-          { type: 'keyUp', value: key },
-          { type: 'keyUp', value: control },
+          ...keys.map((value) => ({ type: 'keyDown', value })),
+          ...keys.reverse().map((value) => ({ type: 'keyUp', value })),
         ],
       },
     ],
@@ -197,20 +248,76 @@ async function clickText(label, selector = 'button') {
   await click(`[data-hs-driver="${label}"]`);
 }
 const button = (label) => clickText(label);
-async function screenshot(name) {
-  await writeFile(
-    join(evidence, `${name}.png`),
-    Buffer.from(await command('/screenshot'), 'base64'),
+
+function handleNativeDialog(action) {
+  const script = fileURLToPath(new URL('./native-dialog.ps1', import.meta.url));
+  execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-File',
+      script,
+      '-AppPid',
+      String(shell.pid),
+      '-Action',
+      action,
+    ],
+    { windowsHide: true, encoding: 'utf8', timeout: 15_000 },
   );
 }
-
-try {
-  await eventually('WebDriver status', () => request('/status'));
-  if (spawnError) throw spawnError;
-  await eventually(
-    'WebView2 startup',
-    async () => (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).ok,
+function snapshotDirectChildren(pid) {
+  const output = execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${pid}' | Select-Object ProcessId, Name | ConvertTo-Json -Compress`,
+    ],
+    { windowsHide: true, encoding: 'utf8', timeout: 10_000 },
   );
+  return output.trim() ? [].concat(JSON.parse(output)) : [];
+}
+
+function processExited(pid) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    if (error.code === 'ESRCH') return true;
+    throw error;
+  }
+}
+
+function listenerOwners(port) {
+  const output = execFileSync('netstat.exe', ['-ano', '-p', 'tcp'], {
+    windowsHide: true,
+    encoding: 'utf8',
+    timeout: 5_000,
+  });
+  return output.split('\n').flatMap((line) => {
+    const [protocol, local, peer, , pid] = line.trim().split(/\s+/);
+    return protocol === 'TCP' && local === `127.0.0.1:${port}` && peer === '0.0.0.0:0'
+      ? [Number(pid)]
+      : [];
+  });
+}
+
+async function attachWebview() {
+  const [driverOwner, webviewOwner] = await eventually('loopback listeners', () => {
+    if (spawnError) throw spawnError;
+    const owners = [listenerOwners(driverPort), listenerOwners(debugPort)];
+    return owners.every((entry) => entry.length === 1) ? owners.map(([owner]) => owner) : null;
+  });
+  assert.equal(driverOwner, driver.pid, 'WebDriver port must belong to the launched driver');
+  assert.ok(
+    snapshotDirectChildren(shell.pid).some(
+      (entry) => entry.ProcessId === webviewOwner && entry.Name === 'msedgewebview2.exe',
+    ),
+    'debug port must belong to the isolated WebView2',
+  );
+  await eventually('WebDriver status', () => request('/status'));
   const result = await request('/session', 'POST', {
     capabilities: {
       alwaysMatch: {
@@ -220,9 +327,39 @@ try {
     },
   });
   session = result.sessionId;
+  return result.capabilities.browserVersion;
+}
+
+async function openSample() {
+  if (
+    !(await execute(
+      'return document.querySelector(\'button[aria-label="Explorer"]\')?.getAttribute("aria-pressed") === "true";',
+    ))
+  ) {
+    await button('Explorer');
+  }
+  if (
+    await execute(
+      'return [...document.querySelectorAll("button")].some(button => button.getClientRects().length && button.textContent.trim() === "Árvore");',
+    )
+  ) {
+    await button('Árvore');
+  }
+  await button('amostra.ts');
+}
+async function screenshot(name) {
+  await writeFile(
+    join(evidence, `${name}.png`),
+    Buffer.from(await command('/screenshot'), 'base64'),
+  );
+}
+
+try {
+  const webviewVersion = await attachWebview();
   await eventually('three global circles', () =>
     execute('return document.querySelectorAll("header [data-testid^=quota-orb-]").length === 3'),
   );
+  const chromeVisibleMs = Math.round(performance.now() - launchedAt);
   checks.push('Three global quota circles rendered');
 
   const csp = await execute(`
@@ -267,21 +404,16 @@ try {
       (await rpc('projects.list', {})).some((entry) => entry.id === project.id),
     ),
   );
+  const registryRespondedMs = Math.round(performance.now() - launchedAt);
   await eventually('Unicode project loaded', () =>
     execute('return document.body.innerText.includes("Projeto Árvore sem Git")'),
   );
-  if (
-    !(await execute(
-      'return document.querySelector(\'button[aria-label="Explorer"]\')?.getAttribute("aria-pressed") === "true";',
-    ))
-  ) {
-    await button('Explorer');
-  }
-  await button('amostra.ts');
+  await openSample();
   await eventually('text read from the Unicode path', () =>
     execute('return document.querySelector(".cm-content")?.textContent.includes("ação")'),
   );
   checks.push('Opened the source file from Explorer in the Unicode project without Git');
+  const explorerReadableMs = Math.round(performance.now() - launchedAt);
   await screenshot('explorer-editor');
 
   const activeEditor = '[data-tab-panel]:not([hidden]) .cm-content';
@@ -301,7 +433,6 @@ try {
   );
   checks.push('The packaged watcher refreshed the clean editor after an external change');
 
-  const tokenPath = join(dataDir, 'core.token');
   const originalToken = await readFile(tokenPath, 'utf8');
   const concurrentShell = spawn(app, [], {
     windowsHide: true,
@@ -310,6 +441,7 @@ try {
       HARNESS_STUDIO_DISABLE_PROVIDER_READS: '1',
       HARNESS_STUDIO_DATA_DIR: dataDir,
       HARNESS_STUDIO_PIPE: pipe,
+      HARNESS_STUDIO_TOKEN_FILE: tokenPath,
       WEBVIEW2_USER_DATA_FOLDER: join(evidence, 'webview-concurrent'),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '',
     },
@@ -324,6 +456,7 @@ try {
   } finally {
     if (concurrentShell.exitCode === null) concurrentShell.kill();
   }
+  const restartStartedAt = performance.now();
   await execute('return window.__TAURI_INTERNALS__.invoke("core_restart");');
   await eventually('the restarted core publishes a fresh token', async () => {
     if ((await readFile(tokenPath, 'utf8')) === originalToken) return false;
@@ -355,6 +488,48 @@ try {
     return false;
   });
   checks.push('The selected and still registered project resumed watching after a core restart');
+  const watcherRecoveredMs = Math.round(performance.now() - restartStartedAt);
+  const priorCoreToken = (await readFile(tokenPath, 'utf8')).trim();
+  const crashStartedAt = performance.now();
+  execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `$ErrorActionPreference = 'Stop'
+    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = ${shell.pid} AND Name = 'node.exe'")
+    if ($children.Count -ne 1) { throw 'Expected one supervised Node process' }
+    $parent = Get-Process -Id ${shell.pid}
+    if ($children[0].CreationDate -lt $parent.StartTime -or
+      $children[0].CommandLine.IndexOf($env:HS_QA_EXPECTED_CORE, [StringComparison]::OrdinalIgnoreCase) -lt 0 -or
+      $children[0].CommandLine -notmatch '--supervised-ipc') { throw 'Node does not belong to this packaged run' }
+    $child = Get-Process -Id $children[0].ProcessId
+    try {
+      [void]$child.Handle
+      if ([Math]::Abs($child.StartTime.ToUniversalTime().Ticks - $children[0].CreationDate.ToUniversalTime().Ticks) -gt 10) {
+        throw 'The supervised process identity changed'
+      }
+      $child.Kill()
+    } finally { $child.Dispose() }`,
+    ],
+    {
+      windowsHide: true,
+      timeout: 10_000,
+      env: { ...process.env, HS_QA_EXPECTED_CORE: join(dirname(app), 'core', 'main.mjs') },
+    },
+  );
+  await eventually('automatic recovery after loss of the isolated core', async () => {
+    if ((await readFile(tokenPath, 'utf8')).trim() === priorCoreToken) return false;
+    return await execute(
+      'return window.__TAURI_INTERNALS__.invoke("core_status").then(status => status.state === "ready");',
+    );
+  });
+  assert.deepEqual(await withCoreRpc((rpc) => rpc('core.ping', {})), { ok: true });
+  const crashRecoveredMs = Math.round(performance.now() - crashStartedAt);
+  checks.push(
+    'The isolated core restarted automatically after an abrupt exit and answered the tool client',
+  );
   await command(`/element/${await findElement(activeEditor)}/value`, 'POST', {
     text: '// local draft',
   });
@@ -415,6 +590,59 @@ try {
   );
   checks.push('The packaged editor recreated an externally deleted file after confirmation');
 
+  const selectProject = async (name) => {
+    await button('Trocar de projeto');
+    await clickText(name, '[aria-label="Projetos recentes"] li button span.font-medium');
+    await eventually(`active project ${name}`, () =>
+      execute(
+        'return document.querySelector(\'button[aria-label="Trocar de projeto"]\')?.textContent.includes(arguments[0]);',
+        name,
+      ),
+    );
+  };
+  if (nativePicker) {
+    const before = await withCoreRpc((rpc) => rpc('projects.list', {}));
+    await button('Trocar de projeto');
+    await click('[role=dialog][aria-label="Trocar de projeto"] button');
+    handleNativeDialog('cancel-folder');
+    assert.deepEqual(await withCoreRpc((rpc) => rpc('projects.list', {})), before);
+    assert.equal(
+      await withCoreRpc((rpc) => rpc('settings.get', { key: 'active_project_id' })),
+      project.id,
+    );
+    await press('\uE00C');
+    checks.push('Cancelling the native folder picker preserved the registry and active project');
+  }
+  await command(`/element/${await findElement(activeEditor)}/value`, 'POST', {
+    text: '// rascunho apenas da raiz Unicode',
+  });
+  await eventually('Unicode project has a draft', () =>
+    execute('return Boolean(document.querySelector("[data-testid=tab-dirty]"))'),
+  );
+  await selectProject(gitFixtureName);
+  await openSample();
+  await eventually('same relative path has its own Git content', () =>
+    execute(
+      'return document.querySelector(arguments[0])?.textContent.includes("raiz Git independente");',
+      activeEditor,
+    ),
+  );
+  await selectProject('Projeto Árvore sem Git');
+  await eventually('switching back restores the Unicode draft', () =>
+    execute(
+      'return document.querySelector(arguments[0])?.textContent.includes("rascunho apenas da raiz Unicode");',
+      activeEditor,
+    ),
+  );
+  await press('\uE009', 's');
+  await eventually('save went to the Unicode root', async () =>
+    (await readFile(sample, 'utf8')).includes('rascunho apenas da raiz Unicode'),
+  );
+  assert.equal(await readFile(gitSample, 'utf8'), gitText);
+  checks.push(
+    'Project switch preserved separate editor buffers and write destinations for the same path',
+  );
+
   await button('Configurações');
   await clickText('Abrir Configurações', '[role=menuitem]');
   await clickText('Escuro', 'label');
@@ -456,46 +684,60 @@ try {
   );
   checks.push('Applied and simulated a schema v2 routing policy from the packaged shell');
   await screenshot('routing-studio');
+  const localPreview = await execute(
+    `const projectId = arguments[0];
+    const call = (method, params) => window.__TAURI_INTERNALS__.invoke("core_call", { method, params });
+    return call("dispatch.options", { projectId }).then(options => {
+      const option = options.find(item => item.target.model === "gpt-6.1-terra");
+      return option && call("dispatch.preview", { projectId, taskClass: "N1", target: { ...option.target, serviceTier: "standard" } });
+    });`,
+    project.id,
+  );
+  assert.equal(localPreview?.accepted, false);
+  assert.equal(localPreview?.reason, 'coverage_unverified');
+  assert.equal(localPreview?.target.target.model, 'gpt-6.1-terra');
+  checks.push(
+    'Packaged dispatch options and preview refused the exact target without authenticated coverage',
+  );
 
+  await selectProject(gitFixtureName);
   await button('Harness Studio · abrir o Dispatcher');
-  const textarea = await eventually('Dispatcher text area', () =>
-    command('/element', 'POST', {
-      using: 'css selector',
-      value: 'textarea[aria-label="Mensagem para o Dispatcher"]',
-    }),
+  await button('O que mudou?');
+  await eventually('Dispatcher shows a local answer in the central slot', () =>
+    execute(
+      'return Boolean(document.querySelector(\'[data-testid=dispatcher-slot-tab] [data-intent="changes"]\'));',
+    ),
   );
-  const editorId = textarea['element-6066-11e4-a52e-4f735466cecf'];
+  const composer = 'textarea[aria-label="Mensagem para o Dispatcher"]';
+  const editorId = await findElement(composer);
   await command(`/element/${editorId}/value`, 'POST', { text: 'rascunho Unicode' });
-  await button('Encaixar o Dispatcher aqui');
-  await eventually('docked Dispatcher draft', () =>
-    execute(
-      'return document.querySelector("textarea[aria-label=\\"Mensagem para o Dispatcher\\"]")?.value === "rascunho Unicode"',
-    ),
-  );
+  const dispatcherAt = async (location) => {
+    const slot = `[data-testid="dispatcher-slot-${location}"]`;
+    await eventually(`Dispatcher state in ${location}`, () =>
+      execute(
+        `const area = document.querySelector(arguments[0]);
+        const input = area?.querySelector(arguments[1]);
+        return input?.getClientRects().length > 0 && input.value === "rascunho Unicode"
+          && Boolean(area.querySelector('[data-intent="changes"]'))
+          && Boolean(area.querySelector('input[type="radio"][value="zero"]:checked'));`,
+        slot,
+        composer,
+      ),
+    );
+    assert.equal(await findElement(`${slot} ${composer}`), editorId);
+  };
+  await press('\uE009', 'k');
+  await clickText('Mover o Dispatcher para o painel inferior', '[role=option]');
+  await dispatcherAt('panel');
+  await button('Mover o Dispatcher para o Agent Dock');
+  await dispatcherAt('dock');
   await button('Devolver o Dispatcher às abas');
-  await eventually('restored Dispatcher draft', () =>
-    execute(
-      'return document.querySelector("textarea[aria-label=\\"Mensagem para o Dispatcher\\"]")?.value === "rascunho Unicode"',
-    ),
+  await dispatcherAt('tab');
+  checks.push(
+    'The same Dispatcher composer, local conversation and draft were preserved through all three placements',
   );
-  checks.push('Dispatcher draft preserved after docking and restoring');
   await screenshot('dispatcher-restored');
 
-  const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: 'NUL' };
-  const git = (...args) =>
-    execFileSync('git', args, { cwd: fixture, env: gitEnv, windowsHide: true, stdio: 'ignore' });
-  git('-c', 'init.templateDir=', 'init');
-  git(
-    '-c',
-    'user.name=Harness Studio QA',
-    '-c',
-    'user.email=qa@example.invalid',
-    'commit',
-    '--allow-empty',
-    '--no-gpg-sign',
-    '-m',
-    'E2E fixture',
-  );
   const prompts = [
     ['Quanto tenho disponível?', 'quota'],
     ['O que mudou?', 'changes'],
@@ -503,18 +745,128 @@ try {
     ['O que falta na Spec?', 'pending'],
   ];
   for (const [label, intent] of prompts) {
-    await button(label);
-    await eventually(`Zero-Cota ${intent}`, () =>
+    const matchingAnswers = () =>
       execute(
-        'return [...document.querySelectorAll("[data-testid=chat-answer-card]")].some(card => card.dataset.intent === arguments[0])',
+        'return [...document.querySelectorAll("[data-testid=chat-answer-card]")].filter(card => card.dataset.intent === arguments[0]).length;',
         intent,
+      );
+    const before = await matchingAnswers();
+    await button(label);
+    await eventually(`Zero-Cota ${intent}`, async () => (await matchingAnswers()) === before + 1);
+  }
+  checks.push('All four Zero-Cota prompts rendered local answers');
+  await screenshot('zero-cota');
+
+  await press('\uE009', 'k');
+  await clickText('Abrir Tarefas e relatórios', '[role=option]');
+  const taskTitle = 'Verificar fixture local';
+  await command(`/element/${await findElement('#task-title-input')}/value`, 'POST', {
+    text: taskTitle,
+  });
+  await button('Criar tarefa');
+  await clickText(taskTitle, 'li button span.font-medium');
+  if (nativeVerify) {
+    await button('Executar verificação');
+    handleNativeDialog('confirm-verify');
+    await eventually('approved local Verify step passed', () =>
+      execute(
+        'return document.body.innerText.includes("local_fixture") && document.body.innerText.includes("passou");',
       ),
     );
+    checks.push(
+      'Native confirmation ran the deterministic Verify step on the isolated Git fixture',
+    );
   }
-  checks.push(
-    'All four Zero-Cota prompts rendered local answers after initializing Git in the fixture',
+  await button('Gerar relatório');
+  await eventually('rendered report belongs to the new task', () =>
+    execute(
+      'return [...document.querySelectorAll("h1, h2, h3")].some(el => el.textContent.includes("Relatório da Tarefa") && el.textContent.includes(arguments[0]));',
+      taskTitle,
+    ),
   );
-  await screenshot('zero-cota');
+  checks.push('Created a task on the Git fixture and rendered its deterministic report');
+  await screenshot('task-report');
+
+  await button('Maximizar');
+  await eventually('native window is maximized', () =>
+    execute(
+      'return window.__TAURI_INTERNALS__.invoke("plugin:window|is_maximized", { label: "main" });',
+    ),
+  );
+  await button('Restaurar');
+  await eventually(
+    'native window is restored',
+    async () =>
+      !(await execute(
+        'return window.__TAURI_INTERNALS__.invoke("plugin:window|is_maximized", { label: "main" });',
+      )),
+  );
+  checks.push('Integrated title bar maximized and restored the native window');
+  const fullscreen = () =>
+    execute(
+      'return window.__TAURI_INTERNALS__.invoke("plugin:window|is_fullscreen", { label: "main" });',
+    );
+  await press('\uE03B');
+  await eventually('F11 enters native fullscreen', fullscreen);
+  await press('\uE03B');
+  await eventually('F11 restores windowed mode', async () => !(await fullscreen()));
+  checks.push('F11 entered and left native fullscreen');
+
+  await openSample();
+  await command(`/element/${await findElement(activeEditor)}/value`, 'POST', {
+    text: '// rascunho descartado no fechamento',
+  });
+  await eventually('app has an unsaved file', () =>
+    execute('return Boolean(document.querySelector("[data-testid=tab-dirty]"))'),
+  );
+  const closeWindow = () => clickText('Fechar', '[data-testid=window-controls] button');
+  await closeWindow();
+  await clickText('Cancelar', '[role=alertdialog] button');
+  assert.equal(await readFile(gitSample, 'utf8'), gitText);
+  assert.equal(
+    await execute('return Boolean(document.querySelector("[data-testid=tab-dirty]"));'),
+    true,
+  );
+  const toolTokenBeforeClose = (await readFile(tokenPath, 'utf8')).trim();
+  const children = snapshotDirectChildren(shell.pid);
+  for (const name of ['node.exe', 'msedgewebview2.exe']) {
+    assert.ok(
+      children.some((entry) => entry.Name === name),
+      `expected a direct ${name} child`,
+    );
+  }
+  await closeWindow();
+  await clickText('Descartar', '[role=alertdialog] button').catch((error) => {
+    if (shell.exitCode === null) throw error;
+  });
+  await eventually('app closes normally after discarding', () => shell.exitCode !== null);
+  assert.equal(shell.exitCode, 0);
+  await eventually('the direct core and WebView2 children exited', () =>
+    children.every((entry) => processExited(entry.ProcessId)),
+  );
+  await command('', 'DELETE').catch(() => {});
+  session = undefined;
+  assert.equal(await readFile(gitSample, 'utf8'), gitText);
+  checks.push(
+    'Close cancellation preserved the draft, discard preserved the disk and the direct app children exited',
+  );
+
+  shell = startShell();
+  shell.on('error', (error) => {
+    spawnError = error;
+  });
+  await eventually('packaged app relaunched on the prior isolated workspace', async () =>
+    withCoreRpc(async (rpc) => {
+      const setting = await rpc('settings.get', { key: 'active_project_id' });
+      const projects = await rpc('projects.list', {});
+      return projects.some((entry) => entry.id === setting && entry.name === gitFixtureName);
+    }),
+  );
+  await assert.rejects(
+    withCoreRpc((rpc) => rpc('core.ping', {}), toolTokenBeforeClose),
+    /invalid token/,
+  );
+  checks.push('The app relaunched with the prior active Git project after normal shutdown');
 
   await assert.rejects(
     withCoreRpc((rpc) => rpc('projects.remove', { id: project.id })),
@@ -523,19 +875,54 @@ try {
   const listed = await withCoreRpc((rpc) => rpc('projects.list', {}));
   assert.ok(listed.some((entry) => entry.id === project.id));
   checks.push('The tool token can read the packaged registry and cannot remove a project');
+  assert.equal(await attachWebview(), webviewVersion);
+  await eventually('relaunch hydrates the Git project in the workspace', () =>
+    execute(
+      'return document.querySelector(\'button[aria-label="Trocar de projeto"]\')?.textContent.includes(arguments[0]);',
+      gitFixtureName,
+    ),
+  );
+  const relaunchedChildren = snapshotDirectChildren(shell.pid);
+  await closeWindow().catch((error) => {
+    if (shell.exitCode === null) throw error;
+  });
+  await eventually('relaunched app exits normally', () => shell.exitCode !== null);
+  assert.equal(shell.exitCode, 0);
+  await eventually('the direct children of the relaunched shell exited', () =>
+    relaunchedChildren.every((entry) => processExited(entry.ProcessId)),
+  );
+  await command('', 'DELETE').catch(() => {});
+  session = undefined;
+  checks.push('The relaunched workspace hydrated and closed with its direct children');
   const report = {
     app,
     sha256: createHash('sha256')
       .update(await readFile(app))
       .digest('hex'),
-    webviewVersion: result.capabilities.browserVersion,
+    webviewVersion,
     evidence,
     checks,
+    observedUpperBoundsMs: {
+      chromeVisibleMs,
+      registryRespondedMs,
+      explorerReadableMs,
+      watcherRecoveredMs,
+      crashRecoveredMs,
+    },
     csp,
+    nativeDialogs: { picker: nativePicker, verify: nativeVerify },
     providerReadsDisabled: true,
   };
   await writeFile(join(evidence, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(report)}\n`);
+} catch (error) {
+  process.stderr.write(`Failed after ${checks.length} checks. Isolated evidence: ${evidence}\n`);
+  if (session) {
+    await screenshot('failure').catch(() => {});
+    const visibleText = await execute('return document.body.innerText;').catch(() => null);
+    if (visibleText) await writeFile(join(evidence, 'failure-text.txt'), visibleText);
+  }
+  throw error;
 } finally {
   if (session) {
     await execute(
