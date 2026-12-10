@@ -2,7 +2,21 @@
 
 **Atualizado:** 2026-12-10, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
-## Inteligência, continuidade e recursos
+## Continuação funcional BYO-CLI
+
+O lote está em `05542b4` e mantém Codex App Server, Antigravity ACP com consultas complementares e Claude Code stream-json. O PO descartou abrir uma integração por Sign in with ChatGPT neste momento. Nenhum login, turno real ou alteração financeira foi executado. A migração 008 é aditiva e acrescenta vínculos de autorização, consentimento revogável da fila, catálogo, feedback e Prompt Lab.
+
+- **Operação.** O núcleo distingue retomada nativa de transferência por cápsula. O perfil de escrita isolada exige prova específica e aprovação nativa. Uma execução concluída pode ser adotada na revisão de worktree e publicada em uma branch local. Ajustes de sandbox, escritas e efeitos ambíguos mantêm o checkout original protegido.
+- **Continuação.** O core reavalia a fila no projeto ativo. Um único turno somente leitura pode ser pré-autorizado em diálogo nativo para um alvo e pacote exatos. O relógio apenas abre a reavaliação. Troca de conta, workspace, geração, política ou conteúdo da cápsula impede uso da autorização anterior.
+- **Experiência.** Configurações oferece descoberta, login externo oficial de Codex/Claude após confirmação e atualização do catálogo por adesão. O app guarda votos sobre contribuições com modelo efetivo observado. O Prompt Lab oferece pré-voo e armazenamento local. A inbox importa texto sanitizado e só o coloca no compositor sob ação explícita. O Orquestrador prepara delegações manuais de leitura com validação de papel e orçamento. Sessões e Insights separam contadores de cache observados da temperatura ausente.
+
+Os três adaptadores ainda mantêm o despacho de produção fechado. Falta prova pré-turno da origem, do alvo efetivo e da cobertura sem excedente. Mantêm-se os requisitos de homologação da M0 para ACP, Claude e escrita. O quadro rastreia os itens do plano v3 e da visão v4 que continuam pendentes. [Continuação BYO-CLI e reprodução](../plans/Conclusao-Funcional-BYO-CLI-2026-12-10.md)
+
+O executável Windows passou 39 verificações no WebDriver 158.0.4370.61 com leituras dos provedores desativadas. A tarefa `01M9GWNYF6SWTVRW0BED2368HQ` percorreu a Spec `AC-1`, o Verify autorizado, o relatório, o handoff para Codex e a continuidade por Claude após a recuperação do checkpoint `01M9GWPA9R8VRP7V27CE84A3D3`. Os três turnos vieram de fixtures. O teste também exercitou a revisão por branch local, o Prompt Lab e a recusa de consentimento forjado. O relatório da rodada fica em `%TEMP%\hs-release-webdriver-N4Akbn\report.json`. O SHA-256 do executável é `8a9404606729d3b03e34a4fb351296bf4f1517fded1ad227c4ceb3cfe4fec393`.
+
+Passaram 1.012 testes JS/TS em 141 arquivos, 89 testes Rust, typecheck, lint, Clippy, formatação Rust e `git diff --check`. Os testes de contrato cobrem a configuração ACP gravada pela M0, a ordem das verificações de autorização e a distinção entre modelo escolhido e consumido. Os testes operacionais usam evidência injetada para verificar escrita isolada, adoção na revisão e uso único do consentimento de transferência por cota.
+
+## Inteligência, continuidade e recursos — entrega anterior
 
 A implementação está em `9a8bad7`. A migração 007 adiciona contexto versionado por projeto, tarefa e sessão, retenção configurável e rascunhos duráveis em worktrees. O Dispatcher e o Routing Studio consultam as recomendações locais. Configurações e Insights mostram métricas de RAM, banco/WAL, contexto e arquivo. O Agent Dock apresenta a fila de cota e o contexto preparado para o sucessor. Revisões de escrita criam uma branch local a partir do commit aprovado em diálogo nativo. O checkout original é preservado.
 
