@@ -40,3 +40,9 @@ Cada redescoberta abre uma revisão. Mesmo com conta e workspace iguais, a prév
 A interface gerada de `account/read` para o Codex fornece `userId` e o nome de exibição do workspace. A integração precisa de um identificador estável do workspace e evidência nativa da combinação efetiva. Os dados existentes de quota.list e os atestados legados continuam visíveis, sem autoridade para autorizar um alvo. A produção mantém a prévia sem contexto autenticado até a integração de um produtor confiável.
 
 A RPC de execução continua ausente. Antes da liberação, faltam a descoberta nativa e o contrato de ingestão de cotas e atestados por contexto para os adaptadores. O processo de execução também precisa revalidar identidade, permissões, cobertura e alvo imediatamente antes de iniciar, inclusive quando a execução puder escolher subagentes ou modelos alternativos. A decisão sobre a proposta e a habilitação operacional permanecem no Gate.
+
+### Sinais nativos disponíveis offline
+
+O contrato gerado do Codex contém `userId` e um nome de exibição em `account/read`. `account/rateLimits/read` oferece `accountId` opcional e `ordinaryUsageAllowed`. As gravações locais de cota confirmam a presença dos dois campos de rate limits, sem estabelecer correspondência com usuário, workspace, modelo, esforço e tier efetivos. O tipo gerado `AccountSession` referencia `selectedWorkspaceAccountId`, mas a união de métodos `ClientRequest` instalada não registra uma operação de descoberta dessa sessão. As gravações dos outros provedores demonstram telemetria de cota, com proveniência insuficiente para identidade e cobertura.
+
+Manter o contexto de produção desconhecido até um adaptador demonstrar essas correspondências. Uma recusa de uso ordinário vinculada à conta pode ser usada como veto. Um sinal positivo isolado não comprova inclusão de um alvo. As fixtures de cota do Radar alimentam telemetria de teste e não publicam evidências de autorização.
