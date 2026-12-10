@@ -6,12 +6,12 @@
   Windows PowerShell 5.1 compatible benchmark harness for Harness Studio release gates.
   Measures:
     - installer_bytes: exact byte size of the NSIS setup executable
-    - clean_download_bytes: exact byte size of the clean release download artifact (downloadBootstrapper)
-    - cold_start_ms: wall-clock ms from launching harness-studio.exe until perf.ndjson records first-useful-data
-    - ram_tree_mb: WorkingSet64 sum (MiB) across the full process tree rooted at harness-studio.exe after idle wait
+    - first_window_ms: launch to first native main window, sampled every 25 ms
+    - ram_tree_mb and ram_private_mb: process tree memory after the idle wait
+    - exit status and observed process survival before and after fallback cleanup
 
-  Each run uses an isolated temporary HARNESS_STUDIO_DATA_DIR and HARNESS_STUDIO_PIPE so
-  user data in %LOCALAPPDATA%\HarnessStudio is never modified.
+  The run is offline. first-useful-data is left unmeasured and its log must stay empty.
+  Data, token, named pipe and WebView2 profile are isolated per run.
 #>
 [CmdletBinding()]
 param(
@@ -156,25 +156,34 @@ function Get-Median {
 }
 
 function Get-ProcessTreeSnapshot {
-  param([int]$RootPid)
+  param([System.Diagnostics.Process]$Root)
 
-  $allProcs = @(Get-CimInstance -ClassName Win32_Process | Select-Object ProcessId, ParentProcessId, Name, WorkingSetSize, PrivatePageCount)
+  if ($Root.HasExited) { return $null }
+  $allProcs = @(Get-CimInstance -ClassName Win32_Process | Select-Object ProcessId, ParentProcessId, CreationDate, Name, WorkingSetSize, PrivatePageCount)
+  if ($Root.HasExited) { return $null }
+  $rootPid = $Root.Id
   $childrenByParent = @{}
   $byId = @{}
 
   foreach ($p in $allProcs) {
-    $procId = [int]$p.ProcessId
+    $byId[[int]$p.ProcessId] = $p
+  }
+  if (-not $byId.ContainsKey($rootPid)) { return $null }
+
+  foreach ($p in $allProcs) {
     $parentId = [int]$p.ParentProcessId
-    $byId[$procId] = $p
+    $parent = $byId[$parentId]
+    if ($null -eq $parent -or $null -eq $p.CreationDate -or $null -eq $parent.CreationDate -or
+      $p.CreationDate -lt $parent.CreationDate) { continue }
     if (-not $childrenByParent.ContainsKey($parentId)) {
       $childrenByParent[$parentId] = New-Object System.Collections.ArrayList
     }
-    [void]$childrenByParent[$parentId].Add($procId)
+    [void]$childrenByParent[$parentId].Add([int]$p.ProcessId)
   }
 
   $visited = New-Object 'System.Collections.Generic.HashSet[int]'
   $queue = New-Object 'System.Collections.Generic.Queue[int]'
-  $queue.Enqueue($RootPid)
+  $queue.Enqueue($rootPid)
 
   while ($queue.Count -gt 0) {
     $current = $queue.Dequeue()
@@ -201,12 +210,14 @@ function Get-ProcessTreeSnapshot {
     $wmiProc = $byId[$procId]
     [double]$wsBytes = [double]$wmiProc.WorkingSetSize
     [double]$privBytes = [double]$wmiProc.PrivatePageCount
+    $startedAtTicks = $null
 
     # Prefer System.Diagnostics.Process 64-bit counters when accessible
     try {
       $dotNetProc = Get-Process -Id $procId -ErrorAction Stop
       $wsBytes = [double]$dotNetProc.WorkingSet64
       $privBytes = [double]$dotNetProc.PrivateMemorySize64
+      $startedAtTicks = $dotNetProc.StartTime.ToUniversalTime().Ticks
     } catch {
       # Keep CIM values if process exited during inspection
     }
@@ -218,6 +229,7 @@ function Get-ProcessTreeSnapshot {
       pid             = $procId
       parent_pid      = [int]$wmiProc.ParentProcessId
       name            = [string]$wmiProc.Name
+      started_at_ticks = $startedAtTicks
       working_set_mb  = [math]::Round($wsBytes / 1MB, 2)
       private_mb      = [math]::Round($privBytes / 1MB, 2)
     }
@@ -234,84 +246,70 @@ function Get-ProcessTreeSnapshot {
   }
 }
 
-function Invoke-TaskKillSilent {
-  param([int]$TargetPid)
-  $prevPref = $ErrorActionPreference
-  $ErrorActionPreference = 'Continue'
-  try {
-    & taskkill /T /F /PID $TargetPid 2>$null | Out-Null
-  } catch {
-    # Ignore already-exited PIDs
-  } finally {
-    $ErrorActionPreference = $prevPref
+function Get-RemainingProcesses {
+  param([object[]]$KnownProcesses)
+  foreach ($known in $KnownProcesses) {
+    try {
+      $candidate = Get-Process -Id $known.pid -ErrorAction Stop
+      if ($candidate.StartTime.ToUniversalTime().Ticks -eq $known.started_at_ticks) {
+        $candidate
+      }
+    } catch {
+      # The recorded process exited before inspection.
+    }
   }
 }
 
 function Stop-ProcessTreeAndVerify {
   param(
-    [int]$RootPid,
-    [int[]]$KnownPids
+    [System.Diagnostics.Process]$Root,
+    [object[]]$KnownProcesses
   )
 
-  # Terminate entire process tree via taskkill /T /F
-  Invoke-TaskKillSilent -TargetPid $RootPid
-
-  $allPidsToCheck = New-Object 'System.Collections.Generic.HashSet[int]'
-  [void]$allPidsToCheck.Add($RootPid)
-  if ($null -ne $KnownPids) {
-    foreach ($kp in $KnownPids) {
-      [void]$allPidsToCheck.Add([int]$kp)
-    }
+  $closeRequested = -not $Root.HasExited -and $Root.CloseMainWindow()
+  if ($closeRequested) {
+    [void]$Root.WaitForExit(6000)
   }
-
-  $deadline = (Get-Date).AddSeconds(6)
-  $survivors = @()
-
-  while ((Get-Date) -lt $deadline) {
-    $survivors = @()
-    foreach ($checkPid in $allPidsToCheck) {
-      $proc = Get-Process -Id $checkPid -ErrorAction SilentlyContinue
-      if ($null -ne $proc) {
-        $survivors += $checkPid
-        Invoke-TaskKillSilent -TargetPid $checkPid
-      }
-    }
+  $gracefulDeadline = (Get-Date).AddSeconds(4)
+  do {
+    $survivors = @(Get-RemainingProcesses -KnownProcesses $KnownProcesses)
     if ($survivors.Count -eq 0) {
       break
     }
     Start-Sleep -Milliseconds 150
+  } while ((Get-Date) -lt $gracefulDeadline)
+  $exitCodeBeforeFallback = if ($Root.HasExited) { $Root.ExitCode } else { $null }
+  $beforeFallback = @($survivors | ForEach-Object { "$($_.ProcessName):$($_.Id)" })
+  $naturalExit = $closeRequested -and $exitCodeBeforeFallback -eq 0 -and $beforeFallback.Count -eq 0
+
+  if (-not $Root.HasExited) {
+    # Force only the exact process started by this run. Its job object stops the supervised core.
+    try { $Root.Kill() } catch { }
   }
+  $cleanupDeadline = (Get-Date).AddSeconds(4)
+  do {
+    $survivors = @(Get-RemainingProcesses -KnownProcesses $KnownProcesses)
+    if ($survivors.Count -eq 0 -and $Root.HasExited) { break }
+    Start-Sleep -Milliseconds 150
+  } while ((Get-Date) -lt $cleanupDeadline)
 
   return [PSCustomObject]@{
-    clean          = ($survivors.Count -eq 0)
-    remaining_pids = $survivors
+    graceful_and_clean = $naturalExit
+    clean              = ($survivors.Count -eq 0 -and $Root.HasExited)
+    remaining_pids     = @($survivors | ForEach-Object Id)
+    close_requested    = $closeRequested
+    exit_code_before_fallback = $exitCodeBeforeFallback
+    remaining_before_fallback = $beforeFallback
   }
 }
 
-function Read-FirstUsefulDataMark {
+function Get-FirstUsefulDataMarkCount {
   param([string]$PerfFilePath)
   if (-not (Test-Path -LiteralPath $PerfFilePath -PathType Leaf)) {
-    return $null
+    return 0
   }
-  try {
-    $lines = Get-Content -LiteralPath $PerfFilePath -Encoding UTF8 -ErrorAction Stop
-    foreach ($line in $lines) {
-      if ([string]::IsNullOrWhiteSpace($line)) {
-        continue
-      }
-      try {
-        $parsed = $line | ConvertFrom-Json
-        if ($null -ne $parsed -and $parsed.name -eq 'first-useful-data') {
-          return $parsed
-        }
-      } catch {
-        # Partial line still flushing; retry on next poll tick
-      }
-    }
-  } catch {
-    # File may be momentarily locked while appending
-  }
-  return $null
+  $matches = Select-String -LiteralPath $PerfFilePath -Encoding UTF8 -Pattern '"name"\s*:\s*"first-useful-data"'
+  return @($matches | Where-Object { $null -ne $_ }).Count
 }
 
 $repoRoot = Get-RepoRoot
@@ -328,8 +326,10 @@ $osInfo = Get-CimInstance -ClassName Win32_OperatingSystem
 $cpuInfo = @(Get-CimInstance -ClassName Win32_Processor)[0]
 $totalRamGb = [math]::Round(([double]$osInfo.TotalVisibleMemorySize * 1KB) / 1GB, 2)
 
-# With downloadBootstrapper on Windows 11 (WebView2 Evergreen preinstalled), clean download equals installer size.
-$cleanDownloadBytes = $installerBytes
+$appSha256 = (Get-FileHash -LiteralPath $resolvedAppExe -Algorithm SHA256).Hash.ToLowerInvariant()
+$coreFile = Join-Path (Split-Path -Parent $resolvedAppExe) "core\main.mjs"
+$coreSha256 = (Get-FileHash -LiteralPath $coreFile -Algorithm SHA256).Hash.ToLowerInvariant()
+$tempRoot = (Resolve-Path -LiteralPath ([System.IO.Path]::GetTempPath())).Path.TrimEnd('\', '/')
 
 Write-Log "=== Harness Studio Lightness Benchmark ==="
 Write-Log ("Host         : {0} ({1} {2})" -f $env:COMPUTERNAME, $osInfo.Caption.Trim(), $osInfo.Version)
@@ -345,7 +345,7 @@ $runResults = @()
 
 for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
   $runToken = [guid]::NewGuid().ToString("N")
-  $tempDataDir = Join-Path ([System.IO.Path]::GetTempPath()) ("hs-bench-run-" + $runIndex + "-" + $runToken)
+  $tempDataDir = Join-Path $tempRoot ("hs-bench-run-" + $runIndex + "-" + $runToken)
   $pipeName = "\\.\pipe\harness-studio-bench-" + $runToken
   $perfFile = Join-Path (Join-Path $tempDataDir "logs") "perf.ndjson"
 
@@ -359,13 +359,17 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
   $psi.UseShellExecute = $false
   $psi.EnvironmentVariables["HARNESS_STUDIO_DATA_DIR"] = $tempDataDir
   $psi.EnvironmentVariables["HARNESS_STUDIO_PIPE"] = $pipeName
+  $psi.EnvironmentVariables["HARNESS_STUDIO_TOKEN_FILE"] = Join-Path $tempDataDir "core.token"
+  $psi.EnvironmentVariables["HARNESS_STUDIO_DISABLE_PROVIDER_READS"] = "1"
+  $psi.EnvironmentVariables["WEBVIEW2_USER_DATA_FOLDER"] = Join-Path $tempDataDir "webview"
+  $psi.EnvironmentVariables.Remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
 
   $proc = $null
   $treeSnapshot = $null
-  $coldStartStatus = "timeout"
-  $coldStartMs = $null
-  $webviewMarkMs = $null
-  $markTimestamp = $null
+  $firstWindowStatus = "timeout"
+  $firstWindowMs = $null
+  $ramValid = $false
+  $marks = 0
   $cleanupResult = $null
 
   try {
@@ -379,16 +383,13 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
     $deadline = (Get-Date).AddSeconds($ColdStartTimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
       if ($proc.HasExited) {
-        $coldStartStatus = "exited_early"
+        $firstWindowStatus = "exited_early"
         break
       }
-      $mark = Read-FirstUsefulDataMark -PerfFilePath $perfFile
-      if ($null -ne $mark) {
-        $sw.Stop()
-        $coldStartMs = [math]::Round($sw.Elapsed.TotalMilliseconds, 1)
-        $webviewMarkMs = [math]::Round([double]$mark.ms, 1)
-        $markTimestamp = [string]$mark.t
-        $coldStartStatus = "observed"
+      $proc.Refresh()
+      if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
+        $firstWindowMs = [math]::Round($sw.Elapsed.TotalMilliseconds, 1)
+        $firstWindowStatus = "observed"
         break
       }
       Start-Sleep -Milliseconds 25
@@ -398,7 +399,7 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
       $sw.Stop()
     }
 
-    Write-Log ("  Cold start : status={0}, wall={1} ms, webview_mark={2} ms" -f $coldStartStatus, $coldStartMs, $webviewMarkMs)
+    Write-Log ("  First window : status={0}, wall={1} ms" -f $firstWindowStatus, $firstWindowMs)
 
     if ($proc.HasExited) {
       Write-Log ("  WARNING    : Process exited before idle wait (exit code {0}); skipping {1}s idle sleep." -f $proc.ExitCode, $IdleSeconds)
@@ -406,39 +407,43 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
       Write-Log ("  Waiting {0}s idle before sampling full process tree RAM..." -f $IdleSeconds)
       Start-Sleep -Seconds $IdleSeconds
 
-      $treeSnapshot = Get-ProcessTreeSnapshot -RootPid $proc.Id
-      Write-Log ("  RAM tree   : {0:N2} MiB WorkingSet ({1:N2} MiB Private) across {2} processes" -f $treeSnapshot.ram_tree_mb, $treeSnapshot.ram_private_mb, $treeSnapshot.process_count)
-      foreach ($p in $treeSnapshot.processes) {
-        Write-Log ("    - {0} (PID {1}, PPID {2}): WS={3:N2} MiB, Private={4:N2} MiB" -f $p.name, $p.pid, $p.parent_pid, $p.working_set_mb, $p.private_mb)
+      $treeSnapshot = Get-ProcessTreeSnapshot -Root $proc
+      if ($null -ne $treeSnapshot) {
+        $ramValid = (Test-Path -LiteralPath $psi.EnvironmentVariables["HARNESS_STUDIO_TOKEN_FILE"]) -and
+          @($treeSnapshot.processes | Where-Object { $_.pid -eq $proc.Id }).Count -eq 1 -and
+          @($treeSnapshot.processes | Where-Object { $_.parent_pid -eq $proc.Id -and $_.name -eq 'node.exe' }).Count -eq 1 -and
+          @($treeSnapshot.processes | Where-Object { $_.name -eq 'msedgewebview2.exe' }).Count -ge 1
+        Write-Log ("  RAM tree   : {0:N2} MiB WorkingSet ({1:N2} MiB Private) across {2} processes" -f $treeSnapshot.ram_tree_mb, $treeSnapshot.ram_private_mb, $treeSnapshot.process_count)
       }
     }
   } finally {
     if ($null -ne $proc) {
-      $knownPidSet = New-Object 'System.Collections.Generic.HashSet[int]'
-      if ($null -ne $treeSnapshot) {
-        foreach ($tp in $treeSnapshot.pids) {
-          [void]$knownPidSet.Add([int]$tp)
-        }
-      }
+      $knownProcesses = @()
+      if ($null -ne $treeSnapshot) { $knownProcesses = @($treeSnapshot.processes) }
       try {
-        $freshSnapshot = Get-ProcessTreeSnapshot -RootPid $proc.Id
-        if ($null -ne $freshSnapshot) {
-          foreach ($fp in $freshSnapshot.pids) {
-            [void]$knownPidSet.Add([int]$fp)
-          }
+        if (-not $proc.HasExited) {
+          $freshSnapshot = Get-ProcessTreeSnapshot -Root $proc
+          if ($null -ne $freshSnapshot) { $knownProcesses += @($freshSnapshot.processes) }
         }
       } catch {
         # Best-effort descendant snapshot during teardown
       }
-      $cleanupResult = Stop-ProcessTreeAndVerify -RootPid $proc.Id -KnownPids @($knownPidSet)
-      Write-Log ("  Cleanup    : zero_orphans={0}" -f $cleanupResult.clean)
+      $knownProcesses = @($knownProcesses | Where-Object { $null -ne $_.started_at_ticks } |
+        Sort-Object -Property pid, started_at_ticks -Unique)
+      $cleanupResult = Stop-ProcessTreeAndVerify -Root $proc -KnownProcesses $knownProcesses
+      Write-Log ("  Cleanup    : graceful_and_clean={0}, clean={1}" -f $cleanupResult.graceful_and_clean, $cleanupResult.clean)
       $proc.Dispose()
     }
 
-    if (-not $KeepTemp -and (Test-Path -LiteralPath $tempDataDir)) {
+    $marks = Get-FirstUsefulDataMarkCount -PerfFilePath $perfFile
+    if (-not $KeepTemp -and $null -ne $cleanupResult -and $cleanupResult.clean -and (Test-Path -LiteralPath $tempDataDir)) {
       Start-Sleep -Milliseconds 200
       try {
-        Remove-Item -LiteralPath $tempDataDir -Recurse -Force -ErrorAction Stop
+        $temp = Get-Item -LiteralPath $tempDataDir
+        if ($temp.Parent.FullName -ne $tempRoot -or $temp.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+          throw 'Unexpected benchmark directory'
+        }
+        Remove-Item -LiteralPath $temp.FullName -Recurse -Force -ErrorAction Stop
       } catch {
         Write-Log ("  WARNING    : Could not remove temp data dir {0}: {1}" -f $tempDataDir, $_.Exception.Message)
       }
@@ -448,15 +453,18 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
   $runResults += [PSCustomObject]@{
     run                     = $runIndex
     installer_bytes         = $installerBytes
-    clean_download_bytes    = $cleanDownloadBytes
-    cold_start_status       = $coldStartStatus
-    cold_start_ms           = $coldStartMs
-    webview_mark_ms         = $webviewMarkMs
-    mark_timestamp          = $markTimestamp
-    ram_tree_mb             = if ($null -ne $treeSnapshot) { $treeSnapshot.ram_tree_mb } else { $null }
-    ram_private_mb          = if ($null -ne $treeSnapshot) { $treeSnapshot.ram_private_mb } else { $null }
+    first_window_status     = $firstWindowStatus
+    first_window_ms         = $firstWindowMs
+    first_useful_data_status = if ($marks -eq 0) { "unmeasured_offline" } else { "unexpected_offline_mark" }
+    first_useful_data_marks  = $marks
+    ram_tree_mb             = if ($ramValid) { $treeSnapshot.ram_tree_mb } else { $null }
+    ram_private_mb          = if ($ramValid) { $treeSnapshot.ram_private_mb } else { $null }
     process_count           = if ($null -ne $treeSnapshot) { $treeSnapshot.process_count } else { 0 }
     processes               = if ($null -ne $treeSnapshot) { $treeSnapshot.processes } else { @() }
+    graceful_and_clean      = if ($null -ne $cleanupResult) { $cleanupResult.graceful_and_clean } else { $false }
+    graceful_close_requested = if ($null -ne $cleanupResult) { $cleanupResult.close_requested } else { $false }
+    exit_code_before_fallback = if ($null -ne $cleanupResult) { $cleanupResult.exit_code_before_fallback } else { $null }
+    remaining_before_fallback = if ($null -ne $cleanupResult) { $cleanupResult.remaining_before_fallback } else { @() }
     zero_orphans_after_exit = if ($null -ne $cleanupResult) { $cleanupResult.clean } else { $false }
   }
 
@@ -465,8 +473,7 @@ for ($runIndex = 1; $runIndex -le $Runs; $runIndex++) {
   }
 }
 
-$coldStartValues = @($runResults | Where-Object { $null -ne $_.cold_start_ms } | ForEach-Object { [double]$_.cold_start_ms })
-$webviewMarkValues = @($runResults | Where-Object { $null -ne $_.webview_mark_ms } | ForEach-Object { [double]$_.webview_mark_ms })
+$firstWindowValues = @($runResults | Where-Object { $null -ne $_.first_window_ms } | ForEach-Object { [double]$_.first_window_ms })
 $ramTreeValues = @($runResults | Where-Object { $null -ne $_.ram_tree_mb } | ForEach-Object { [double]$_.ram_tree_mb })
 $ramPrivateValues = @($runResults | Where-Object { $null -ne $_.ram_private_mb } | ForEach-Object { [double]$_.ram_private_mb })
 
@@ -486,18 +493,20 @@ $summary = [PSCustomObject]@{
   config = [PSCustomObject]@{
     runs                       = $Runs
     idle_seconds               = $IdleSeconds
-    cold_start_timeout_seconds = $ColdStartTimeoutSeconds
+    window_timeout_seconds     = $ColdStartTimeoutSeconds
+    provider_reads_disabled    = $true
     installer_path             = $resolvedInstaller
     installer_sha256           = $installerSha256
     app_exe_path               = $resolvedAppExe
+    app_exe_sha256             = $appSha256
+    core_sha256                = $coreSha256
   }
+  valid_window_samples = $firstWindowValues.Count
+  valid_memory_samples = $ramTreeValues.Count
   medians = [PSCustomObject]@{
     installer_bytes      = $installerBytes
     installer_mb         = [math]::Round($installerBytes / 1MB, 2)
-    clean_download_bytes = $cleanDownloadBytes
-    clean_download_mb    = [math]::Round($cleanDownloadBytes / 1MB, 2)
-    cold_start_ms        = Get-Median -Values $coldStartValues
-    webview_mark_ms      = Get-Median -Values $webviewMarkValues
+    first_window_ms      = Get-Median -Values $firstWindowValues
     ram_tree_mb          = Get-Median -Values $ramTreeValues
     ram_private_mb       = Get-Median -Values $ramPrivateValues
   }
@@ -508,8 +517,7 @@ Write-Log ""
 Write-Log "=== Summary (Medians across $Runs runs) ==="
 $summaryTable = @(
   [PSCustomObject]@{ Metric = "installer_bytes";      Value = ("{0:N0} bytes ({1:N2} MiB)" -f $summary.medians.installer_bytes, $summary.medians.installer_mb) }
-  [PSCustomObject]@{ Metric = "clean_download_bytes"; Value = ("{0:N0} bytes ({1:N2} MiB)" -f $summary.medians.clean_download_bytes, $summary.medians.clean_download_mb) }
-  [PSCustomObject]@{ Metric = "cold_start_ms";        Value = ("{0} ms (webview_mark: {1} ms)" -f $summary.medians.cold_start_ms, $summary.medians.webview_mark_ms) }
+  [PSCustomObject]@{ Metric = "first_window_ms";      Value = ("{0} ms" -f $summary.medians.first_window_ms) }
   [PSCustomObject]@{ Metric = "ram_tree_mb";          Value = ("{0:N2} MiB WS ({1:N2} MiB Private)" -f $summary.medians.ram_tree_mb, $summary.medians.ram_private_mb) }
 )
 Write-Log (($summaryTable | Format-Table -AutoSize | Out-String).TrimEnd())
@@ -525,3 +533,7 @@ if (-not [string]::IsNullOrWhiteSpace($OutJson)) {
 }
 
 Write-Output ($summary | ConvertTo-Json -Depth 6 -Compress)
+if ($firstWindowValues.Count -ne $Runs -or $ramTreeValues.Count -ne $Runs -or
+  @($runResults | Where-Object {
+    $_.first_useful_data_marks -ne 0 -or -not $_.zero_orphans_after_exit
+  }).Count -ne 0) { exit 1 }
