@@ -1,6 +1,6 @@
 # ADR-0026 — Autenticação do servidor na CLI Windows
 
-- **Status** Proposta para decisão do PO
+- **Status** Implementação local, homologação da distribuição pendente
 - **Data** 2026-12-10
 - **Complementa** [ADR-0025](0025-identidade-e-autorizacao-do-ipc-local.md)
 
@@ -32,4 +32,10 @@ O alcance continua limitado ao modelo que confia no SID proprietário. Um proces
 - Usar o core supervisionado no teste positivo e confirmar que a sessão mantém o papel de ferramenta. A fixture Node sem supervisor não representa a mesma fronteira de autorização.
 - Exercitar binário nativo ausente, adulterado ou de versão incompatível e um ambiente com `PATH` e diretório corrente diferentes, no pacote da CLI efetivamente entregue.
 
-A implementação fica condicionada à decisão sobre distribuição e modelo de ameaça. Manter o contrato atual enquanto o novo transporte e o registro de geração não estiverem testados juntos evita atribuir autenticação ao preflight em outro handle.
+## Implementação
+
+O supervisor Windows prepara o registro `core.token.endpoint` sob a mesma trava de publicação da credencial de ferramenta. O registro contém sua própria credencial, endpoint, PID, FILETIME de criação em decimal e geração, com ACL restritiva. O helper `hs-transport.exe` confere a identidade do arquivo aberto e da conexão, retém o handle do processo e verifica novamente a geração antes do handshake e do primeiro RPC. O pipe autenticado usa I/O sobreposto para encaminhar pedidos e respostas pela mesma conexão. A CLI termina a tentativa quando o transporte cai.
+
+`pnpm --filter @hs/cli build:native` monta o bundle da CLI, o helper nativo e o manifesto local. O executável é resolvido no diretório de distribuição e seu SHA-256 é comparado com o manifesto antes da inicialização. O alvo de publicação permanece o pacote privado da CLI. A homologação do instalador NSIS e a validação de atualização e rollback do par continuam pendentes. O modelo de confiança do SID proprietário permanece o descrito nesta ADR.
+
+O runner WebDriver `--operations` validou o cliente empacotado contra o core supervisionado e registrou as recusas diante de um pipe divergente e de um registro sem ACL adequada. A evidência e o comando de reprodução estão no [handoff](../handoff/NEXT_SESSION_HANDOFF.md#validação-operacional).
