@@ -2,6 +2,24 @@
 
 **Atualizado:** 2026-12-10, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Checkpoint de encerramento da homologação
+
+O PO encerrou antecipadamente esta missão em favor da implementação funcional. O HEAD técnico do checkpoint é `eedeeb4`. O commit seguinte registra a situação do Gate. A nova missão prioriza autorização contextual e proteção contra cobrança, acompanhamento de execuções, sessões, tarefas e transferência de contexto, com integração entre Routing, Radar, Zero-Cota e relatórios. O despacho real segue bloqueado. Nenhum login ou turno de provedor foi executado.
+
+- `1416a41` aplica a expiração de janelas observadas nas leituras de cotas e na projeção de eventos do Radar. A revisão encontrou risco de repetição de IPC após falha e o temporizador voltou a ficar desativado. Expiração enquanto a tela permanece inativa, cache separado dos indicadores de Insights e consistência das respostas brutas de `quota.refresh` e `quota.updated` seguem pendentes.
+- `1f00046` preserva os runners de diálogo nativo, matriz e lançamento pelo intermediário Tauri, além do procedimento NSIS em Windows descartável.
+- `eedeeb4` registra a proposta de autenticação do servidor na CLI. A revisão independente sustentou a proposta de verificar a identidade no handle do pipe. A implementação da verificação e o aceite seguem pendentes.
+- No checkpoint passaram 106 testes direcionados em 10 arquivos, typecheck, lint, checagem sintática dos runners e `git diff --check`. A suíte já executada passou 997 testes em 137 arquivos antes da remoção do temporizador. A instalação e os dados do PO foram preservados.
+
+| Critério | Situação transferida |
+|---|---|
+| R.12 e NSIS | Parcial. O executável extraído de `22e9a42` passou 29 verificações WebDriver, incluindo a escolha positiva de uma pasta Unicode sem Git e a seleção da raiz já registrada. A execução separada pelo `tauri-driver` observou prontidão, Explorer e encerramento. Instalação limpa, atualização e desinstalação estão bloqueadas até existir Windows descartável. Suite completa pelo intermediário, job de CI e validação de Snap/ícones no aplicativo instalado continuam pendentes. |
+| R.13 e QA-02 | Parcial. 30 capturas WebView2 de `22e9a42` em 1280×720, 1440×900 e 1920×1080 nos temas claro e escuro. A revisão independente registrou compositor cortado no Dispatcher inferior em 1280×720. Aceite visual, Snap e arraste nativos seguem pendentes. |
+| QA-03 e Radar | Parcial. A evidência de inicialização e RAM continua vinculada a `22e9a42`. A rodada empacotada `--radar` com fixture e a medição com uma primeira cota efetivamente observada seguem pendentes. A leitura real depende da autorização do PO. |
+| CLI e autorização contextual | Pendentes. A ADR-0026 é uma proposta. A descoberta nativa de conta/workspace, capacidades, cobertura e a revalidação vinculada ao lançamento precisam de implementação e auditoria antes de qualquer despacho real. |
+
+As evidências novas usam o mesmo NSIS arquivado de `22e9a42`. No host de QA, os relatórios são `%TEMP%\hs-release-webdriver-z0geWa\report.json`, `%TEMP%\hs-release-webdriver-z0geWa\qa02-matrix.json` e `%TEMP%\hs-tauri-driver-release-4yVBZF\tauri-driver.json`. Nenhum pacote foi gerado a partir dos commits do checkpoint. Os registros abaixo preservam o histórico anterior a este encerramento.
+
 ## Estado corrente
 
 - Repositório: `C:\Users\PrgLu\Projetos\Harness Studio`.
