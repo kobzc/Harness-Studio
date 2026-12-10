@@ -1,0 +1,115 @@
+import { type SessionState, type SessionSummary, SessionSummarySchema } from '@hs/protocol';
+import { ulid } from 'ulid';
+import { canTransitionSession, isTerminalSession } from '../../sessions/lifecycle.js';
+import type { DatabaseHandle } from '../sqlite.js';
+import type { DbRow } from './shared.js';
+
+type CreateSession = Pick<SessionSummary, 'projectId' | 'provider' | 'requestedModel' | 'role'> &
+  Partial<Pick<SessionSummary, 'runId' | 'parentSessionId' | 'effort' | 'worktree'>>;
+
+function projectSession(row: DbRow): SessionSummary {
+  return SessionSummarySchema.parse({
+    id: row.id,
+    projectId: row.project_id,
+    runId: row.run_id,
+    parentSessionId: row.parent_session_id,
+    provider: row.provider,
+    requestedModel: row.requested_model,
+    effectiveModel: row.effective_model,
+    role: row.role,
+    effort: row.effort,
+    state: row.state,
+    worktree: row.worktree,
+    createdAt: row.created_at,
+    endedAt: row.ended_at,
+    warmth: {
+      state: 'unknown',
+      source: 'none',
+      ttlRemainingSec: null,
+      hitRatio: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      lastActivityAt: null,
+      resumable: false,
+      resumableReason: 'resume_not_verified',
+    },
+  });
+}
+
+/** Core-owned storage. The desktop may list sessions but cannot insert or change them. */
+export class SessionsRepo {
+  constructor(
+    private readonly handle: DatabaseHandle,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  create(input: CreateSession): SessionSummary {
+    const session = projectSession({
+      id: ulid(),
+      project_id: input.projectId,
+      run_id: input.runId ?? null,
+      parent_session_id: input.parentSessionId ?? null,
+      provider: input.provider,
+      requested_model: input.requestedModel,
+      effective_model: null,
+      role: input.role,
+      effort: input.effort ?? null,
+      state: 'queued',
+      worktree: input.worktree ?? null,
+      created_at: this.now().toISOString(),
+      ended_at: null,
+    });
+    this.handle.db
+      .prepare(
+        `INSERT INTO sessions (
+          id, project_id, run_id, parent_session_id, provider, requested_model, role, effort,
+          state, worktree, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        session.id,
+        session.projectId,
+        session.runId,
+        session.parentSessionId,
+        session.provider,
+        session.requestedModel,
+        session.role,
+        session.effort,
+        session.state,
+        session.worktree,
+        session.createdAt,
+      );
+    return session;
+  }
+
+  list(projectId: string): SessionSummary[] {
+    const rows = this.handle.db
+      .prepare('SELECT * FROM sessions WHERE project_id = ? ORDER BY created_at DESC, id DESC')
+      .all(projectId);
+    return rows.map(projectSession);
+  }
+
+  /** A newly created session is at revision 0. Every accepted transition advances it once. */
+  transition(
+    projectId: string,
+    id: string,
+    expected: { state: SessionState; revision: number },
+    to: SessionState,
+  ): boolean {
+    if (!canTransitionSession(expected.state, to)) return false;
+    const update = this.handle.db
+      .prepare(
+        `UPDATE sessions SET state = ?, ended_at = ?, revision = revision + 1
+         WHERE project_id = ? AND id = ? AND state = ? AND revision = ?`,
+      )
+      .run(
+        to,
+        isTerminalSession(to) ? this.now().toISOString() : null,
+        projectId,
+        id,
+        expected.state,
+        expected.revision,
+      );
+    return update.changes === 1;
+  }
+}

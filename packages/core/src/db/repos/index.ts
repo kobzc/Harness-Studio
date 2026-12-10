@@ -8,6 +8,7 @@ import { ProjectsRepo, type RoutingPoliciesRepo } from './projects.js';
 import { ProviderContextsRepo } from './provider-contexts.js';
 import { QuotaRepo } from './quota.js';
 import { ScriptsRepo } from './scripts.js';
+import { SessionsRepo } from './sessions.js';
 import { SettingsRepo } from './settings.js';
 import { TasksRepo } from './tasks.js';
 import { VerificationRepo } from './verification.js';
@@ -38,6 +39,7 @@ export interface Repositories {
   providerContexts: ProviderContextsRepo;
   drafts: DraftsRepo;
   scripts: ScriptsRepo;
+  sessions: SessionsRepo;
 }
 
 /** Instantiates all database repositories bound to a single `DatabaseHandle`. */
@@ -57,5 +59,6 @@ export function createRepositories(handle: DatabaseHandle): Repositories {
     providerContexts: new ProviderContextsRepo(handle),
     drafts: new DraftsRepo(handle),
     scripts: new ScriptsRepo(handle),
+    sessions: new SessionsRepo(handle),
   };
 }

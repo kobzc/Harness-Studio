@@ -163,6 +163,23 @@ describe('projects/service', () => {
     expect(service.list()).toHaveLength(1);
   });
 
+  it('preserves the project registration when a session is its only recorded data', async () => {
+    const { service, sandboxRoot, repos } = createService();
+    const dir = join(sandboxRoot, 'with-session');
+    mkdirSync(dir);
+    const project = await service.add(dir);
+    repos.sessions.create({
+      projectId: project.id,
+      provider: 'codex',
+      requestedModel: 'fixture-model',
+      role: 'implementer',
+    });
+    expect(() => service.remove(project.id)).toThrowError(
+      expect.objectContaining({ code: 'E_PROJECT_IN_USE' }),
+    );
+    expect(service.list()).toHaveLength(1);
+  });
+
   it('accepts Git repository paths containing spaces and Portuguese accents', async () => {
     const { service, sandboxRoot } = createService();
     const accentedRepo = join(sandboxRoot, 'Relatórios de planejamento', 'Projeto Ação Único');

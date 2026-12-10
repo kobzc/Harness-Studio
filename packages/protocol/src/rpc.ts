@@ -363,7 +363,7 @@ export interface RpcMethods {
   'insights.models': { params: Record<string, never>; result: InsightsModels };
   'perf.snapshot': { params: Record<string, never>; result: PerfSnapshot };
   /** Real sessions arrive in v0.2 (ADR-0018); until then both answer an empty list. */
-  'sessions.list': { params: Record<string, never>; result: SessionSummary[] };
+  'sessions.list': { params: { projectId?: string }; result: SessionSummary[] };
   'sessions.resumeCandidates': {
     params: { provider: ProviderId };
     result: SessionSummary[];

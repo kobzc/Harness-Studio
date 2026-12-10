@@ -65,7 +65,6 @@ fn preference<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, CoreCal
 pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, CoreCallError> {
     let (access, fields): (_, &[&str]) = match method {
         "projects.list"
-        | "sessions.list"
         | "insights.summary"
         | "insights.spendByDay"
         | "insights.lastTask"
@@ -76,7 +75,7 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "projects.recent" => (Access::Read, &["limit"]),
         "quota.list" | "attestations.list" => (Access::Read, &["provider"]),
         "git.status" | "git.worktrees" | "spec.status" | "tasks.list" | "routing.history"
-        | "dispatch.options" => (Access::Read, &["projectId"]),
+        | "dispatch.options" | "sessions.list" => (Access::Read, &["projectId"]),
         // Loading Studio may persist a migration within the already registered project.
         "routing.studio.get" => (Access::Workspace, &["projectId"]),
         "git.fileVersions" => (Access::Read, &["projectId", "path"]),
@@ -164,6 +163,9 @@ mod tests {
             "projects.remove",
             "scripts.run",
             "dispatch.send",
+            "sessions.create",
+            "sessions.interrupt",
+            "sessions.resumeCandidates",
             "unknown",
         ] {
             assert_eq!(authorize(method, &json!({})), Err(denied()));
@@ -171,6 +173,14 @@ mod tests {
         assert_eq!(
             authorize("git.status", &json!({"projectId":"p1"})),
             Ok(Access::Read)
+        );
+        assert_eq!(
+            authorize("sessions.list", &json!({"projectId":"p1"})),
+            Ok(Access::Read)
+        );
+        assert_eq!(
+            authorize("sessions.list", &json!({"projectId":"p1", "runId":"r1"})),
+            Err(invalid_params())
         );
         assert_eq!(
             authorize(

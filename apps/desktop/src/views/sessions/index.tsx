@@ -1,20 +1,17 @@
-import { useQuery } from '@tanstack/react-query';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import { useT } from '../../i18n';
 import { coreCall } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
 import { SessionsList } from './SessionsList';
 
-/**
- * Sessions activity. `sessions.list` answers an empty list until real sessions arrive (v0.2), so
- * the honest labelled empty state is shown and no group header is rendered.
- */
 export function SessionsView() {
   const { t } = useT();
   const coreReady = useUiStore((s) => s.coreStatus.state === 'ready');
+  const projectId = useUiStore((s) => s.activeProjectId);
   const sessions = useQuery({
-    queryKey: ['sessions', 'list'],
-    enabled: coreReady,
-    queryFn: () => coreCall('sessions.list', {}),
+    queryKey: ['sessions', 'list', projectId],
+    enabled: coreReady && projectId !== null,
+    queryFn: projectId === null ? skipToken : () => coreCall('sessions.list', { projectId }),
   });
 
   if (sessions.isError) {

@@ -158,6 +158,7 @@ const PROJECT_REFERENCING_TABLES = [
   'routing_policies',
   'tasks',
   'runs',
+  'sessions',
   'verification_runs',
   'drafts',
 ] as const;

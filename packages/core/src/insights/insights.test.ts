@@ -129,9 +129,23 @@ describe('insights RPCs without sources (ADR-0023)', () => {
     expect(numbers).toEqual([]);
   });
 
-  it('sessions.list and sessions.resumeCandidates answer empty lists', async () => {
-    const { registry } = setup();
+  it('lists real session records only for the requested project and leaves resume closed', async () => {
+    const { registry, repos, dir } = setup();
+    const a = repos.projects.add({ rootPath: join(dir, 'project-a') });
+    const b = repos.projects.add({ rootPath: join(dir, 'project-b') });
+    const session = repos.sessions.create({
+      projectId: a.id,
+      provider: 'codex',
+      requestedModel: 'fixture-model',
+      role: 'implementer',
+    });
     expect(await call(registry, 'sessions.list')).toEqual([]);
+    expect(await call(registry, 'sessions.list', { projectId: a.id })).toEqual([session]);
+    expect(await call(registry, 'sessions.list', { projectId: b.id })).toEqual([]);
+    await expect(call(registry, 'sessions.list', { projectId: '' })).rejects.toThrow();
+    await expect(call(registry, 'sessions.list', { projectId: 'missing' })).rejects.toMatchObject({
+      data: { code: 'PROJECT_NOT_FOUND' },
+    });
     expect(await call(registry, 'sessions.resumeCandidates', { provider: 'codex' })).toEqual([]);
     await expect(
       call(registry, 'sessions.resumeCandidates', { provider: 'gemini' }),

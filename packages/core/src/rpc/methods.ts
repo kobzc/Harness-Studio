@@ -600,11 +600,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     paramsSchema: EmptyParamsSchema,
     handler: () => buildPerfSnapshot(firstUsefulDataMs),
   });
-  // Real sessions arrive in v0.2 (ADR-0018): empty lists, never invented sessions.
-  registry.register('sessions.list', {
-    paramsSchema: EmptyParamsSchema,
-    handler: () => [],
-  });
+  // Listing history cannot authorize a provider resume.
   registry.register('sessions.resumeCandidates', {
     paramsSchema: z.object({ provider: ProviderIdSchema }).strict(),
     handler: () => [],
@@ -619,6 +615,18 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     }
     return project;
   };
+
+  const sessionsListParams = z
+    .object({ projectId: z.string().min(1).optional() })
+    .strict()
+    .default({});
+  registry.register('sessions.list', {
+    paramsSchema: sessionsListParams,
+    handler: (rawParams) => {
+      const { projectId } = rawParams as z.infer<typeof sessionsListParams>;
+      return projectId === undefined ? [] : deps.repos.sessions.list(requireProject(projectId).id);
+    },
+  });
 
   const rethrowGitRpcError = (err: unknown): never => {
     if (err instanceof GitError) {

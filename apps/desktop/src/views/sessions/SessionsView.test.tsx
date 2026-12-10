@@ -1,5 +1,5 @@
 import type { SessionSummary, SessionWarmth } from '@hs/protocol';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setCoreTransport } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
@@ -103,6 +103,7 @@ describe('SessionsView (sidebar)', () => {
   it('shows the honest v0.2 empty state and no group headers when sessions.list is empty', async () => {
     const core = installFakeCore({ handlers: { 'sessions.list': () => [] } });
     useUiStore.getState().setCoreStatus({ state: 'ready' });
+    useUiStore.getState().setActiveProjectId('p1');
     renderWithQuery(<SessionsView />);
     await waitFor(() => expect(core.calls('sessions.list')).toHaveLength(1));
     expect(screen.getByText('Indisponível nesta fase · v0.2')).toBeInTheDocument();
@@ -115,8 +116,24 @@ describe('SessionsView (sidebar)', () => {
   it('groups the sessions the core returns', async () => {
     installFakeCore({ handlers: { 'sessions.list': () => FIXTURE } });
     useUiStore.getState().setCoreStatus({ state: 'ready' });
+    useUiStore.getState().setActiveProjectId('p1');
     renderWithQuery(<SessionsView />);
     expect(await screen.findByRole('list', { name: 'Quentes' })).toBeInTheDocument();
     expect(screen.queryByText('Indisponível nesta fase · v0.2')).not.toBeInTheDocument();
+  });
+
+  it('loads history only for the selected project and clears the prior list on switch', async () => {
+    const core = installFakeCore({
+      handlers: { 'sessions.list': ({ projectId }) => (projectId === 'p1' ? FIXTURE : []) },
+    });
+    const store = useUiStore.getState();
+    store.setCoreStatus({ state: 'ready' });
+    renderWithQuery(<SessionsView />);
+    expect(core.calls('sessions.list')).toHaveLength(0);
+    act(() => store.setActiveProjectId('p1'));
+    expect(await screen.findByRole('list', { name: 'Quentes' })).toBeInTheDocument();
+    act(() => store.setActiveProjectId('p2'));
+    expect(screen.queryByRole('list', { name: 'Quentes' })).not.toBeInTheDocument();
+    await waitFor(() => expect(core.calls('sessions.list')).toHaveLength(2));
   });
 });
