@@ -1,0 +1,40 @@
+# Inteligência, continuidade e recursos
+
+Implementação da direção aprovada do Neon a partir de `e49a7a0`. A migração 007 acrescenta memória, preferências de retenção e rascunhos de worktree. O histórico operacional, as evidências de verificação, a ADR-0024 e os controles de IPC continuam sendo as fontes de autoridade.
+
+## Descoberta e próximo teste real
+
+| Provedor | Leitura oficial disponível | Informação que ainda falta |
+|---|---|---|
+| Codex App Server | `account/read`, `model/list` e `account/rateLimits/read`. Estas leituras podem mostrar sessão, plano, modelo, esforços e janelas. | Um vínculo utilizável de workspace na CLI e uma prova, anterior ao turno, de que a combinação efetiva está coberta no uso ordinário e sem excedente. Um nome de workspace e o ID de um bucket de cota têm significados diferentes. |
+| Claude Code | Estado de autenticação na CLI e informações de organização ou assinatura quando a CLI as informa. | Um contrato oficial anterior ao turno que vincule o alvo efetivo à organização, à cobertura e ao bloqueio de excedente. A documentação permite o uso da CLI oficial pelo próprio usuário nas condições aplicáveis. A integração não deve coletar ou intermediar credenciais Claude.ai. |
+| Antigravity | `agy usage --json` a partir da versão 1.5.22 retorna janelas por grupo. O controle oficial `useG1Credits` permite ao usuário restringir o excedente. | O relatório agrupa modelos e janelas. Ele não prova a identidade estável ou a cobertura da combinação de modelo e esforço. Uma preferência local de créditos não substitui a leitura autenticada do estado efetivo. |
+
+Configurações distingue CLI não encontrada, sessão ausente, leitura indisponível e sessão observada. O onboarding indica o cliente oficial e permite repetir a consulta sob ação do usuário. Nenhum estado de descoberta altera permissões ou a configuração de cobrança.
+
+[Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [Claude Code — autenticação e distribuição](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) · [Antigravity — cotas](https://antigravity.google/docs/cli/commands/usage/) · [Antigravity — créditos](https://antigravity.google/docs/cli-credits/)
+
+### Alternativas para decisão do PO
+
+- **Continuar pelo Codex App Server.** Solicitar ao provedor uma fonte documentada de vínculo e admissão antes do turno. Até lá, manter descoberta, recomendações e fluxo de revisão disponíveis e usar fixtures para validação.
+- **Avaliar Sign in with ChatGPT em prova separada.** O fluxo oficial para projetos locais de código aberto registra a integração para o workspace escolhido e pede escopo explícito de uso do plano. O destino documentado é Responses API e a autorização é própria desse fluxo. Isso ajuda no vínculo de identidade, mas permanece necessária uma garantia verificável de uso incluído sem créditos para a operação exata. Confirmar elegibilidade e controles de créditos no workspace antes de decidir por um novo adaptador. [Sign in with ChatGPT para código aberto](https://developers.openai.com/siwc/token-sharing-open-source) · [Falhas de admissão e cobertura](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) · [Controles de uso do plano](https://learn.chatgpt.com/docs/sign-in-with-chatgpt)
+- **Usar o cliente oficial manualmente.** A decisão do usuário continua no provedor. O Harness Studio pode preparar o contexto e receber um commit para revisão local. Essa opção mantém o despacho integrado bloqueado enquanto faltarem provas. A eventual adoção de credencial de API ou billing é uma decisão separada com orçamento explícito.
+
+## Recomendações e continuidade
+
+O Dispatcher e o Routing Studio usam a mesma avaliação local. A consulta parte da política vigente, conserva seus impedimentos de capacidade, cobertura e cota e ordena os candidatos da célula por disponibilidade, capacidade observada e janelas frescas ligadas ao contexto. A natureza da tarefa afeta a apresentação da evidência pública e a preferência de esforço. Em alterações localizadas, esforços comparáveis de um mesmo modelo podem ser ordenados pelo menor esforço. O estimador de API usa as taxas de entrada e saída da mesma versão de preços para o cenário explícito de 4.000 e 1.000 tokens. Ausência de preço aplicável fica visível. A estimativa não representa gasto da assinatura.
+
+A base offline carrega uma amostra coletada em 10/12/2026 do Terminal-Bench 4.1 para os pares modelo/harness em escopo. Nomes diferentes não herdam notas. Aplicações a investigação e trabalho entre módulos são aproximadas, e o benchmark mede a configuração publicada, sem provar cobertura em produção. Configurações de esforço diferentes aparecem como referência e ficam fora da ordenação por benchmark. Sem uma correspondência publicada, o aplicativo mostra evidência insuficiente. Atualização automatizada de preços e pesquisa, e personalização por feedback, permanecem pendentes. [Terminal-Bench 4.1](https://www.tbench.ai/?efforts=all&version=4.1)
+
+Uma tentativa interrompida por cota conserva o checkpoint e a posição na fila. A prévia local acompanha a janela enquanto aberta e sugere sucessores elegíveis pela política. A chegada do horário de reset apenas pede uma nova leitura. O pacote é gerado de forma determinística a partir de tarefa, Spec, referências, decisões vigentes, dependências e evidência da worktree. Quando o contexto essencial ultrapassa o orçamento, o preparo para e preserva o checkpoint. Evidência opcional só entra quando couber; o evento e o resultado completos continuam no histórico. O core compara o pacote antes da confirmação e revalida a conta, workspace, geração, alvo e cota antes do envio. A fila não autentica, consulta provedores em segundo plano ou dispara turnos automaticamente.
+
+## DP-C09 e escrita isolada
+
+- O app mostra RSS do core, bytes observados do SQLite e WAL compartilhados, tamanho lógico das entradas de contexto e tamanho comprimido, além de cache externo indisponível. A cápsula informa caracteres efetivamente preparados. RAM por agente/tarefa, contexto opaco e espaço físico devolvido pelo SQLite não são estimados.
+- A memória aceita notas, decisões, dependências e evidências por projeto, tarefa ou sessão. Revisões criam novos registros com referência à versão anterior. As consultas são paginadas e a composição tem um orçamento local. O arquivamento manual preserva ID e hash, comprime dentro da mesma transação SQLite e permite restauração com verificação de integridade. A idade mínima é configurável por projeto e começa em 14 dias. Apenas notas elegíveis de tarefas verificadas entram no fluxo, com proteção conservadora na presença de execuções pendentes ou rascunhos de escrita. Não há expiração definitiva, compactação automática do arquivo SQLite ou limpeza de worktrees.
+- O usuário pode criar/reabrir por tarefa um rascunho detached na worktree compartilhada pelo repositório Git. A revisão local exige commit descendente da base e diff completo dentro do limite. Arquivo binário, submódulo, alteração de link ou conteúdo que seria redigido exige revisão Git externa. A confirmação nativa verifica o digest da revisão e cria exclusivamente `harness-review/<id>`. Essa ação preserva HEAD, índice e os arquivos do checkout original. A integração na branch de destino continua sujeita à revisão Git normal. O perfil de escrita do agente permanece bloqueado.
+- AI Memory, CodeGraph e Self Learning não participam do caminho de execução.
+
+## Reprodução
+
+Execute `pnpm test` e `cargo test --offline --locked --manifest-path apps/desktop/src-tauri/Cargo.toml`. Para a rodada isolada do aplicativo, monte a CLI com `pnpm --filter @hs/cli build:native`, compile com `pnpm --filter desktop tauri build --no-bundle` e execute `node tools/e2e/release-webdriver.mjs <harness-studio.exe> <msedgedriver.exe> --fixture-runs --radar --operations --intelligence`. O runner usa um projeto, banco e WebView temporários e desabilita leitores dos provedores.

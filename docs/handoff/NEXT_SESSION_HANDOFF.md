@@ -2,6 +2,20 @@
 
 **Atualizado:** 2026-12-10, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Inteligência, continuidade e recursos
+
+A implementação está em `9a8bad7`. A migração 007 adiciona contexto versionado por projeto, tarefa e sessão, retenção configurável e rascunhos duráveis em worktrees. O Dispatcher e o Routing Studio consultam as recomendações locais. Configurações e Insights mostram métricas de RAM, banco/WAL, contexto e arquivo. O Agent Dock apresenta a fila de cota e o contexto preparado para o sucessor. Revisões de escrita criam uma branch local a partir do commit aprovado em diálogo nativo. O checkout original é preservado.
+
+O uso do Codex App Server continua condicionado à evidência nativa de vínculo ao workspace e de cobertura do alvo antes do turno. A documentação oficial de Sign in with ChatGPT abre uma alternativa de identidade e consentimento para avaliar com o PO. Ela documenta um caminho próprio via Responses API e não autoriza o App Server nem prova que cada solicitação usará somente a franquia incluída. Claude Code e Antigravity mantêm bloqueios de admissão. Nenhum login, turno real ou uso de créditos adicionais foi executado.
+
+O recorte DP-C09 permite arquivamento manual reversível de notas elegíveis. Decisões, dependências, evidências e contexto necessário à continuidade ficam protegidos. A fila calcula a janela e prepara a proposta localmente. Nenhuma retomada é disparada pelo relógio. A escrita por agentes, a atualização automática de pesquisa e os votos de recomendação seguem pendentes.
+
+O executável Windows passou 37 verificações WebDriver 158.0.4370.61 com leitores de provedores desativados. O runner comprovou o uso da política e de preços versionados em recomendações, a preservação de revisões de contexto, a proteção de decisões e a criação de uma branch para o commit revisado após confirmação nativa. Também repetiu o fluxo de fixtures, Verify, checkpoint após reinício e relatório. A tarefa de QA foi `01M9GJ1XR8XW5K69Q1VPC4WAW2` e o checkpoint recuperado foi `01M9GJ2A3QK9CHCVPVVRVM8TFD`. O relatório está em `%TEMP%\hs-release-webdriver-DjYqO0\report.json`. O SHA-256 do executável é `34b3bfb7fd9ae04f02d67abdd26b54815c43bd360d2f9f491d4dcba0963c201c`.
+
+Passaram 1.009 testes JS/TS em 141 arquivos, 89 testes Rust, typecheck, lint, Clippy, formatação Rust e `git diff --check`. Os testes do core cobrem fila persistida, janela de reset, recusa de retomada precoce, transferência de decisões vigentes, arquivamento com restauração verificada e rejeição de um digest de revisão divergente.
+
+[Contratos, fontes verificadas, alternativas para o PO e passos de reprodução](../plans/Inteligencia-Continuidade-Recursos-2026-12-10.md)
+
 ## Infraestrutura operacional e primeiro teste real
 
 O lote parte de `55e444d` e a implementação está em `ec7d5a8`. A migração 006 mantém o histórico de fixtures e registra tentativas operacionais no mesmo banco de tarefas, runs, sessões, eventos e verificações. O Dispatcher prepara uma tentativa de leitura com tarefa, prompt e alvo explícito. A tentativa só pode receber confirmação nativa com evidência vigente. A aprovação fica vinculada ao projeto ativo e à proposta de uso único. Antes de enviar o turno, o core confere novamente a política, o modelo, esforço, tier, conta, workspace, geração, capacidade, cobertura e cota. Os adaptadores de produção ainda não produzem a evidência contextual exigida. O despacho real permanece bloqueado.
