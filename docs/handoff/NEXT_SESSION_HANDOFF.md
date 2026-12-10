@@ -2,6 +2,16 @@
 
 **Atualizado:** 2026-12-10, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Encerramento da implementação funcional
+
+A migração 010 preserva o histórico anterior e acrescenta o registro de rewind, falhas recorrentes e sessões interativas. Orquestrador aceita propostas de escrita isolada com confirmação individual e entrega ferramentas MCP de revisão e de resumo N0 do diff. Claude tem caminho de aprovação de edição pelo desktop dentro do perfil isolado. Após três falhas de mesma assinatura, o Agent Dock oferece rewind assistido a uma base limpa com checkpoint novo. A worktree anterior permanece disponível para recuperação.
+
+O Terminal abre manualmente os CLIs permitidos pelo projeto após confirmação nativa, com registro em Sessões e coleta local de statusLine Claude por adesão. O Gemini Dock usa o atalho PWA reconhecido quando disponível. O catálogo consulta fontes públicas e mantém snapshots de preços para rollback. Warm Chats limita o uso da calibração ao contexto autenticado e ao runtime que produziram as amostras. [Escopo, fontes, requisitos restantes e roteiro de homologação](../plans/Encerramento-Funcional-2026-12-10.md)
+
+O próximo passo é homologar o NSIS em Windows descartável com o perfil de QA. O primeiro ensaio real de provedor pertence à frente independente de autorização e exige autorização explícita. Nenhum login, turno real ou alteração financeira foi realizado neste lote.
+
+O código está em `d69fb69`. Passaram 1.025 testes JS/TS, 93 Rust e 40 verificações WebDriver do payload extraído do NSIS. A execução `AC-1` gerou Verify, recuperou o checkpoint `01M9H4WP8R5DZCRK6SRANE1KPP`, continuou em outro harness de fixture e regenerou o relatório após reiniciar. O NSIS x64 do kit tem SHA-256 `0e03073e2595a09cc2a89f026df21a28f1c864013d999ca2a949b662f2cef3ce`.
+
 ## Backlog funcional BYO-CLI
 
 O lote está em `45bb01b`. A migração 009 preserva os dados existentes e acrescenta a fila de delegações, versões de preço e a versão fixada por tentativa. O Orquestrador usa um bridge MCP local de vida curta para receber pedidos do coordenador Codex. O core vincula os pedidos à tarefa, à sessão e à revisão da política. No modo copiloto a confirmação é individual. No modo semiautônomo o consentimento vale por dez minutos no processo que iniciou o coordenador e se limita a leitura, rota e orçamento. A fila e a relação com o peer persistem no banco.
