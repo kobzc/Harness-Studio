@@ -146,10 +146,8 @@ enum Move<'a> {
     CreateNew,
 }
 
-/// Writes `.<name>.hs-tmp-<rand>` next to `target`, syncs it and moves it into place: a rename
-/// over the target (`Replace`) or a hard link that fails if the target exists (`CreateNew`).
-/// Right before the move the directory is resolved again and re-checked, so a folder swapped for
-/// a link since validation cannot redirect the file. On any error the temp file is removed.
+/// Writes and syncs a sibling temp file before publishing it. Rechecks the directory before
+/// publishing. On error, cleanup of the staging name is best effort.
 fn write_atomically(
     root: &Path,
     rel: &str,
@@ -169,7 +167,7 @@ fn write_atomically(
         temp_suffix()
     ));
 
-    // `create_new`: never truncate or later delete a file this call did not create.
+    // Do not truncate a pre-existing staging file.
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -195,7 +193,7 @@ fn write_atomically(
                 replace_checked(&temp, target, identity, expected, rel)?;
                 drop(file);
             }
-            Move::CreateNew => create_new_from(&temp, target, bytes).map_err(|err| {
+            Move::CreateNew => publish_new(&temp, target).map_err(|err| {
                 if err.kind() == std::io::ErrorKind::AlreadyExists {
                     FsError::Exists(rel.to_string())
                 } else {
@@ -205,8 +203,8 @@ fn write_atomically(
         }
         Ok(())
     })();
-    if result.is_err() || mode == Move::CreateNew {
-        // After a successful hard link the temp name is a second link to the new file.
+    if result.is_err() || (cfg!(not(windows)) && mode == Move::CreateNew) {
+        // Only the hard-link publication leaves the staging name on success.
         let _ = std::fs::remove_file(&temp);
     }
     result
@@ -354,27 +352,25 @@ fn replace_checked(
     Ok(std::fs::rename(temp, target)?)
 }
 
-/// Puts the synced `temp` at `target` only if nothing is there (`AlreadyExists` otherwise).
-/// A hard link is atomic and never replaces; volumes without hard links (FAT, exFAT) fall back
-/// to `create_new` on the target, which still never replaces.
-fn create_new_from(temp: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    match std::fs::hard_link(temp, target) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => Err(err),
-        Err(_) => {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(target)?;
-            let written = file.write_all(bytes).and_then(|()| file.sync_all());
-            if written.is_err() {
-                // This call created the file, so a partial one is ours to remove.
-                drop(file);
-                let _ = std::fs::remove_file(target);
-            }
-            written
-        }
+/// Publishes the staged file with a same-volume rename, including on volumes without hard links.
+#[cfg(windows)]
+fn publish_new(temp: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    let temp: Vec<u16> = temp.as_os_str().encode_wide().chain([0]).collect();
+    let target: Vec<u16> = target.as_os_str().encode_wide().chain([0]).collect();
+    // Both paths are live and NUL-terminated. Zero flags forbid replacement and copy fallback.
+    if unsafe { MoveFileExW(temp.as_ptr(), target.as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
     }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn publish_new(temp: &Path, target: &Path) -> std::io::Result<()> {
+    // If the filesystem cannot link the staged file, return the error without opening the target.
+    std::fs::hard_link(temp, target)
 }
 
 /// What a test runs right after the temp file is written, before it is moved into place.
@@ -1047,6 +1043,42 @@ mod tests {
             "temp file must be removed: {:?}",
             temp_leftovers(dir.path())
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn create_only_leaves_the_destination_absent_when_the_staged_file_cannot_be_moved() {
+        use std::cell::RefCell;
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::rc::Rc;
+        use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let dir = TempDir::new().unwrap();
+        let fixture = dir.path().to_path_buf();
+        let open_staging_file = Rc::new(RefCell::new(None));
+        let hold_until_publish = Rc::clone(&open_staging_file);
+        after_temp_file_for_this_thread(move || {
+            let staged = temp_leftovers(&fixture);
+            assert_eq!(staged.len(), 1);
+            let mut open = fs::OpenOptions::new();
+            // Simulate a reader that lets others read and write but prevents a rename.
+            open.read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+            *hold_until_publish.borrow_mut() = Some(open.open(fixture.join(&staged[0]))?);
+            assert!(!fixture.join("novo.md").exists());
+            Ok(())
+        });
+
+        let result = write_scoped_file(dir.path(), "novo.md", "conteúdo integral", None);
+        drop(open_staging_file);
+        assert!(
+            matches!(&result, Err(FsError::Io(err))
+                if err.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)),
+            "got {result:?}"
+        );
+        assert!(!dir.path().join("novo.md").exists());
+        dir.close().unwrap();
     }
 
     #[cfg(unix)]
