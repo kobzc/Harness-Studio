@@ -4,12 +4,14 @@ import {
   PlanIdSchema,
   type Project,
   ProviderIdSchema,
+  type QuotaWindow,
   QuotaWindowSchema,
 } from '@hs/protocol';
 import { z } from 'zod';
 import { checkDispatch } from './guard.js';
 
 const Timestamp = z.number().int().nonnegative();
+const TimestampWithZone = z.iso.datetime({ offset: true });
 const EvidenceStamp = { observedAt: Timestamp, expiresAt: Timestamp, source: z.string().min(1) };
 const ExecutionTarget = DispatchTargetSchema.extend({
   effort: z.string().min(1).max(40),
@@ -81,6 +83,15 @@ export const ProviderContextSchema = z.strictObject({
 });
 export type ProviderContext = z.infer<typeof ProviderContextSchema>;
 
+export function quotaEvidenceTimes(window: Pick<QuotaWindow, 'readAt' | 'resetsAt'>) {
+  const parse = (value: string | null) =>
+    value !== null && TimestampWithZone.safeParse(value).success ? Date.parse(value) : Number.NaN;
+  return {
+    readAt: parse(window.readAt),
+    resetsAt: window.resetsAt === null ? Number.POSITIVE_INFINITY : parse(window.resetsAt),
+  };
+}
+
 export type ContextDecision =
   | { allowed: true }
   | {
@@ -123,6 +134,7 @@ export function authorizeReadOnlyTarget(
   if (
     !context.accountRef ||
     !context.workspaceRef ||
+    context.evidenceRevision !== context.revision ||
     context.mode !== 'subscription' ||
     context.provider !== target.provider ||
     !project.allowedProviders.includes(target.provider) ||
@@ -200,8 +212,7 @@ export function authorizeReadOnlyTarget(
     );
     if (windows.length === 0) return { allowed: false, reason: 'quota_unverified' };
     for (const window of windows) {
-      const readAt = window.readAt ? Date.parse(window.readAt) : Number.NaN;
-      const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.POSITIVE_INFINITY;
+      const { readAt, resetsAt } = quotaEvidenceTimes(window);
       if (
         window.state !== 'observed' ||
         window.plan !== context.plan ||

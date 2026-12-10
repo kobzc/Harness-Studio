@@ -143,7 +143,9 @@ describe('authenticated provider evidence', () => {
       const contexts = new ProviderContextsRepo(db, () => clock);
       const first = contexts.finishDiscovery(contexts.beginDiscovery('claude'), identity);
       if (!first) throw new Error('Missing first context');
-      expect(contexts.recordEvidence(first, evidence())).toBe(true);
+      clock += 5;
+      const firstReading = { ...window, readAt: new Date(clock).toISOString() };
+      expect(contexts.recordEvidence(first, { ...evidence(), quota: [firstReading] })).toBe(true);
       const context = contexts.current('claude');
       if (!context) throw new Error('Missing verified context');
       const decide = (
@@ -175,6 +177,14 @@ describe('authenticated provider evidence', () => {
         reason: 'coverage_unverified',
       });
       expect(decide({ ...context, workspaceRef: null })).toMatchObject({ allowed: false });
+      for (const verdict of ['excluded', 'unknown'] as const) {
+        const copy = evidence();
+        copy.coverage = copy.coverage.map((proof) => ({ ...proof, verdict }));
+        expect(decide({ ...context, evidence: copy })).toMatchObject({
+          allowed: false,
+          reason: verdict === 'excluded' ? 'billing_blocked' : 'coverage_unverified',
+        });
+      }
       expect(decide({ ...context, evidence: { ...evidence(), attestations: [] } })).toMatchObject({
         allowed: false,
         reason: 'attestation_required',
@@ -214,6 +224,40 @@ describe('authenticated provider evidence', () => {
       const refresh = contexts.finishDiscovery(contexts.beginDiscovery('claude'), identity);
       if (!refresh) throw new Error('Missing refreshed context');
       expect(refresh.generation).toBe(first.generation);
+      expect(decide(refresh)).toMatchObject({ allowed: false, reason: 'coverage_unverified' });
+      const older = {
+        ...window,
+        usedPct: 1,
+        remainingFraction: 0.99,
+      };
+      expect(() => contexts.recordEvidence(refresh, { ...evidence(), quota: [older] })).toThrow(
+        'older than the last valid reading',
+      );
+      for (const invalid of [
+        { readAt: null },
+        { readAt: 'malformed' },
+        { readAt: '2026-12-08T23:20:00.005' },
+        { readAt: new Date(clock + 1).toISOString() },
+        { resetsAt: 'malformed' },
+        { resetsAt: '' },
+        { resetsAt: firstReading.readAt },
+      ]) {
+        expect(() =>
+          contexts.recordEvidence(refresh, {
+            ...evidence(),
+            quota: [{ ...firstReading, ...invalid }],
+          }),
+        ).toThrow('Invalid observation time');
+      }
+      expect(contexts.current('claude')?.evidence.quota[0]?.lastValid).toMatchObject({
+        usedPct: 35,
+        readAt: firstReading.readAt,
+      });
+      clock = now + 1;
+      expect(() => contexts.recordEvidence(refresh, { ...evidence(), quota: [older] })).toThrow(
+        'older than the last valid reading',
+      );
+      clock = now + 15;
       const unavailable: QuotaWindow = {
         ...window,
         usedPct: null,
@@ -230,8 +274,13 @@ describe('authenticated provider evidence', () => {
       expect(decide(updated)).toMatchObject({ allowed: false, reason: 'quota_unverified' });
 
       contexts.revokeAttestation('claude', 'usage_credits_off');
+      const revokedAt = clock;
+      clock -= 2;
+      contexts.revokeAttestation('claude', 'usage_credits_off');
       const revoked = contexts.current('claude');
       if (!revoked) throw new Error('Missing context after revocation');
+      expect(revoked.revokedAttestations.usage_credits_off).toBe(revokedAt);
+      clock = revokedAt;
       expect(decide(revoked)).toMatchObject({ allowed: false, reason: 'attestation_required' });
 
       const expiredRead = contexts.beginDiscovery('claude');
@@ -241,6 +290,35 @@ describe('authenticated provider evidence', () => {
 
       clock += 301_000;
       expect(contexts.current('claude')).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('preserves only history for omitted quota windows and rejects duplicate keys', () => {
+    const db = openDatabase(':memory:');
+    try {
+      migrate(db);
+      const contexts = new ProviderContextsRepo(db, () => now);
+      const first = contexts.finishDiscovery(contexts.beginDiscovery('claude'), identity);
+      if (!first) throw new Error('Missing first context');
+      expect(contexts.recordEvidence(first, evidence())).toBe(true);
+
+      const second = contexts.finishDiscovery(contexts.beginDiscovery('claude'), identity);
+      if (!second) throw new Error('Missing refreshed context');
+      expect(() =>
+        contexts.recordEvidence(second, { ...evidence(), quota: [window, window] }),
+      ).toThrow('Duplicate quota window');
+      expect(contexts.recordEvidence(second, { ...evidence(), quota: [] })).toBe(true);
+      const updated = contexts.current('claude');
+      if (!updated) throw new Error('Missing current context');
+      expect(updated.evidence.quota).toMatchObject([
+        { state: 'unavailable', usedPct: null, readAt: null, lastValid: { usedPct: 35 } },
+      ]);
+      expect(authorizeReadOnlyTarget(updated, project, target, 15, now)).toMatchObject({
+        allowed: false,
+        reason: 'quota_unverified',
+      });
     } finally {
       db.close();
     }

@@ -1,11 +1,19 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type DispatchTarget, RPC_ERROR_CODES } from '@hs/protocol';
+import {
+  DEFAULT_POLICY_YAML,
+  type DispatchTarget,
+  migrateRoutingPolicy,
+  RoutingPolicySchema,
+  RPC_ERROR_CODES,
+} from '@hs/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
+import { parse, stringify } from 'yaml';
 import { z } from 'zod';
+import type { ContextEvidence } from '../billing/provider-context.js';
 import { resolveHarnessPaths } from '../config/paths.js';
 import { runCoreMain } from '../main.js';
 import { generateAuthToken, writeTokenFile } from './auth.js';
@@ -615,62 +623,97 @@ describe('rpc/server', () => {
     if (!target?.effort) throw new Error('Missing effort in preview fixture');
     const exact = { ...target, effort: target.effort, serviceTier: 'standard' as const };
     const contexts = server.repos.providerContexts;
-    const account = contexts.finishDiscovery(contexts.beginDiscovery('codex'), {
+    const identity = {
       mode: 'subscription',
       nativeAccountId: 'account-fixture',
       nativeWorkspaceId: 'workspace-fixture',
       plan: 'codex:team',
       planRaw: 'team',
       source: 'fixture',
-    });
+    } as const;
+    const account = contexts.finishDiscovery(contexts.beginDiscovery('codex'), identity);
     if (!account) throw new Error('Missing authenticated fixture');
     const stamp = { observedAt: Date.now(), expiresAt: now + 60_000, source: 'fixture' };
-    expect(
-      contexts.recordEvidence(account, {
-        capabilities: [
-          { ...stamp, target: exact, effectiveTarget: exact, action: 'read_only_session' },
-        ],
-        coverage: [
-          {
-            ...stamp,
-            projectId: project.id,
-            projectRoot: project.rootPath,
-            target: exact,
-            action: 'read_only_session',
-            verdict: 'included',
-            quotaWindows: [{ bucket: 'general', window: '5h' }],
-          },
-        ],
-        attestations: [],
-        quota: [
-          {
-            providerId: 'codex',
-            plan: 'codex:team',
-            bucket: 'general',
-            window: '5h',
-            state: 'observed',
-            usedPct: 20,
-            remainingFraction: 0.8,
-            readAt: new Date(stamp.observedAt).toISOString(),
-            resetsAt: new Date(now + 60_000).toISOString(),
-            reason: null,
-            lastValid: null,
-            rawRef: null,
-            source: 'fixture',
-          },
-        ],
-      }),
-    ).toBe(true);
+    const snapshot: ContextEvidence = {
+      capabilities: [
+        { ...stamp, target: exact, effectiveTarget: exact, action: 'read_only_session' },
+      ],
+      coverage: [
+        {
+          ...stamp,
+          projectId: project.id,
+          projectRoot: project.rootPath,
+          target: exact,
+          action: 'read_only_session',
+          verdict: 'included',
+          quotaWindows: [{ bucket: 'general', window: '5h' }],
+        },
+      ],
+      attestations: [],
+      quota: [
+        {
+          providerId: 'codex',
+          plan: 'codex:team',
+          bucket: 'general',
+          window: '5h',
+          state: 'observed',
+          usedPct: 20,
+          remainingFraction: 0.8,
+          readAt: new Date(stamp.observedAt).toISOString(),
+          resetsAt: new Date(now + 60_000).toISOString(),
+          reason: null,
+          lastValid: null,
+          rawRef: null,
+          source: 'fixture',
+        },
+      ],
+    };
+    expect(contexts.recordEvidence(account, snapshot)).toBe(true);
     expect(await call('dispatch.preview', { ...request, target: exact })).toMatchObject({
       result: { accepted: true, target: { target: exact }, reason: 'target_verified' },
     });
     expect(await call('dispatch.preview', request)).toMatchObject({
       result: { accepted: false, reason: 'capability_unverified' },
     });
+    const nextDiscovery = contexts.beginDiscovery('codex');
+    expect(await call('dispatch.preview', { ...request, target: exact })).toMatchObject({
+      result: { accepted: false, reason: 'coverage_unverified' },
+    });
+    const reverified = contexts.finishDiscovery(nextDiscovery, identity);
+    if (!reverified) throw new Error('Missing refreshed context');
+    expect(reverified.generation).toBe(account.generation);
+    expect(await call('dispatch.preview', { ...request, target: exact })).toMatchObject({
+      result: { accepted: false, reason: 'coverage_unverified' },
+    });
+    expect(contexts.recordEvidence(account, snapshot)).toBe(false);
+    expect(contexts.recordEvidence(reverified, snapshot)).toBe(true);
+    expect(await call('dispatch.preview', { ...request, target: exact })).toMatchObject({
+      result: { accepted: true, reason: 'target_verified' },
+    });
     expect(
       await call('dispatch.preview', { ...request, taskClass: 'N3', target: exact }),
     ).toMatchObject({
       result: { accepted: false, reason: 'target_not_allowed' },
+    });
+    const policy = migrateRoutingPolicy(RoutingPolicySchema.parse(parse(DEFAULT_POLICY_YAML)));
+    policy.budget.quota_floor_pct = 90;
+    const yaml = stringify(policy);
+    server.repos.routingPolicies.append({
+      projectId: project.id,
+      yaml,
+      yamlSha256: createHash('sha256').update(yaml).digest('hex'),
+    });
+    expect(await call('dispatch.preview', { ...request, target: exact })).toMatchObject({
+      result: { accepted: false, reason: 'quota_floor' },
+    });
+    const changed = contexts.finishDiscovery(contexts.beginDiscovery('codex'), {
+      ...identity,
+      nativeWorkspaceId: 'different-workspace-fixture',
+    });
+    expect(changed?.generation).toBeGreaterThan(account.generation);
+    expect(contexts.recordEvidence(reverified, snapshot)).toBe(false);
+    expect(await call('dispatch.preview', { ...request, target: exact })).toMatchObject({
+      result: { accepted: false, reason: 'coverage_unverified' },
     });
     expect(await call('dispatch.send', { ...request, target: exact })).toMatchObject({
       error: { code: RPC_ERROR_CODES.METHOD_NOT_FOUND },

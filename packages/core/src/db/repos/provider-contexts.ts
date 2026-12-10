@@ -12,6 +12,7 @@ import {
   ProviderContextSchema,
   type ProviderIdentity,
   ProviderIdentitySchema,
+  quotaEvidenceTimes,
 } from '../../billing/provider-context.js';
 import type { DatabaseHandle } from '../sqlite.js';
 import { asString, type DbRow } from './shared.js';
@@ -39,6 +40,10 @@ function snapshot(window: QuotaWindow): QuotaSnapshotValue {
     remainingFraction: window.remainingFraction,
     usedPct: window.usedPct,
   };
+}
+
+function quotaKey(window: QuotaWindow): string {
+  return JSON.stringify([window.bucket, window.window]);
 }
 
 /** Trusted adapter boundary. Legacy telemetry and unauthenticated RPC input never enter this store. */
@@ -133,7 +138,10 @@ export class ProviderContextsRepo {
       if (!latest) return;
       this.persist({
         ...latest,
-        revokedAttestations: { ...latest.revokedAttestations, [name]: this.now() },
+        revokedAttestations: {
+          ...latest.revokedAttestations,
+          [name]: Math.max(latest.revokedAttestations[name] ?? 0, this.now()),
+        },
       });
     });
   }
@@ -150,16 +158,42 @@ export class ProviderContextsRepo {
       )
         return false;
       const incoming = ContextEvidenceSchema.parse(raw);
+      const now = this.now();
+      const previousByKey = new Map(current.evidence.quota.map((item) => [quotaKey(item), item]));
+      const keys = new Set<string>();
       const quota = incoming.quota.map((window) => {
         if (window.providerId !== current.provider || window.plan !== current.plan) {
           throw new Error('Quota identity does not match the active subscription');
         }
-        const previous = current.evidence.quota.find(
-          (entry) => entry.bucket === window.bucket && entry.window === window.window,
-        );
-        if (window.state === 'observed') return { ...window, lastValid: snapshot(window) };
+        const key = quotaKey(window);
+        if (keys.has(key)) throw new Error('Duplicate quota window in the active subscription');
+        keys.add(key);
+        const previous = previousByKey.get(key);
+        if (window.state === 'observed') {
+          const { readAt, resetsAt } = quotaEvidenceTimes(window);
+          if (!(readAt >= current.generationStartedAt && readAt <= now && resetsAt > readAt)) {
+            throw new Error('Invalid observation time for the active subscription');
+          }
+          if (previous?.lastValid && readAt < quotaEvidenceTimes(previous.lastValid).readAt) {
+            throw new Error('Quota observation is older than the last valid reading');
+          }
+          return { ...window, lastValid: snapshot(window) };
+        }
         return { ...window, lastValid: previous?.lastValid ?? null };
       });
+      for (const [key, previous] of previousByKey) {
+        if (keys.has(key) || !previous.lastValid) continue;
+        quota.push({
+          ...previous,
+          state: 'unavailable',
+          reason: 'not_observed_in_revision',
+          usedPct: null,
+          remainingFraction: null,
+          readAt: null,
+          resetsAt: null,
+          rawRef: null,
+        });
+      }
       this.persist({
         ...current,
         evidenceRevision: ref.revision,
