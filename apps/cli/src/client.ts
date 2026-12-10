@@ -4,7 +4,10 @@ import { CORE_PROTOCOL_VERSION, readTokenFile, resolveHarnessPaths } from '@hs/c
 import type { RpcMethodName, RpcMethodParams, RpcMethodResult } from '@hs/protocol';
 
 export type CoreConnectionErrorCode =
+  | 'INVALID_ENDPOINT'
+  | 'INVALID_HANDSHAKE'
   | 'TOKEN_MISSING'
+  | 'INVALID_TOKEN_FILE'
   | 'CORE_UNREACHABLE'
   | 'REQUEST_TIMEOUT'
   | 'CONNECTION_CLOSED';
@@ -97,6 +100,23 @@ export class CoreRpcClient {
       env: options.env,
     });
 
+    if (process.platform === 'win32') {
+      const localPipePrefix = '\\\\.\\pipe\\';
+      const name = paths.pipePath.slice(localPipePrefix.length);
+      if (
+        !paths.pipePath.toLowerCase().startsWith(localPipePrefix) ||
+        name.length === 0 ||
+        paths.pipePath.length > 256 ||
+        /[\\/]/.test(name) ||
+        name.includes('\0')
+      ) {
+        throw new CoreConnectionError(
+          'INVALID_ENDPOINT',
+          'Harness Studio requires a local Windows named pipe (\\\\.\\pipe\\<name>).',
+        );
+      }
+    }
+
     let token = options.token?.trim();
     if (!token) {
       if (!existsSync(paths.tokenPath)) {
@@ -120,6 +140,12 @@ export class CoreRpcClient {
           `Core token file at ${paths.tokenPath} is empty.`,
         );
       }
+      if (!/^[a-f0-9]{64}$/i.test(token)) {
+        throw new CoreConnectionError(
+          'INVALID_TOKEN_FILE',
+          'The core token file does not contain a Harness Studio tool credential.',
+        );
+      }
     }
 
     const connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
@@ -135,12 +161,25 @@ export class CoreRpcClient {
     client.attachSocketListeners();
 
     try {
-      const helloResult = await client.call('core.hello', {
+      const helloResult: unknown = await client.call('core.hello', {
         token,
         client: options.client ?? 'hs-cli',
         protocolVersion: CORE_PROTOCOL_VERSION,
       });
-      (client as { hello: CoreHelloResult }).hello = helloResult;
+      if (
+        !isPlainObject(helloResult) ||
+        typeof helloResult.coreVersion !== 'string' ||
+        helloResult.coreVersion.trim().length === 0 ||
+        typeof helloResult.schemaVersion !== 'number' ||
+        !Number.isSafeInteger(helloResult.schemaVersion) ||
+        helloResult.schemaVersion < 0
+      ) {
+        throw new CoreConnectionError('INVALID_HANDSHAKE', 'Unexpected Harness Studio handshake.');
+      }
+      (client as { hello: CoreHelloResult }).hello = {
+        coreVersion: helloResult.coreVersion,
+        schemaVersion: helloResult.schemaVersion,
+      };
       return client;
     } catch (err) {
       await client.close();

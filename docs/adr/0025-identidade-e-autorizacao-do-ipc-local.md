@@ -27,3 +27,15 @@ Manter o named pipe e a exclusividade do arquivo de token. O core toma a posse d
 O shell retém o handle Win32 do processo lançado e, antes de usar sua credencial, verifica liveness, PID do servidor e ACL do pipe. O estado `Ready` depende do handshake privilegiado. `hs` usa o token de ferramenta. Seu cliente ainda não autentica o servidor independentemente do caminho configurado e da proteção do arquivo. Durante a reinicialização o processo anterior perde o endpoint. Um encerramento abrupto pode deixar token inerte e, fora do Windows, um socket de filesystem que exige limpeza. O shutdown normal do core remove o token que possui. A ACL e a revogação operam na fronteira do transporte, com os limites de operações já admitidas documentados na ADR-0017.
 
 A sessão da WebView continua sujeita ao S-02. Autenticação de transporte e autorização do método não liberam escrita de agentes, autenticação de provedores nem despacho real. O contrato de identidade para parceiros operacionais e a alternativa de um broker criado integralmente com ACL nativa ficam para decisão própria caso novos cenários exijam outra fronteira do sistema operacional.
+
+## Autenticação do servidor pela CLI
+
+No Windows, a CLI valida o nome do pipe local antes de ler a credencial. Valida o formato do arquivo de token antes de conectar e as propriedades da resposta de `core.hello` antes de solicitar operações. Uma credencial antiga produz recusa no handshake. Uma nova invocação lê o token atual. A CLI não reexecuta comandos após perda da conexão. Essas verificações limitam erros de configuração e protocolo. A autenticação independente do processo servidor permanece pendente. [Nomes de pipe Win32](https://learn.microsoft.com/windows/win32/ipc/pipe-names)
+
+| Alternativa futura | Garantia e custo |
+|---|---|
+| Reusar um transporte Win32 no `hs` | Publicar sob a trava um registro protegido com endpoint, PID, hora de criação e credencial da geração. Verificar ACL, processo e PID no mesmo handle que conduz o handshake e os RPCs. A CLI é hoje um binário TypeScript e precisa distribuir e manter esse transporte nativo. ACLs delimitam as contas, com confiança no SID proprietário. |
+| Autenticar toda a sessão por criptografia | Exige uma raiz de confiança independente do token de ferramenta, vínculo por geração e autenticação dos frames. Muda o protocolo e a distribuição de credenciais. |
+| Conferir outro handle e depois abrir o pipe em Node | Deixa um intervalo entre verificação e abertura. Descartada. |
+
+Na opção nativa, arquivos antigos ou endpoints concorrentes devem falhar antes do envio de credenciais. O transporte pode reler o registro e repetir somente a conexão antes do primeiro RPC. Uma credencial, um PID ou um desafio isolados não autenticam toda a sessão. Um processo com o SID proprietário pode ter acesso aos objetos dessa identidade conforme as permissões do Windows.

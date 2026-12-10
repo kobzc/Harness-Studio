@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type RpcServerHandle, startServer } from '@hs/core';
 import { DEFAULT_POLICY_YAML } from '@hs/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { CoreRpcClient } from './client.js';
 import { runCli } from './hs.js';
 
 function createUniquePipePath(): string {
@@ -93,6 +94,58 @@ describe('hs CLI', () => {
       projectCount: 0,
       quotaWindowCount: 0,
     });
+  });
+
+  it.skipIf(process.platform !== 'win32')(
+    'rejects nonlocal Windows IPC before reading the token',
+    async () => {
+      const dataDir = mkdtempSync(join(tmpdir(), 'hs-cli-data-'));
+      tempDirs.push(dataDir);
+      const res = await execCli([
+        'status',
+        '--json',
+        '--pipe',
+        String.raw`\\qa.invalid\pipe\harness-studio`,
+        '--token-file',
+        join(dataDir, 'absent.token'),
+      ]);
+      expect(res.exitCode).toBe(1);
+      expect(JSON.parse(res.stderr).error.code).toBe('INVALID_ENDPOINT');
+    },
+  );
+
+  it('does not send a malformed tool token and rejects the token from an older core after restart', async () => {
+    const { server, dataDir, pipeArgs } = await startTestServer();
+    const alternateToken = join(dataDir, 'old.token');
+    const alternateArgs = ['--pipe', server.pipePath, '--token-file', alternateToken];
+    const missing = await execCli(['status', '--json', ...alternateArgs]);
+    expect(JSON.parse(missing.stderr).error.code).toBe('TOKEN_MISSING');
+
+    writeFileSync(alternateToken, 'not a generated credential');
+    const malformed = await execCli(['status', '--json', ...alternateArgs]);
+    expect(JSON.parse(malformed.stderr).error.code).toBe('INVALID_TOKEN_FILE');
+
+    writeFileSync(alternateToken, server.token);
+    await server.close();
+    servers.pop();
+    servers.push(await startServer({ dataDir, pipePath: server.pipePath }));
+    const stale = await execCli(['status', '--json', ...alternateArgs]);
+    expect(stale.exitCode).toBe(1);
+    expect(JSON.parse(stale.stderr).error.message).toMatch(/invalid token/i);
+    expect((await execCli(['status', '--json', ...pipeArgs])).exitCode).toBe(0);
+  });
+
+  it('rejects an unexpected handshake result before starting a CLI command', async () => {
+    const { pipeArgs } = await startTestServer();
+    const connection = vi.spyOn(CoreRpcClient.prototype, 'call').mockResolvedValueOnce({});
+    try {
+      const res = await execCli(['status', '--json', ...pipeArgs]);
+      expect(res.exitCode).toBe(1);
+      expect(JSON.parse(res.stderr).error.code).toBe('INVALID_HANDSHAKE');
+      expect(connection).toHaveBeenCalledTimes(1);
+    } finally {
+      connection.mockRestore();
+    }
   });
 
   it('runs hs projects add/list/active --json and accepts non-git folders and rejects missing paths cleanly', async () => {
