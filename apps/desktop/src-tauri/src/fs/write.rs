@@ -182,9 +182,12 @@ fn write_atomically(
         if dir_now != dir {
             return Err(FsError::Conflict(rel.to_string()));
         }
+        let reopened = resolve_within_root(root, rel)?;
+        if reopened.root != root {
+            return Err(FsError::Conflict(rel.to_string()));
+        }
         match mode {
             Move::Replace { identity, expected } => {
-                let reopened = resolve_within_root(root, rel)?;
                 if reopened.existing.as_deref() != Some(target) {
                     return Err(FsError::Conflict(rel.to_string()));
                 }
@@ -193,13 +196,21 @@ fn write_atomically(
                 replace_checked(&temp, target, identity, expected, rel)?;
                 drop(file);
             }
-            Move::CreateNew => publish_new(&temp, target).map_err(|err| {
-                if err.kind() == std::io::ErrorKind::AlreadyExists {
-                    FsError::Exists(rel.to_string())
-                } else {
-                    FsError::Io(err)
+            Move::CreateNew => {
+                if reopened.parent != dir {
+                    return Err(FsError::Conflict(rel.to_string()));
                 }
-            })?,
+                if reopened.existing.is_some() {
+                    return Err(FsError::Exists(rel.to_string()));
+                }
+                publish_new(&temp, target).map_err(|err| {
+                    if err.kind() == std::io::ErrorKind::AlreadyExists {
+                        FsError::Exists(rel.to_string())
+                    } else {
+                        FsError::Io(err)
+                    }
+                })?;
+            }
         }
         Ok(())
     })();
@@ -1043,6 +1054,47 @@ mod tests {
             "temp file must be removed: {:?}",
             temp_leftovers(dir.path())
         );
+    }
+
+    #[test]
+    fn create_only_rejects_a_project_alias_that_changed_destination() {
+        let repo = TempDir::new().unwrap();
+        let root = repo.path().to_path_buf();
+        let original = root.join("original");
+        let alternate = root.join("alternate");
+        let alias = root.join("docs");
+        fs::create_dir(&original).unwrap();
+        fs::create_dir(&alternate).unwrap();
+
+        #[cfg(windows)]
+        let link = |alias: &Path, target: &Path| {
+            if make_junction(alias, target) {
+                Ok(())
+            } else {
+                Err(std::io::Error::other(
+                    "could not create the fixture junction",
+                ))
+            }
+        };
+        #[cfg(unix)]
+        let link = |alias: &Path, target: &Path| std::os::unix::fs::symlink(target, alias);
+        link(&alias, &original).unwrap();
+        let changed = alternate.clone();
+        after_temp_file_for_this_thread(move || {
+            #[cfg(windows)]
+            fs::remove_dir(&alias)?;
+            #[cfg(unix)]
+            fs::remove_file(&alias)?;
+            link(&alias, &changed)
+        });
+
+        let result = write_scoped_file(&root, "docs/draft.md", "new draft", None);
+        assert!(
+            matches!(result, Err(FsError::Conflict(_))),
+            "got {result:?}"
+        );
+        assert!(fs::read_dir(original).unwrap().next().is_none());
+        assert!(fs::read_dir(alternate).unwrap().next().is_none());
     }
 
     #[cfg(windows)]
