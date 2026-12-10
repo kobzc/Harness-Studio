@@ -211,3 +211,21 @@ A inspeção verificou o descritor efetivo. Testes de acesso sob outra conta loc
 O WebDriver 158.0.4370.61 passou em 14 verificações sobre a carga extraída. Uma segunda instância empacotada recebeu `EADDRINUSE` e preservou o token e a resposta do core em uso. O reinício trocou a credencial de ferramenta, recusou a anterior, respondeu ao novo `core.ping` e rearmou automaticamente o watcher. A ferramenta leu o cadastro e teve a remoção recusada. O pacote também preservou CSP, tipografia, troca de tema, leitura e edição de pasta Unicode, Routing Studio, Dispatcher e Zero-Cota. As fixtures foram preparadas antes do lançamento, com banco, token, pipe, dados e perfil WebView2 isolados. As leituras de provedores permaneceram desativadas.
 
 **Estado do Gate.** O incremento do IPC está entregue para decisão do PO. A instalação existente foi preservada. A instalação limpa do NSIS, a homologação visual e os demais critérios do Gate permanecem abertos.
+
+## Concorrência do filesystem — criação exclusiva
+
+O caminho de criação gravava diretamente no destino quando o hard link falhava por um erro diferente de arquivo existente. Isso expunha conteúdo parcial durante a gravação. A reprodução em NTFS manteve um handle de leitura aberto no temporário, sem compartilhamento de exclusão. A versão anterior ainda retornou sucesso. Com a correção, a movimentação retorna o erro de compartilhamento e o destino fica ausente. O teste de um destino criado por outra operação após a validação também passou e confirmou `E_EXISTS`, preservação dos bytes concorrentes e remoção do temporário.
+
+O Windows publica o arquivo sincronizado por renomeação exclusiva no mesmo volume. Em Unix, a publicação usa hard link e retorna erro nos volumes que o recusam. A revisão independente por leitura deu parecer favorável ao diff. A limpeza do temporário é por melhor esforço. Continuam em aberto a corrida entre validação e operação por caminho, a durabilidade do nome publicado após encerramento abrupto e verificações em FAT, exFAT, SMB e Unix. [ADR-0017](../adr/0017-contrato-de-edicao-manual.md)
+
+Passaram **992 testes JavaScript em 137 arquivos** com quatro workers, **88 testes Rust**, typecheck, lint, formatação Rust e Clippy com `-D warnings`. O teste WebDriver confirma a recriação pelo editor após remoção externa, com conteúdo idêntico ao buffer e confirmação explícita. O runner também abriu Configurações pelo menu da engrenagem da interface integrada. Passaram **15 verificações** sobre o executável extraído, incluindo conflito, CSP, watchers, concorrência e recuperação do core, Routing Studio, Dispatcher e Zero-Cota. O teste usou dados, pipe e perfil temporários, com leituras de provedores desativadas.
+
+| Evidência empacotada | Valor |
+|---|---|
+| Commit de código empacotado | `583c2e5de26200846068d56b24d881523ffce520` |
+| NSIS | `Harness Studio_0.1.0_x64-setup.exe`, 5.441.046 bytes |
+| SHA-256 do NSIS | `BE6C808A23D7E70F451959EC43D7C8CEEBF13EA1A0A8F3F2FB28395B85D4C493` |
+| SHA-256 do executável extraído | `7C9A138D4597A42556881090F7D38179FA4CEFBD7D138DC5BD61C343BD8DECEE` |
+| WebView2 e WebDriver | `158.0.4370.61` |
+
+**Estado do Gate.** O incremento fica para avaliação do PO. O NSIS foi extraído em diretório isolado e a instalação atual foi preservada. Ainda faltam a instalação limpa e a homologação nativa desse fluxo, a matriz visual final e as medições do Gate. O marcador `first-useful-data` depende de uma cota observada. A autenticação independente do servidor pela CLI e a autorização contextual antes de despacho real permanecem pendentes.

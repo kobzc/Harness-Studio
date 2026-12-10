@@ -1,13 +1,13 @@
 # NEXT SESSION HANDOFF — Harness Studio
 
-**Atualizado:** 2026-12-09 (noite, entrega de interface), America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
+**Atualizado:** 2026-12-09, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
 ## Estado corrente
 
 - Repositório: `C:\Users\PrgLu\Projetos\Harness Studio`.
-- Branch de estabilização `v0.1-r/stabilize`, base vigente `be790ab` e primeira correção S-01 em `ecc79aa`. A branch de planejamento `plan/neon-integrated-continuity-2026-12-09` está em `8eff168`.
+- Branch de estabilização `v0.1-r/stabilize`. A base desta rodada foi `c036cb5`, com a interface integrada de `49170c1`. A branch de planejamento `plan/neon-integrated-continuity-2026-12-09` está em `8eff168`.
 - `origin`: `https://github.com/kobzc/Harness-Studio.git`.
-- Candidato empacotado `0fe43e22b6b82ae2ca6bb3f093002ee2c9cc9745`. SHA-256 do NSIS `33C118C302B350320EBE308806B2B4AFC1B14ADAF64787CDF7FFCC3DF55778F2`.
+- Candidato empacotado `583c2e5de26200846068d56b24d881523ffce520`. SHA-256 do NSIS `BE6C808A23D7E70F451959EC43D7C8CEEBF13EA1A0A8F3F2FB28395B85D4C493`. As evidências anteriores de IPC pertencem ao candidato `0fe43e2`.
 - A instalação existente do usuário foi preservada. O candidato foi testado por extração do NSIS, não por instalação limpa.
 - Use `v0.1-r/stabilize` como base das próximas tarefas. `main` corresponde à integração histórica da M0.
 
@@ -23,11 +23,13 @@ O histórico vigente passou pela remoção de prompts operacionais. Use somente 
 
 ## Entrega atual e pendências
 
+O incremento de filesystem corrige a publicação exclusiva de arquivos novos. A revisão independente deu parecer favorável ao diff. Passaram 992 testes JS, 88 Rust e 15 verificações WebDriver no executável extraído, incluindo recriação com confirmação após remoção externa. A corrida residual de namespace e a verificação em volumes além do NTFS local continuam pendentes. [Registro do Gate](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md#concorrência-do-filesystem--criação-exclusiva)
+
 O PO aceitou tecnicamente S-01 e S-02. O incremento de IPC foi entregue para avaliação com 978 testes JS, 87 Rust, lint, typecheck, Clippy e 14 verificações WebDriver no executável extraído. A [ADR-0025](../adr/0025-identidade-e-autorizacao-do-ipc-local.md) registra o modelo de confiança e a separação do token de ferramenta. `pnpm test` fixa quatro workers e o smoke do bundle usa leitores injetados.
 
 `dispatch.options` e `dispatch.preview` locais e o Routing Studio com schema v2 estão implementados. O protótipo de autorização possui fixtures por conta/workspace/geração/alvo. Descoberta nativa confiável e revalidação no lançamento permanecem necessárias. Não existe despacho real habilitado; tabelas e contratos de sessões/handoffs não equivalem ao runtime pronto.
 
-Pendências do Gate incluem instalação limpa isolada, ícones na janela/taskbar/Alt+Tab, Snap, job `tauri-driver`, Radar com fixture, revisão visual final, medição de inicialização a frio, primeira cota observada e parecer sobre a meta de RAM. O seletor nativo foi exercitado na carga extraída. A direção visual atual está em [DESIGN.md](../../DESIGN.md), nas especificações WS-01/05/06/11 e em QA-02. As três mudanças visuais aguardam incrementos separados.
+Pendências do Gate incluem instalação limpa isolada, ícones na janela/taskbar/Alt+Tab, Snap, job `tauri-driver`, Radar com fixture, revisão visual final, medição de inicialização a frio, primeira cota observada e parecer sobre a meta de RAM. O seletor nativo foi exercitado numa carga extraída anterior. A direção visual atual está em [DESIGN.md](../../DESIGN.md), nas especificações WS-01/05/06/11 e em QA-02. Refinamentos estéticos foram adiados pelo PO.
 
 Na rodada de empacotamento anterior, três amostras com 60 s de espera deram medianas de 225,41 MiB de memória privada e 497,89 MiB de working set. `first-useful-data` ficou sem amostra com leituras de provedores desativadas. Essas medições pertencem ao pacote anterior. Os detalhes estão no [relatório do Gate](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md).
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -394,7 +394,29 @@ try {
     'Conflict comparison preserved the disk and cancel preserved the draft before confirmed reload',
   );
 
+  const recreatedDraft = '// rascunho após remoção';
+  await command(`/element/${await findElement(activeEditor)}/value`, 'POST', {
+    text: recreatedDraft,
+  });
+  await eventually('editor has a draft before deletion', () =>
+    execute('return Boolean(document.querySelector("[data-testid=tab-dirty]"))'),
+  );
+  const expectedRecreated = await execute(
+    'return [...document.querySelectorAll(arguments[0] + " .cm-line")].map(line => line.textContent).join("\\n");',
+    activeEditor,
+  );
+  assert.ok(expectedRecreated.includes(recreatedDraft));
+  await unlink(sample);
+  await press('\uE009', 's');
+  await clickText('Sobrescrever', '[role=alertdialog] button');
+  await eventually(
+    'confirmed draft recreated the file',
+    async () => (await readFile(sample, 'utf8')) === expectedRecreated,
+  );
+  checks.push('The packaged editor recreated an externally deleted file after confirmation');
+
   await button('Configurações');
+  await clickText('Abrir Configurações', '[role=menuitem]');
   await clickText('Escuro', 'label');
   const ground = () =>
     execute(
