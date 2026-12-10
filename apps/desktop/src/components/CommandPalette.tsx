@@ -115,6 +115,17 @@ function workspaceCommands(
       icon: Settings,
       run: (l) => l.openTab(singletonTab('settings')),
     },
+    ...(rootPath
+      ? [
+          {
+            id: 'prompt-lab',
+            label: 'palette.promptLab' as const,
+            icon: FlaskConical,
+            run: (l: ReturnType<typeof useLayoutStore.getState>) =>
+              l.openTab(singletonTab('prompt-lab')),
+          },
+        ]
+      : []),
     // The two positions the Dispatcher is not in (tab, bottom panel, Agent Dock).
     ...MOVE_DISPATCHER.filter((move) => move.location !== dispatcherLocation).map(
       (move): PaletteCommand => ({
@@ -323,10 +334,6 @@ export function CommandPalette() {
                     </Command.Item>
                   );
                 })}
-                <Command.Item value={t('palette.promptLab')} disabled className={ITEM}>
-                  <FlaskConical className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t('palette.promptLab')}</span>
-                </Command.Item>
               </Command.Group>
 
               <Command.Group

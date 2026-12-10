@@ -210,7 +210,11 @@ describe('insights.summary quota clamping', () => {
       readAt: '2026-12-08T10:00:00.000Z',
       source: 'statusline',
     };
-    const repos = { quota: { listLatestWindows: () => [window] } } as unknown as Repositories;
+    const { repos: actual } = setup();
+    const repos = {
+      ...actual,
+      quota: { listLatestWindows: () => [window] },
+    } as unknown as Repositories;
     const summary = InsightsSummarySchema.parse(buildSummary(repos));
     expect(summary.quota.claude).toMatchObject({
       state: 'available',

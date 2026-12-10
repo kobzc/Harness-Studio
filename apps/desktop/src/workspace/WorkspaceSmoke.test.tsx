@@ -100,7 +100,16 @@ describe('Workspace smoke: every activity and tab kind, 3 locales, 6 theme x mod
   it('covers every tab kind the layout store defines', () => {
     // Guards the matrix below: a new kind must be added to the smoke test on purpose.
     expect([...TAB_KINDS].sort()).toEqual(
-      ['dispatcher', 'file', 'diff', 'report', 'insights', 'routing', 'settings'].sort(),
+      [
+        'dispatcher',
+        'file',
+        'diff',
+        'report',
+        'insights',
+        'routing',
+        'settings',
+        'prompt-lab',
+      ].sort(),
     );
   });
 
@@ -123,6 +132,7 @@ describe('Workspace smoke: every activity and tab kind, 3 locales, 6 theme x mod
           'git.status': () => [
             { path: 'src/a.ts', kind: 'modified', added: 1, removed: 1, lastAgent: null },
           ],
+          'promptLab.list': () => [],
           'git.fileVersions': () => ({ head: 'export const a = 1;\n', working: FILES['src/a.ts'] }),
         },
       });
@@ -146,6 +156,7 @@ describe('Workspace smoke: every activity and tab kind, 3 locales, 6 theme x mod
         insights: singletonTab('insights'),
         report: singletonTab('report'),
         settings: singletonTab('settings'),
+        'prompt-lab': singletonTab('prompt-lab'),
         file: fileTab('README.md'),
         diff: diffTab('src/a.ts'),
       };

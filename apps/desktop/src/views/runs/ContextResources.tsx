@@ -254,11 +254,22 @@ export function ContextResources({
   );
 }
 
-export function IsolatedDraft({ projectId, taskId }: { projectId: string; taskId: string }) {
+export function IsolatedDraft({
+  projectId,
+  taskId,
+  runId,
+}: {
+  projectId: string;
+  taskId: string;
+  runId?: string;
+}) {
   const { t } = useT();
   const ready = useUiStore((s) => s.coreStatus.state === 'ready');
   const draft = useMutation({
-    mutationFn: () => coreCall('workspace.draft', { projectId, taskId }),
+    mutationFn: () =>
+      runId
+        ? coreCall('workspace.adoptRun', { projectId, runId })
+        : coreCall('workspace.draft', { projectId, taskId }),
   });
   const review = useMutation({
     mutationFn: (draftId: string) => coreCall('workspace.review', { projectId, draftId }),

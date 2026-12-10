@@ -106,7 +106,7 @@ export class DraftsRepo {
     return row ? mapDraftRow(row) : null;
   }
 
-  list(filter?: ListDraftsFilter): DraftRecord[] {
+  list(filter?: ListDraftsFilter, limit?: number): DraftRecord[] {
     const conditions: string[] = [];
     const params: SQLInputValue[] = [];
 
@@ -128,12 +128,14 @@ export class DraftsRepo {
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    if (limit !== undefined) params.push(limit);
     const rows = this.handle.db
       .prepare(
         `SELECT id, project_id, origin, provider, title, body, status, created_at
          FROM drafts
          ${whereClause}
-         ORDER BY created_at DESC, rowid DESC`,
+         ORDER BY created_at DESC, rowid DESC
+         ${limit === undefined ? '' : 'LIMIT ?'}`,
       )
       .all(...params) as DbRow[];
 

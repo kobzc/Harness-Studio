@@ -12,6 +12,8 @@ const AWS_KEY_RE = /\b(?:AKIA|ASIA)[0-9A-Z]{6,}\b/g;
 const GOOGLE_API_KEY_RE = /\bAIza[0-9A-Za-z_-]{6,}\b/g;
 const BEARER_TOKEN_RE = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const ENV_SECRET_RE =
+  /^(\s*(?:export )?[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY)[A-Z0-9_]*\s*=)[^\r\n]*/gim;
 
 /**
  * Redacts API keys, OAuth/JWT bearer tokens, JSON `access_token` fields, and email
@@ -19,6 +21,7 @@ const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
  */
 export function redact(line: string): string {
   return line
+    .replace(ENV_SECRET_RE, `$1${REDACTED}`)
     .replace(JSON_TOKEN_FIELD_RE, `"$1"$2"${REDACTED}"`)
     .replace(ESCAPED_JSON_TOKEN_FIELD_RE, `\\"$1\\"$2\\"${REDACTED}\\"`)
     .replace(ANTHROPIC_KEY_RE, REDACTED)

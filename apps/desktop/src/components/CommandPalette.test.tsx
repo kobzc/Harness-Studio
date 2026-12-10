@@ -49,14 +49,14 @@ describe('CommandPalette', () => {
     expect(layout().dispatcherLocation).toBe('tab');
   });
 
-  it('labels Prompt Lab as unavailable in this phase and keeps it disabled', async () => {
+  it('opens Prompt Lab for the active project', async () => {
     installFakeCore();
+    useUiStore.getState().setCoreStatus({ state: 'ready' });
+    useUiStore.getState().setActiveProjectId(PROJECT_A.id);
     useUiStore.getState().setCommandPaletteOpen(true);
     renderWithQuery(<CommandPalette />);
-    const item = screen.getByRole('option', {
-      name: /prompt lab · indisponível nesta fase · v0\.2/i,
-    });
-    expect(item).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.setup().click(await screen.findByRole('option', { name: /prompt lab/i }));
+    expect(layout().editor.activeTabId).toBe('prompt-lab');
   });
 
   it('switches projects through projects.open and only after it resolves', async () => {

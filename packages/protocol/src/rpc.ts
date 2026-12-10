@@ -38,6 +38,23 @@ import type {
   WriteReviewSchema,
 } from './intelligence.js';
 import type {
+  CatalogPreferenceSchema,
+  CatalogStatus,
+  DeliveryFeedback,
+  DraftImportSchema,
+  DraftSelectSchema,
+  FeedbackKeySchema,
+  FeedbackVoteSchema,
+  InboxDraft,
+  NativeLoginState,
+  PersonalPreferenceSchema,
+  PromptLabEntry,
+  PromptLabSchema,
+  PromptPreflight,
+  PromptPreflightSchema,
+  QuotaConsentSchema,
+} from './next.js';
+import type {
   OperationalAttempt,
   OperationalConfirmSchema,
   OperationalPrepareSchema,
@@ -289,6 +306,32 @@ export interface RpcMethods {
     params: Record<string, never>;
     result: CapabilityRow[];
   };
+  'catalog.status': { params: Record<string, never>; result: CatalogStatus };
+  'catalog.refresh': { params: { projectId: string }; result: CatalogStatus };
+  'catalog.preference': { params: z.input<typeof CatalogPreferenceSchema>; result: CatalogStatus };
+  'feedback.get': { params: z.input<typeof FeedbackKeySchema>; result: DeliveryFeedback | null };
+  'feedback.vote': { params: z.input<typeof FeedbackVoteSchema>; result: DeliveryFeedback };
+  'feedback.preference': {
+    params: z.input<typeof PersonalPreferenceSchema>;
+    result: Record<string, never>;
+  };
+  'feedback.scope': { params: { projectId: string }; result: 'profile' | 'project' | 'off' };
+  'feedback.reset': { params: { projectId: string }; result: Record<string, never> };
+  'promptLab.list': { params: { projectId: string }; result: PromptLabEntry[] };
+  'promptLab.save': { params: z.input<typeof PromptLabSchema>; result: PromptLabEntry };
+  'prompt.preflight': { params: z.input<typeof PromptPreflightSchema>; result: PromptPreflight };
+  'drafts.inbox': { params: { projectId: string }; result: InboxDraft[] };
+  'drafts.import': { params: z.input<typeof DraftImportSchema>; result: InboxDraft };
+  'drafts.use': { params: z.input<typeof DraftSelectSchema>; result: InboxDraft };
+  'desktop.openGemini': { params: Record<string, never>; result: Record<string, never> };
+  'operations.autoGrant': {
+    params: z.input<typeof QuotaConsentSchema>;
+    result: { expiresAt: string };
+  };
+  'operations.autoRevoke': {
+    params: z.input<typeof OperationalRunSchema>;
+    result: Record<string, never>;
+  };
   'dispatch.recommend': { params: z.input<typeof RecommendationSchema>; result: Recommendation };
   'context.inventory': { params: { projectId: string }; result: ResourceInventory };
   'context.list': { params: z.input<typeof ResourceListSchema>; result: ContextPage };
@@ -308,9 +351,19 @@ export interface RpcMethods {
     result: OperationalProposal;
   };
   'workspace.draft': { params: z.input<typeof WriteDraftSchema>; result: WriteDraft };
+  'workspace.adoptRun': { params: z.input<typeof OperationalRunSchema>; result: WriteDraft };
   'workspace.review': { params: z.input<typeof WriteReviewSchema>; result: WriteReview };
   'workspace.publish': { params: z.input<typeof WritePublishSchema>; result: WriteReview };
   'providers.connections': { params: Record<string, never>; result: ProviderConnection[] };
+  'providers.login': { params: z.input<typeof ProviderProbeSchema>; result: NativeLoginState };
+  'providers.loginStatus': {
+    params: z.input<typeof ProviderProbeSchema>;
+    result: NativeLoginState;
+  };
+  'providers.loginCancel': {
+    params: z.input<typeof ProviderProbeSchema>;
+    result: NativeLoginState;
+  };
   'providers.discover': { params: z.input<typeof ProviderProbeSchema>; result: ProviderConnection };
   'dispatch.operation.prepare': {
     params: z.input<typeof OperationalPrepareSchema>;

@@ -32,6 +32,7 @@ export const TAB_KINDS = [
   'insights',
   'routing',
   'settings',
+  'prompt-lab',
 ] as const;
 export type TabKind = (typeof TAB_KINDS)[number];
 
@@ -42,6 +43,7 @@ export const SINGLETON_TAB_KINDS = [
   'insights',
   'routing',
   'settings',
+  'prompt-lab',
 ] as const;
 export type SingletonTabKind = (typeof SINGLETON_TAB_KINDS)[number];
 

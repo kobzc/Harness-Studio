@@ -5,6 +5,7 @@ import { DraftsRepo } from './drafts.js';
 import { EventsRepo } from './events.js';
 import { FixtureRunsRepo } from './fixture-runs.js';
 import { PricingRepo } from './pricing.js';
+import { ProductRecordsRepo } from './product-records.js';
 import { ProjectContextRepo } from './project-context.js';
 import { ProjectsRepo, type RoutingPoliciesRepo } from './projects.js';
 import { ProviderContextsRepo } from './provider-contexts.js';
@@ -33,6 +34,7 @@ export interface Repositories {
   quota: QuotaRepo;
   pricing: PricingRepo;
   projectContext: ProjectContextRepo;
+  productRecords: ProductRecordsRepo;
   verification: VerificationRepo;
   tasks: TasksRepo;
   settings: SettingsRepo;
@@ -55,6 +57,7 @@ export function createRepositories(handle: DatabaseHandle): Repositories {
     quota: new QuotaRepo(handle),
     pricing: new PricingRepo(handle),
     projectContext: new ProjectContextRepo(handle),
+    productRecords: new ProductRecordsRepo(handle),
     verification: new VerificationRepo(handle),
     tasks: new TasksRepo(handle),
     settings: new SettingsRepo(handle),

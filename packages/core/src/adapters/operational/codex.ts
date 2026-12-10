@@ -1,8 +1,10 @@
 import type { QuotaWindow } from '@hs/protocol';
 import { z } from 'zod';
+import { FORBIDDEN_CODEX_METHODS, guardedPeer } from '../../billing/forbidden.js';
 import { sameFilesystemPath } from '../../git/git.js';
 import { JsonlPeer } from '../../proc/jsonl-peer.js';
 import { spawnSafe } from '../../proc/run.js';
+import { CodexTokenNormalizer } from '../../telemetry/normalize/codex.js';
 import { parseCodexRateLimitsResponse } from '../../telemetry/quota/codex.js';
 import {
   type CodexPeer,
@@ -39,6 +41,26 @@ const Models = z.object({
   nextCursor: Id.nullish(),
 });
 const Quota = z.object({ ordinaryUsageAllowed: z.boolean().nullish() });
+async function listNativeModels(peer: CodexPeer) {
+  const data: z.infer<typeof Models>['data'] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const result = Models.parse(
+      await peer.request('model/list', {
+        includeHidden: false,
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      }),
+    );
+    data.push(...result.data);
+    cursor = result.nextCursor ?? undefined;
+    if (!cursor) return data;
+    if (seen.has(cursor)) throw new Error('Native model catalog repeated a cursor.');
+    seen.add(cursor);
+  }
+  throw new Error('Native model catalog exceeded the pagination bound.');
+}
 const Thread = z.object({
   thread: z.object({ id: Id }),
   cwd: z.string(),
@@ -47,7 +69,16 @@ const Thread = z.object({
   reasoningEffort: Id,
   serviceTier: z.literal('default'),
   approvalPolicy: z.literal('never'),
-  sandbox: z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
+  sandbox: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
+    z.object({
+      type: z.literal('workspaceWrite'),
+      networkAccess: z.literal(false),
+      writableRoots: z.array(z.string()),
+      excludeTmpdirEnvVar: z.literal(true),
+      excludeSlashTmp: z.literal(true),
+    }),
+  ]),
 });
 const ReceivedTurn = z.object({ turn: z.object({ id: Id }) });
 const Finished = z.object({
@@ -95,12 +126,11 @@ export async function observeCodex(
   }
 
   const [catalog, limits] = await Promise.allSettled([
-    peer.request('model/list', { includeHidden: false, limit: 100 }),
+    listNativeModels(peer),
     peer.request('account/rateLimits/read', {}),
   ]);
-  const modelPage = catalog.status === 'fulfilled' ? Models.safeParse(catalog.value) : null;
-  if (modelPage?.success)
-    connection.models = modelPage.data.data
+  if (catalog.status === 'fulfilled')
+    connection.models = catalog.value
       .filter((item) => !item.hidden)
       .map((item) => ({
         id: item.model,
@@ -148,25 +178,60 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
     'features.memory_tool': false,
     mcp_servers: {},
     'sandbox_workspace_write.network_access': false,
+    'sandbox_workspace_write.writable_roots': request.access === 'isolated_write' ? [worktree] : [],
+    'sandbox_workspace_write.exclude_tmpdir_env_var': true,
+    'sandbox_workspace_write.exclude_slash_tmp': true,
     web_search: 'disabled',
     model_reasoning_effort: target.effort,
   };
-  const start = {
+  const writes = request.access === 'isolated_write';
+  const common = {
     cwd: worktree,
     model: target.model,
     modelProvider: 'openai',
     serviceTier: 'default',
-    sandbox: 'read-only',
+    sandbox: writes ? 'workspace-write' : 'read-only',
     approvalPolicy: 'never',
-    ephemeral: true,
     config,
   };
   signal.throwIfAborted();
-  const thread = Thread.parse(await peer.request('thread/start', start));
+  if (request.resumeSession) {
+    const idleThread = z
+      .object({
+        thread: z.object({
+          id: Id,
+          cwd: z.string(),
+          status: z.object({ type: z.enum(['notLoaded', 'idle']) }),
+        }),
+      })
+      .parse(
+        await peer.request('thread/read', { threadId: request.resumeSession, includeTurns: false }),
+      );
+    if (
+      idleThread.thread.id !== request.resumeSession ||
+      !sameFilesystemPath(idleThread.thread.cwd, worktree)
+    )
+      throw new Error('Codex resume resolved to a different worktree.');
+  }
+  const thread = Thread.parse(
+    request.resumeSession
+      ? await peer.request('thread/resume', {
+          ...common,
+          threadId: request.resumeSession,
+          excludeTurns: true,
+        })
+      : await peer.request('thread/start', { ...common, ephemeral: false }),
+  );
   if (
     !sameFilesystemPath(thread.cwd, worktree) ||
     thread.model !== target.model ||
-    thread.reasoningEffort !== target.effort
+    thread.reasoningEffort !== target.effort ||
+    (request.resumeSession && thread.thread.id !== request.resumeSession) ||
+    (writes
+      ? thread.sandbox.type !== 'workspaceWrite' ||
+        thread.sandbox.writableRoots.length !== 1 ||
+        !sameFilesystemPath(thread.sandbox.writableRoots[0] ?? '', worktree)
+      : thread.sandbox.type !== 'readOnly')
   ) {
     throw new Error('Codex returned a different execution target');
   }
@@ -184,12 +249,22 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
   void finished.catch(() => undefined);
   const active = new Set<string>();
   const pending: Array<[string, unknown]> = [];
+  const usage = new CodexTokenNormalizer({ defaultModel: target.model });
   function onMessage(method: string, params: unknown) {
     if (!turnId) {
       if (pending.length < 120) pending.push([method, params]);
       return;
     }
-    if (method === 'item/agentMessage/delta') {
+    if (method === 'thread/tokenUsage/updated' && !request.resumeSession) {
+      const scope = z.object({ threadId: Id, turnId: Id }).safeParse(params);
+      if (scope.success && scope.data.threadId === sessionRef && scope.data.turnId === turnId) {
+        try {
+          usage.push({ method, params });
+        } catch {
+          /* Drift leaves usage unavailable. */
+        }
+      }
+    } else if (method === 'item/agentMessage/delta') {
       const frame = Message.safeParse(params);
       if (!frame.success || frame.data.threadId !== sessionRef || frame.data.turnId !== turnId)
         return;
@@ -222,11 +297,14 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
         return;
       const { turn } = frame.data;
       const quota = turn.status === 'failed' && turn.error?.codexErrorInfo === 'usageLimitExceeded';
+      const delta = usage.getTurnDelta(sessionRef, turnId);
       complete({
         status: quota ? 'waiting_quota' : turn.status === 'completed' ? 'done' : turn.status,
         sessionRef,
         effectsUnknown: active.size > 0,
         text: text || null,
+        ...(turn.status === 'completed' && active.size === 0 ? { effectiveTarget: target } : {}),
+        ...(delta?.verified ? { usage: [delta] } : {}),
       });
     }
   }
@@ -252,8 +330,9 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
       cwd: worktree,
       approvalPolicy: 'never',
       serviceTierForTurn: 'default',
-      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+      sandboxPolicy: thread.sandbox,
       model: target.model,
+      effort: target.effort,
       input: [{ type: 'text', text: request.prompt, text_elements: [] }],
     };
     const response = await Promise.race([
@@ -299,7 +378,7 @@ export const codexAdapter: OperationalAdapter = {
       child.stderr?.destroy();
       await child.kill();
     };
-    const peer: CodexPeer = Object.assign(rpc, { stop });
+    const peer: CodexPeer = guardedPeer(Object.assign(rpc, { stop }), FORBIDDEN_CODEX_METHODS);
     const probe = async () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {

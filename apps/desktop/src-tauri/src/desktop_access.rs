@@ -11,6 +11,9 @@ pub enum Access<'a> {
     ConfirmVerify { project_id: &'a str },
     ConfirmOperation { project_id: &'a str },
     ConfirmWorkspace { project_id: &'a str },
+    ConfirmContinuation { project_id: &'a str },
+    ConfirmProviderLogin,
+    OpenGemini,
 }
 
 pub fn denied() -> CoreCallError {
@@ -84,6 +87,9 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "routing.version" => (Access::Read, &["projectId", "policyVersion"]),
         "runs.list" => (Access::Read, &["projectId", "taskId", "limit"]),
         "providers.connections" => (Access::Read, &[]),
+        "providers.login" => (Access::ConfirmProviderLogin, &["provider"]),
+        "providers.loginStatus" => (Access::Read, &["provider"]),
+        "providers.loginCancel" => (Access::Workspace, &["provider"]),
         "providers.discover" => (Access::Workspace, &["provider"]),
         "operations.list" => (Access::Read, &["projectId", "taskId"]),
         "dispatch.recommend" => (
@@ -119,7 +125,37 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "context.retention" => (Access::Workspace, &["projectId", "archiveAfterDays"]),
         "operations.continuation" => (Access::Read, &["projectId", "runId"]),
         "operations.prepareResume" => (Access::Workspace, &["projectId", "runId", "provider"]),
+        "operations.autoGrant" => (
+            Access::ConfirmContinuation {
+                project_id: params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(invalid_params)?,
+            },
+            &["projectId", "runId", "target", "mode"],
+        ),
+        "operations.autoRevoke" => (Access::Workspace, &["projectId", "runId"]),
+        "catalog.status" => (Access::Read, &[]),
+        "catalog.refresh" => (Access::Workspace, &["projectId"]),
+        "catalog.preference" => (Access::Workspace, &["automatic"]),
+        "feedback.get" => (Access::Read, &["projectId", "taskId"]),
+        "feedback.vote" => (
+            Access::Workspace,
+            &["projectId", "taskId", "runId", "revision", "nature", "vote"],
+        ),
+        "feedback.preference" => (Access::Workspace, &["projectId", "scope"]),
+        "feedback.scope" => (Access::Read, &["projectId"]),
+        "feedback.reset" => (Access::Workspace, &["projectId"]),
+        "promptLab.list" => (Access::Read, &["projectId"]),
+        "promptLab.save" => (Access::Workspace, &["projectId", "id", "title", "body"]),
+        "prompt.preflight" => (Access::Read, &["text", "precision"]),
+        "drafts.inbox" => (Access::Read, &["projectId"]),
+        "drafts.import" => (Access::Workspace, &["projectId", "text"]),
+        "drafts.use" => (Access::Workspace, &["projectId", "id"]),
+        "desktop.openGemini" => (Access::OpenGemini, &[]),
         "workspace.draft" => (Access::Workspace, &["projectId", "taskId"]),
+        "workspace.adoptRun" => (Access::Workspace, &["projectId", "runId"]),
         "workspace.review" => (Access::Read, &["projectId", "draftId"]),
         "workspace.publish" => (
             Access::ConfirmWorkspace {
@@ -135,7 +171,16 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "operations.stop" => (Access::Workspace, &["projectId", "runId"]),
         "dispatch.operation.prepare" => (
             Access::Workspace,
-            &["projectId", "taskId", "target", "prompt", "checkpointId"],
+            &[
+                "projectId",
+                "taskId",
+                "target",
+                "prompt",
+                "checkpointId",
+                "access",
+                "resume",
+                "role",
+            ],
         ),
         "dispatch.operation.confirm" => (
             Access::ConfirmOperation {

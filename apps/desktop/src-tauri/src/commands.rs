@@ -51,6 +51,17 @@ pub async fn core_call(
         Access::ConfirmWorkspace { project_id } => {
             confirm_workspace(&state, &window, project_id, &params).await
         }
+        Access::ConfirmContinuation { project_id } => {
+            confirm_continuation(&state, &window, project_id, &params).await
+        }
+        Access::ConfirmProviderLogin => confirm_provider_login(&state, &window, &params).await,
+        Access::OpenGemini => {
+            window
+                .opener()
+                .open_url("https://gemini.google.com/app", None::<&str>)
+                .map_err(|_| denied())?;
+            Ok(json!({}))
+        }
         Access::Read
         | Access::Preferences {
             layout_project: None,
@@ -165,9 +176,9 @@ async fn confirm_operation(
     }
     let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
     let heading = match locale.as_str() {
-        Some("en") => "Send this one standard read-only turn if included coverage is confirmed?",
-        Some("es") => "¿Enviar este turno de solo lectura estándar si se confirma la cobertura incluida?",
-        _ => "Enviar este único turno padrão de somente leitura se a cobertura incluída for confirmada?",
+        Some("en") => "Send this one standard turn if included coverage is confirmed?",
+        Some("es") => "¿Enviar este turno estándar si se confirma la cobertura incluida?",
+        _ => "Enviar este único turno padrão se a cobertura incluída for confirmada?",
     };
     let target = &proposal["target"];
     let provider = target["provider"].as_str().ok_or_else(denied)?;
@@ -175,11 +186,18 @@ async fn confirm_operation(
     let effort = target["effort"].as_str().ok_or_else(denied)?;
     let title = proposal["taskTitle"].as_str().ok_or_else(denied)?;
     let prompt = proposal["prompt"].as_str().ok_or_else(denied)?;
+    let access = match proposal["access"].as_str() {
+        Some("read_only") => "read-only",
+        Some("isolated_write") => "isolated worktree write",
+        _ => return Err(denied()),
+    };
+    let resume = proposal["resume"].as_str().ok_or_else(denied)?;
+    let role = proposal["role"].as_str().ok_or_else(denied)?;
     let (send, receive) = oneshot::channel();
     window
         .dialog()
         .message(format!(
-            "{heading}\n\n{}\n{provider} · {model} · {effort}\n{title}\n\n{prompt}",
+            "{heading}\n\n{}\n{provider} · {model} · {effort}\n{access} · {resume} · {role}\n{title}\n\n{prompt}",
             project.root_path
         ))
         .title("Harness Studio")
@@ -198,6 +216,94 @@ async fn confirm_operation(
     let call = state
         .pipe_client
         .begin_call("dispatch.operation.confirm", approved)
+        .await?;
+    drop(selection);
+    call.wait().await.map_err(CoreCallError::from)
+}
+
+async fn confirm_provider_login(
+    state: &AppState,
+    window: &WebviewWindow,
+    params: &Value,
+) -> Result<Value, CoreCallError> {
+    let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+    let name = match params["provider"].as_str() {
+        Some("codex") => "Codex CLI",
+        Some("claude") => "Claude Code",
+        _ => return Err(denied()),
+    };
+    let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
+    let heading = match locale.as_str() {
+        Some("en") => "Start the provider's official sign-in flow?",
+        Some("es") => "¿Iniciar el acceso oficial del proveedor?",
+        _ => "Iniciar o fluxo oficial de login do provedor?",
+    };
+    let (send, receive) = oneshot::channel();
+    window
+        .dialog()
+        .message(format!("{heading}\n\n{name}"))
+        .title("Harness Studio")
+        .parent(window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |accepted| {
+            let _ = send.send(accepted);
+        });
+    if !receive.await.unwrap_or(false) {
+        return Err(denied());
+    }
+    let mut approved = params.clone();
+    approved["nativeApproved"] = Value::Bool(true);
+    call_core(state, "providers.login", approved).await
+}
+
+async fn confirm_continuation(
+    state: &AppState,
+    window: &WebviewWindow,
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, CoreCallError> {
+    let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+    let revision = *state.selection.revision.lock().await;
+    let project = registered_project(state, project_id).await?;
+    let proposal = call_core(state, "operations.autoDescribe", params.clone()).await?;
+    let digest = proposal["digest"].as_str().ok_or_else(denied)?;
+    let expires = proposal["expiresAt"].as_str().ok_or_else(denied)?;
+    let prompt = proposal["prompt"].as_str().ok_or_else(denied)?;
+    let target = &proposal["target"];
+    let provider = target["provider"].as_str().ok_or_else(denied)?;
+    let model = target["model"].as_str().ok_or_else(denied)?;
+    let effort = target["effort"].as_str().ok_or_else(denied)?;
+    let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
+    let heading = match locale.as_str() {
+        Some("en") => "Authorize one automatic read-only turn if coverage and quota are verified?",
+        Some("es") => "¿Autorizar un único turno automático de solo lectura si se verifican cobertura y cuota?",
+        _ => "Autorizar um único turno automático de somente leitura se cobertura e cota forem verificadas?",
+    };
+    let (send, receive) = oneshot::channel();
+    window
+        .dialog()
+        .message(format!(
+            "{heading}\n\n{}\n{provider} · {model} · {effort}\n{expires}\n\n{prompt}",
+            project.root_path
+        ))
+        .title("Harness Studio")
+        .parent(window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |accepted| {
+            let _ = send.send(accepted);
+        });
+    if !receive.await.unwrap_or(false) {
+        return Err(denied());
+    }
+    let selection = state.selection.current(revision).await.ok_or_else(denied)?;
+    let mut approved = params.clone();
+    approved["nativeApproved"] = Value::Bool(true);
+    approved["approvalDigest"] = json!(digest);
+    let call = state
+        .pipe_client
+        .begin_call("operations.autoGrant", approved)
         .await?;
     drop(selection);
     call.wait().await.map_err(CoreCallError::from)

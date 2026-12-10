@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DispatchTarget, Project } from '@hs/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runAcp } from '../adapters/operational/acp.js';
 import { observeCodex, runCodex } from '../adapters/operational/codex.js';
 import {
   type CodexPeer,
@@ -15,10 +16,15 @@ import { migrate } from '../db/migrate.js';
 import { createRepositories } from '../db/repos/index.js';
 import { ProjectContextRepo } from '../db/repos/project-context.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
-import type { NotificationHandler } from '../proc/jsonl-peer.js';
+import type {
+  JsonlPeerLike,
+  NotificationHandler,
+  ServerRequestHandler,
+} from '../proc/jsonl-peer.js';
 import { continuationPlan } from './continuation.js';
 import { OperationalService } from './operational.js';
 import { OperationalStore } from './operational-store.js';
+import { QuotaAutomation } from './quota-automation.js';
 
 const target = {
   provider: 'codex',
@@ -147,6 +153,100 @@ afterEach(async () => {
 });
 
 describe('native provider control boundary', () => {
+  it('uses a personal scope only if native identity explicitly declares it and keeps attestations scoped', () => {
+    const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
+    const repo = store.repos.providerContexts;
+    const observation = {
+      nativeAccountId: 'native-account',
+      nativeWorkspaceId: null,
+      mode: 'subscription' as const,
+      plan: 'codex:plus' as const,
+      planRaw: 'plus',
+      source: 'native-test',
+    };
+    repo.finishDiscovery(repo.beginDiscovery('codex'), observation);
+    expect(repo.current('codex')).toBeNull();
+    const personal = repo.finishDiscovery(repo.beginDiscovery('codex'), {
+      ...observation,
+      accountKind: 'personal',
+    });
+    expect(personal?.workspaceRef).toMatch(/^[a-f0-9]{64}$/);
+    expect(repo.attest(project.id, 'codex', 'test_billing_off', true)).toBe(true);
+    expect(repo.current('codex')?.evidence.attestations).toEqual(
+      expect.arrayContaining([expect.objectContaining({ projectId: project.id, value: true })]),
+    );
+    repo.finishDiscovery(repo.beginDiscovery('codex'), {
+      ...observation,
+      nativeWorkspaceId: 'team',
+    });
+    expect(repo.current('codex')?.evidence.attestations).toEqual([]);
+  });
+  it('reconciles the ACP options from the M0 recording before attempting a turn', async () => {
+    const file = new URL(
+      '../../../../fixtures/antigravity/1.5.23/interrupt/stream.ndjson',
+      import.meta.url,
+    );
+    const frames = (await readFile(file, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(JSON.parse(line).line));
+    const initialize = frames[1]?.result;
+    const session = frames[3]?.result;
+    let options = session.configOptions as Array<{ id: string; currentValue: string }>;
+    let incoming: NotificationHandler | undefined;
+    let permission: ServerRequestHandler | undefined;
+    const transport = vi.fn(async (method: string, raw: unknown) => {
+      const params = raw as { configId: string; value: string };
+      if (method === 'initialize') return initialize;
+      if (method === 'session/new') return session;
+      if (method === 'session/set_config_option') {
+        options = options.map((option) =>
+          option.id === params.configId ? { ...option, currentValue: params.value } : option,
+        );
+        return { configOptions: options };
+      }
+      if (method !== 'session/prompt') throw new Error(method);
+      expect(await permission?.('session/request_permission', {}, 1)).toEqual({
+        outcome: { outcome: 'cancelled' },
+      });
+      incoming?.('session/update', {
+        sessionId: session.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'M0-compatible result' },
+        },
+      });
+      return { stopReason: 'end_turn' };
+    });
+    const peer = {
+      request: transport,
+      onNotification: (fn: NotificationHandler) => {
+        incoming = fn;
+        return () => {};
+      },
+      onServerRequest: (fn: ServerRequestHandler) => {
+        permission = fn;
+        return () => {};
+      },
+    } as unknown as JsonlPeerLike;
+    const request = {
+      target: { ...target, provider: 'antigravity' as const, model: 'gemini-4-hydrogen' },
+      prompt: 'Inspect the test fixture.',
+      worktree: root,
+      signal: new AbortController().signal,
+      onEvent: vi.fn(),
+      beforeSend: vi.fn(async () => {
+        throw new Error('coverage not proved');
+      }),
+    };
+    await expect(runAcp(peer, request)).rejects.toThrow('coverage not proved');
+    expect(transport.mock.calls.some(([method]) => method === 'session/prompt')).toBe(false);
+    await expect(runAcp(peer, { ...request, beforeSend: async () => {} })).resolves.toMatchObject({
+      status: 'done',
+      effectsUnknown: false,
+      text: 'M0-compatible result',
+    });
+  });
   it('does not turn Codex account, catalog and quota into exact coverage', async () => {
     const request = vi.fn(async (method: string) => {
       if (method === 'account/read')
@@ -350,19 +450,41 @@ describe('native provider control boundary', () => {
     expect(premature.authorization).toBe('awaiting_native_evidence');
     next = 'done';
     await operations.probe('claude');
-    const continuation = await operations.prepare(
-      { ...input, target: claudeTarget, checkpointId: waiting.checkpointId },
-      project,
-      task,
-      guard,
+    const automation = new QuotaAutomation(operations);
+    const authorization = {
+      projectId: project.id,
+      runId: waiting.id,
+      target: claudeTarget,
+      mode: 'transfer' as const,
+    };
+    const approval = automation.describe(authorization, project, guard);
+    expect(() => automation.grant(authorization, '0'.repeat(64), project, guard)).toThrow(
+      'Continuation changed',
     );
-    const successor = await operations.confirm(project.id, continuation.id, guard);
+    automation.grant(authorization, approval.digest, project, guard);
+    await automation.sweep(project, guard, () => task);
+    expect(launched).toHaveBeenCalledTimes(1);
+    db.db
+      .prepare('UPDATE operational_queue SET next_check_at = ? WHERE run_id = ?')
+      .run(new Date(Date.now() - 1000).toISOString(), waiting.id);
+    await automation.sweep(project, guard, () => task);
+    await vi.waitFor(
+      () => expect(store.get(project.id, waiting.id)?.continuedByRunId).toBeTruthy(),
+      { timeout: 7000 },
+    );
+    const successor = store.get(
+      project.id,
+      store.get(project.id, waiting.id)?.continuedByRunId ?? '',
+    );
+    if (!successor) throw new Error('Expected automatic successor');
     expect(successor.worktree).toBe(waiting.worktree);
     expect(successor.provider).toBe('claude');
     await vi.waitFor(() => expect(store.get(project.id, successor.id)?.status).toBe('done'), {
       timeout: 7000,
     });
     expect(store.get(project.id, admitted.id)?.queue?.state).toBe('continued');
+    expect(store.get(project.id, admitted.id)?.queue?.auto).toBe('consumed');
+    await automation.sweep(project, guard, () => task);
     expect(launched).toHaveBeenCalledTimes(2);
     expect(launched.mock.calls[1]?.[0]).toContain('Spec: AC-OPS');
     expect(launched.mock.calls[1]?.[0]).toContain('Keep the API contract stable.');
@@ -396,6 +518,119 @@ describe('native provider control boundary', () => {
     });
     expect(launched).toHaveBeenCalledTimes(2);
   }, 25_000);
+
+  it('keeps write evidence separate and attributes feedback only to a completed effective target', async () => {
+    const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
+    const task = store.repos.tasks.create({
+      projectId: project.id,
+      title: 'Write fixture',
+      baseSha: 'UNBORN',
+    });
+    let writePermitted = false;
+    const adapter: OperationalAdapter = {
+      provider: 'codex',
+      runtime: 'codex-appserver',
+      supportsReadOnlyAdmission: () => true,
+      supportsWriteAdmission: () => true,
+      async open() {
+        return {
+          async probe() {
+            const observation = nativeEvidence(project);
+            const evidence = observation.authorization?.evidence;
+            if (writePermitted && evidence) {
+              for (const proof of [...evidence.capabilities, ...evidence.coverage])
+                proof.action = 'isolated_write_session';
+            }
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            return observation;
+          },
+          async run(request) {
+            expect(request.access).toBe('isolated_write');
+            await request.beforeSend();
+            await writeFile(join(request.worktree, 'source.txt'), 'isolated result');
+            return {
+              status: 'done',
+              sessionRef: 'write-session',
+              text: 'Done',
+              effectsUnknown: false,
+              effectiveTarget: target,
+              usage: [
+                {
+                  provider: 'codex',
+                  cliVersion: '0.173.0',
+                  sessionId: 'write-session',
+                  turnId: '1',
+                  model: target.model,
+                  isSubagent: false,
+                  arithmetic: 'codex-0.173.0:total-delta',
+                  sourceEvent: 'thread/tokenUsage/updated',
+                  verified: true,
+                  input: 8,
+                  cacheRead: 2,
+                  cacheWrite: 0,
+                  output: 1,
+                  reasoning: null,
+                },
+              ],
+            };
+          },
+          async close() {},
+        };
+      },
+    };
+    const operations = new OperationalService(store, folder, () => {}, {
+      codex: adapter,
+      claude: adapter,
+      antigravity: adapter,
+    });
+    service = operations;
+    const input = {
+      projectId: project.id,
+      taskId: task.id,
+      target,
+      prompt: 'Write only the fixture.',
+      access: 'isolated_write' as const,
+    };
+    await operations.probe('codex');
+    const denied = await operations.prepare(input, project, task, guard);
+    expect(denied.authorization).toBe('awaiting_native_evidence');
+    writePermitted = true;
+    await operations.probe('codex');
+    const proposal = await operations.prepare(input, project, task, guard);
+    expect(proposal.authorization).toBe('requires_confirmation');
+    const run = await operations.confirm(project.id, proposal.id, guard);
+    await vi.waitFor(() => expect(store.get(project.id, run.id)?.status).toBe('done'), {
+      timeout: 7000,
+    });
+    expect(await readFile(join(root, 'source.txt'), 'utf8')).toBe('committed');
+    expect(await readFile(join(run.worktree ?? '', 'source.txt'), 'utf8')).toBe('isolated result');
+    const draft = operations.adoptWriteRun(project, run.id);
+    expect(draft).toMatchObject({ worktree: run.worktree, taskId: task.id, baseSha: run.baseSha });
+    expect(operations.adoptWriteRun(project, run.id)).toEqual(draft);
+    const feedback = store.repos.productRecords;
+    expect(feedback.cacheCounters()).toMatchObject({ input: 8, cacheRead: 2, cacheWrite: 0 });
+    expect(store.repos.sessions.list(project.id)[0]?.warmth).toMatchObject({
+      state: 'unknown',
+      hitRatio: 0.2,
+    });
+    const vote = {
+      projectId: project.id,
+      taskId: task.id,
+      runId: run.id,
+      nature: 'localized_change' as const,
+      vote: 1 as const,
+      revision: 0,
+    };
+    expect(feedback.vote(vote).revision).toBe(1);
+    expect(feedback.vote(vote).revision).toBe(1);
+    expect(feedback.signals(target, vote.nature, 'project', project.id).adjustment).toBeGreaterThan(
+      0,
+    );
+    expect(feedback.signals(target, 'review', 'project', project.id).positive).toBe(0);
+    feedback.reset(project.id);
+    expect(() => feedback.vote(vote)).toThrow('Feedback revision changed');
+    expect(feedback.signals(target, vote.nature, 'project', project.id).adjustment).toBe(0);
+  }, 20_000);
 
   it('archives only eligible notes and restores the exact stored text with scope and continuity intact', async () => {
     const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });

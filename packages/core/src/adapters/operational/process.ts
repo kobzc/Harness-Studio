@@ -27,6 +27,25 @@ export async function readCommand(
   return result;
 }
 
+export async function runOfficialLogin(name: 'codex' | 'claude', cwd: string, signal: AbortSignal) {
+  const resolved = await resolveProviderCommand(name);
+  signal.throwIfAborted();
+  const child = spawnSafe(resolved.command, name === 'codex' ? ['login'] : ['auth', 'login'], {
+    cwd,
+    env: resolved.env,
+    timeoutMs: 180_000,
+    maxStdoutBytes: 64 * 1024,
+  });
+  const abort = () => void child.kill().catch(() => undefined);
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    const result = await child.result;
+    return result.code === 0 && !result.timedOut && !result.truncated;
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 export async function version(
   resolved: Awaited<ReturnType<typeof resolveProviderCommand>>,
   cwd: string,
@@ -47,7 +66,8 @@ export async function runStream(
   argv: string[],
   input: string,
   signal: AbortSignal,
-  receive: (value: unknown) => void,
+  receive: (value: unknown) => boolean | undefined,
+  interruptFrame?: string,
 ) {
   signal.throwIfAborted();
   const child = spawnSafe(resolved.command, argv, {
@@ -60,7 +80,16 @@ export async function runStream(
   const interrupt = () => {
     void child.kill().catch(() => undefined);
   };
-  signal.addEventListener('abort', interrupt);
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    if (!interruptFrame || !child.stdin || child.stdin.destroyed || child.stdin.writableEnded) {
+      interrupt();
+      return;
+    }
+    child.stdin.end(interruptFrame);
+    grace = setTimeout(interrupt, 2500);
+  };
+  signal.addEventListener('abort', cancel);
   try {
     if (!child.stdin || !child.stdout) throw new Error('Provider streams unavailable');
     // A provider can exit before it consumes stdin.
@@ -75,16 +104,18 @@ export async function runStream(
         } catch {
           continue;
         }
-        receive(event);
+        if (receive(event) && child.stdin && !child.stdin.writableEnded) child.stdin.end();
       }
     })();
-    child.stdin.end(input);
+    if (interruptFrame) child.stdin.write(input);
+    else child.stdin.end(input);
     const [result] = await Promise.all([child.result, consuming]);
     if (result.truncated || result.timedOut)
       throw new Error('Provider did not complete within the stream bounds');
     return result.code;
   } finally {
-    signal.removeEventListener('abort', interrupt);
+    clearTimeout(grace);
+    signal.removeEventListener('abort', cancel);
     child.stdin?.destroy();
     await child.kill();
   }

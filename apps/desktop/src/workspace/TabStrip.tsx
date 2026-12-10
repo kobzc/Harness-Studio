@@ -1,5 +1,6 @@
 import {
   FileCode2,
+  FlaskConical,
   Gauge,
   GitCompareArrows,
   ListChecks,
@@ -24,6 +25,7 @@ const ICONS: Record<TabKind, ComponentType<{ className?: string }>> = {
   insights: Gauge,
   routing: Route,
   settings: Settings,
+  'prompt-lab': FlaskConical,
 };
 
 /** Singleton tabs are labelled from the catalog; file/diff tabs show their own title. */
@@ -34,6 +36,7 @@ export function tabLabel(tab: TabRef, t: UseT['t']): string {
     case 'insights':
     case 'routing':
     case 'settings':
+    case 'prompt-lab':
       return t(`workspace.tab.${tab.kind}`);
     case 'file':
     case 'diff':

@@ -5,7 +5,10 @@ import {
   type GeminiDockSettings,
   type GeminiDockSplitPreset,
 } from '@hs/protocol';
+import { useMutation } from '@tanstack/react-query';
 import { useT } from '../../i18n';
+import { coreCall, coreErrorInfo } from '../../lib/core';
+import { runButton } from '../runs/RunDetails';
 import { selectClass } from './parts';
 
 /** The existing Gemini Dock fields; each change is applied and persisted at once by the caller. */
@@ -17,6 +20,7 @@ export function GeminiDockFields({
   onChange: (next: GeminiDockSettings) => void;
 }) {
   const { t } = useT();
+  const open = useMutation({ mutationFn: () => coreCall('desktop.openGemini', {}) });
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -83,6 +87,19 @@ export function GeminiDockFields({
       <p className="rounded-md border border-line bg-surface-2 px-3 py-2 text-[11px] text-muted">
         {t('settings.geminiDock.disclaimer')}
       </p>
+      <button
+        className={runButton}
+        type="button"
+        disabled={open.isPending}
+        onClick={() => open.mutate()}
+      >
+        {t('next.openGemini')}
+      </button>
+      {open.error && (
+        <p role="alert" className="text-crit">
+          {coreErrorInfo(open.error).message}
+        </p>
+      )}
     </div>
   );
 }

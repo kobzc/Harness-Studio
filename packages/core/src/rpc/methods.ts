@@ -2,9 +2,14 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AppLocaleSchema,
+  CatalogPreferenceSchema,
   ContinuationSchema,
   DispatchPreviewSchema,
   DispatchProjectSchema,
+  DraftImportSchema,
+  DraftSelectSchema,
+  FeedbackKeySchema,
+  FeedbackVoteSchema,
   FixtureEventsSchema,
   FixtureListSchema,
   FixtureRunSchema,
@@ -17,10 +22,14 @@ import {
   OperationalConfirmSchema,
   OperationalPrepareSchema,
   OperationalRunSchema,
+  PersonalPreferenceSchema,
   PROVIDER_IDS,
+  PromptLabSchema,
+  PromptPreflightSchema,
   type ProviderId,
   ProviderIdSchema,
   ProviderProbeSchema,
+  QuotaConsentSchema,
   type QuotaWindow,
   RecommendationSchema,
   ResourceAddSchema,
@@ -74,12 +83,14 @@ import {
   ProjectServiceError,
   type ProjectsService,
 } from '../projects/service.js';
+import { redact } from '../raw/redact.js';
 import { buildProjectReport, ReportBuildError } from '../report/build.js';
 import { decideRoute, listDispatchOptions } from '../routing/decision.js';
 import { recommend } from '../routing/recommend.js';
 import { RoutingService, RoutingServiceError } from '../routing/service.js';
 import { continuationPlan } from '../runs/continuation.js';
 import { type OperationalService, OperationError } from '../runs/operational.js';
+import { QuotaAutomation } from '../runs/quota-automation.js';
 import { FixtureRunError, type FixtureRunService, runSummary } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
@@ -144,6 +155,7 @@ export class RpcMethodRegistry {
 }
 
 export interface CoreMethodDeps {
+  supervised?: boolean;
   repos: Repositories;
   projects: ProjectsService;
   tasks?: TasksService;
@@ -541,6 +553,10 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       }
       if (!value) deps.repos.providerContexts.revokeAttestation(provider, name);
       deps.repos.attestations.set(provider, name, value);
+      const projectId = deps.repos.settings.get<string>(ACTIVE_PROJECT_SETTING_KEY);
+      if (context.supervised && projectId && deps.repos.projects.getById(projectId)) {
+        deps.repos.providerContexts.attest(projectId, provider, name, value);
+      }
       return {};
     },
   });
@@ -612,7 +628,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
   });
   registry.register('insights.cache', {
     paramsSchema: EmptyParamsSchema,
-    handler: () => buildCache(),
+    handler: () => buildCache(deps.repos),
   });
   registry.register('insights.operations', {
     paramsSchema: EmptyParamsSchema,
@@ -1293,6 +1309,15 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       deps.repos.routingPolicies.getLatest(request.projectId)?.policyVersion ?? 0,
       deps.repos.pricing,
       deps.operations?.connections() ?? [],
+      (target) =>
+        deps.repos.productRecords.signals(
+          target,
+          request.nature,
+          deps.repos.settings.get<'off' | 'project' | 'profile'>(
+            `personalization:${request.projectId}`,
+          ) ?? 'profile',
+          request.projectId,
+        ),
     );
   registry.register('dispatch.recommend', {
     paramsSchema: RecommendationSchema,
@@ -1348,6 +1373,130 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       },
     });
   }
+  const product = deps.repos.productRecords;
+  const automaticCatalog = () => deps.repos.settings.get<boolean>('catalog_auto_refresh') === true;
+  registry.register('catalog.status', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => product.catalogs(automaticCatalog()),
+  });
+  registry.register('catalog.preference', {
+    paramsSchema: CatalogPreferenceSchema,
+    handler: (raw, ctx) => {
+      if (!ctx.supervised)
+        throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The supervised desktop is required.');
+      const { automatic } = raw as z.output<typeof CatalogPreferenceSchema>;
+      deps.repos.settings.set('catalog_auto_refresh', automatic);
+      return product.catalogs(automatic);
+    },
+  });
+  registry.register('feedback.get', {
+    paramsSchema: FeedbackKeySchema,
+    handler: (raw, ctx) => {
+      const { projectId, taskId } = raw as z.output<typeof FeedbackKeySchema>;
+      requireActiveDesktop(projectId, ctx);
+      return product.feedback(projectId, taskId);
+    },
+  });
+  registry.register('feedback.vote', {
+    paramsSchema: FeedbackVoteSchema,
+    handler: (raw, ctx) => {
+      const input = raw as z.output<typeof FeedbackVoteSchema>;
+      requireActiveDesktop(input.projectId, ctx);
+      return product.vote(input);
+    },
+  });
+  registry.register('feedback.preference', {
+    paramsSchema: PersonalPreferenceSchema,
+    handler: (raw, ctx) => {
+      const { projectId, scope } = raw as z.output<typeof PersonalPreferenceSchema>;
+      requireActiveDesktop(projectId, ctx);
+      deps.repos.settings.set(`personalization:${projectId}`, scope);
+      return {};
+    },
+  });
+  registry.register('feedback.scope', {
+    paramsSchema: DispatchProjectSchema,
+    handler: (raw, ctx) => {
+      const { projectId } = raw as { projectId: string };
+      requireActiveDesktop(projectId, ctx);
+      return (
+        deps.repos.settings.get<'off' | 'project' | 'profile'>(`personalization:${projectId}`) ??
+        'profile'
+      );
+    },
+  });
+  registry.register('feedback.reset', {
+    paramsSchema: DispatchProjectSchema,
+    handler: (raw, ctx) => {
+      const { projectId } = raw as { projectId: string };
+      requireActiveDesktop(projectId, ctx);
+      product.reset(projectId);
+      return {};
+    },
+  });
+  registry.register('promptLab.list', {
+    paramsSchema: DispatchProjectSchema,
+    handler: (raw, ctx) =>
+      product.prompts(requireActiveDesktop((raw as { projectId: string }).projectId, ctx).id),
+  });
+  registry.register('promptLab.save', {
+    paramsSchema: PromptLabSchema,
+    handler: (raw, ctx) => {
+      const input = raw as z.output<typeof PromptLabSchema>;
+      requireActiveDesktop(input.projectId, ctx);
+      return product.prompt(input);
+    },
+  });
+  registry.register('prompt.preflight', {
+    paramsSchema: PromptPreflightSchema,
+    handler: (raw) => {
+      const { text, precision } = raw as z.output<typeof PromptPreflightSchema>;
+      const sanitized = redact(text);
+      const cleaned = sanitized.trim();
+      const limit = precision ? 320 : 4800;
+      return {
+        text: cleaned,
+        characters: cleaned.length,
+        originalCharacters: text.length,
+        redacted: sanitized !== text,
+        fits: cleaned.length <= limit,
+        limit,
+      };
+    },
+  });
+  registry.register('drafts.inbox', {
+    paramsSchema: DispatchProjectSchema,
+    handler: (raw, ctx) => {
+      const { projectId } = raw as { projectId: string };
+      requireActiveDesktop(projectId, ctx);
+      return deps.repos.drafts.list({ projectId, status: 'new' }, 20);
+    },
+  });
+  registry.register('drafts.import', {
+    paramsSchema: DraftImportSchema,
+    handler: (raw, ctx) => {
+      const { projectId, text } = raw as z.output<typeof DraftImportSchema>;
+      requireActiveDesktop(projectId, ctx);
+      const body = redact(text.trim()).replace(/[A-Z]:\\Users\\[^\\\s]+/gi, 'C:\\Users\\[USER]');
+      if (!body || Buffer.byteLength(body) > 204800)
+        throw new RpcError(
+          RPC_ERROR_CODES.INVALID_PARAMS,
+          'The sanitized draft exceeds the inbox limits.',
+        );
+      return deps.repos.drafts.create({ projectId, origin: 'user', body });
+    },
+  });
+  registry.register('drafts.use', {
+    paramsSchema: DraftSelectSchema,
+    handler: (raw, ctx) => {
+      const { projectId, id } = raw as z.output<typeof DraftSelectSchema>;
+      requireActiveDesktop(projectId, ctx);
+      const draft = deps.repos.drafts.getById(id);
+      if (!draft || draft.projectId !== projectId || draft.status !== 'new')
+        throw new RpcError(RPC_DOMAIN_ERROR_CODE, 'The draft is unavailable in this project.');
+      return deps.repos.drafts.updateStatus(id, 'promoted');
+    },
+  });
   const operations = deps.operations;
   if (operations) {
     const operationCall = async <T>(work: () => T | Promise<T>) => {
@@ -1372,21 +1521,72 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       }
     };
     const routeGuard =
-      (projectId: string, context: RpcCallContext, requireAccepted: boolean) =>
-      (taskId: string, target: z.output<typeof OperationalPrepareSchema>['target']) => {
+      (projectId: string, context: RpcCallContext, requireAccepted: boolean, automatic = false) =>
+      (
+        taskId: string,
+        target: z.output<typeof OperationalPrepareSchema>['target'],
+        access = 'read_only',
+        role: z.output<typeof OperationalPrepareSchema>['role'] = 'implementation',
+        runId = '',
+      ) => {
         active(projectId, context);
         const task = deps.repos.tasks.getById(taskId);
         if (!task || task.projectId !== projectId)
           throw new OperationError('TASK_NOT_FOUND', 'Task unavailable in this project.');
         const current = dispatchContext(projectId);
+        const db = operations.store.db.db;
+        const scenario =
+          role === 'implementation'
+            ? undefined
+            : {
+                concurrentSessions: Number(
+                  db
+                    .prepare(`SELECT count(*) AS count FROM runs
+            WHERE project_id = ? AND id != ? AND status IN ('starting','running')`)
+                    .get(projectId, runId)?.count ?? 0,
+                ),
+                depth: 1,
+                delegations: Number(
+                  db
+                    .prepare(`SELECT count(*) AS count FROM runs
+            WHERE project_id = ? AND task_id = ? AND id != ? AND purpose IN ('orchestrator','review')`)
+                    .get(projectId, taskId, runId)?.count ?? 0,
+                ),
+                independentReview: true,
+                implementationProvider:
+                  operations.store
+                    .list(projectId, taskId)
+                    .find((run) => run.role === 'implementation')?.provider ??
+                  deps.repos.fixtureRuns.list(projectId, 1, taskId)[0]?.provider,
+              };
         const result = decideRoute(current, {
           taskClass: task.class ?? 'N1',
           target,
-          role: 'implementation',
+          role,
           access: 'read_only',
           scope: 'localized',
+          scenario,
         });
-        if ((requireAccepted && !result.accepted) || result.reason === 'target_not_allowed') {
+        if (
+          result.reason === 'target_not_allowed' ||
+          [
+            'budget_exceeded',
+            'review_requires_independence',
+            'review_requires_different_provider',
+          ].includes(result.reason) ||
+          (automatic &&
+            !['target_verified', 'quota_exhausted', 'quota_floor'].includes(result.reason)) ||
+          (requireAccepted &&
+            (access === 'read_only'
+              ? !result.accepted
+              : [
+                  'billing_blocked',
+                  'no_route',
+                  'route_requires_justification',
+                  'route_requires_confirmation',
+                  'tier_requires_confirmation',
+                ].includes(result.reason)))
+        ) {
           throw new OperationError(
             'OPERATION_ROUTE_DENIED',
             'Routing does not admit this exact target.',
@@ -1397,6 +1597,68 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           quotaFloor: current.policy.budget.quota_floor_pct,
         };
       };
+    const automation = new QuotaAutomation(operations);
+    if (deps.supervised)
+      operations.installMaintenance(async () => {
+        const ctx = { client: 'scheduler', supervised: true };
+        const projectId = deps.repos.settings.get<string>(ACTIVE_PROJECT_SETTING_KEY);
+        if (!projectId || !deps.repos.projects.getById(projectId)) return;
+        const project = requireActiveDesktop(projectId, ctx);
+        try {
+          await automation.sweep(project, routeGuard(projectId, ctx, false, true), (id) =>
+            deps.repos.tasks.getById(id),
+          );
+        } finally {
+          const previous = deps.repos.settings.get<number>('catalog_last_refresh') ?? 0;
+          if (automaticCatalog() && Date.now() - previous >= 6 * 60 * 60 * 1000) {
+            deps.repos.settings.set('catalog_last_refresh', Date.now());
+            for (const provider of project.allowedProviders) {
+              if (
+                !automaticCatalog() ||
+                deps.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) !== projectId
+              )
+                break;
+              await operations.probe(provider);
+            }
+          }
+        }
+      });
+    registry.register('operations.autoDescribe', {
+      paramsSchema: QuotaConsentSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const input = raw as z.output<typeof QuotaConsentSchema>;
+          return automation.describe(
+            input,
+            requireActiveDesktop(input.projectId, ctx),
+            routeGuard(input.projectId, ctx, false, true),
+          );
+        }),
+    });
+    registry.register('operations.autoGrant', {
+      paramsSchema: QuotaConsentSchema.extend({
+        nativeApproved: z.literal(true),
+        approvalDigest: z.string().regex(/^[a-f0-9]{64}$/),
+      }),
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const input = raw as z.output<typeof QuotaConsentSchema> & { approvalDigest: string };
+          return automation.grant(
+            input,
+            input.approvalDigest,
+            requireActiveDesktop(input.projectId, ctx),
+            routeGuard(input.projectId, ctx, false, true),
+          );
+        }),
+    });
+    registry.register('operations.autoRevoke', {
+      paramsSchema: OperationalRunSchema,
+      handler: (raw, ctx) => {
+        const { projectId, runId } = raw as z.output<typeof OperationalRunSchema>;
+        requireActiveDesktop(projectId, ctx);
+        return automation.revoke(projectId, runId);
+      },
+    });
     const continuationFor = (projectId: string, runId: string) => {
       const attempt = operations.get(projectId, runId);
       const task = deps.repos.tasks.getById(attempt.taskId);
@@ -1466,6 +1728,14 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           );
         }),
     });
+    registry.register('workspace.adoptRun', {
+      paramsSchema: OperationalRunSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId } = raw as z.output<typeof OperationalRunSchema>;
+          return operations.adoptWriteRun(requireActiveDesktop(projectId, ctx), runId);
+        }),
+    });
     registry.register('workspace.review', {
       paramsSchema: WriteReviewSchema,
       handler: (raw, ctx) =>
@@ -1488,6 +1758,39 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     registry.register('providers.connections', {
       paramsSchema: EmptyParamsSchema,
       handler: () => operations.connections(),
+    });
+    registry.register('catalog.refresh', {
+      paramsSchema: DispatchProjectSchema,
+      handler: async (raw, ctx) => {
+        const { projectId } = raw as { projectId: string };
+        const project = requireActiveDesktop(projectId, ctx);
+        await Promise.allSettled(
+          [...new Set(project.allowedProviders)].map((provider) => operations.probe(provider)),
+        );
+        return product.catalogs(automaticCatalog());
+      },
+    });
+    registry.register('providers.login', {
+      paramsSchema: ProviderProbeSchema.extend({ nativeApproved: z.literal(true) }),
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          if (!ctx.supervised)
+            throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The supervised desktop is required.');
+          return operations.beginLogin((raw as z.output<typeof ProviderProbeSchema>).provider);
+        }),
+    });
+    registry.register('providers.loginStatus', {
+      paramsSchema: ProviderProbeSchema,
+      handler: (raw) =>
+        operations.loginState((raw as z.output<typeof ProviderProbeSchema>).provider),
+    });
+    registry.register('providers.loginCancel', {
+      paramsSchema: ProviderProbeSchema,
+      handler: (raw, ctx) => {
+        if (!ctx.supervised)
+          throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The supervised desktop is required.');
+        return operations.cancelLogin((raw as z.output<typeof ProviderProbeSchema>).provider);
+      },
     });
     registry.register('providers.discover', {
       paramsSchema: ProviderProbeSchema,

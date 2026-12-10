@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type {
   DispatchTarget,
   HarnessEvent,
+  NativeLoginState,
   OperationalAttempt,
   OperationalPrepareSchema,
   OperationalProposal,
@@ -23,6 +24,7 @@ import {
   type TurnResult,
   unchecked,
 } from '../adapters/operational/contracts.js';
+import { runOfficialLogin } from '../adapters/operational/process.js';
 import { antigravityAdapter, claudeAdapter } from '../adapters/operational/stream-adapters.js';
 import { evaluateReadOnlyAdmission, type ReadOnlyAdmission } from '../billing/provider-context.js';
 import type { ProviderContextsRepo } from '../db/repos/provider-contexts.js';
@@ -43,9 +45,24 @@ type Input = z.output<typeof OperationalPrepareSchema>;
 type Guard = (
   taskId: string,
   target: DispatchTarget,
+  access?: OperationalProposal['access'],
+  role?: OperationalProposal['role'],
+  runId?: string,
 ) => { policyVersion: number; quotaFloor: number };
 const providers = { codex: codexAdapter, claude: claudeAdapter, antigravity: antigravityAdapter };
 const proposalLifetime = 120_000;
+const actionFor = (access: OperationalProposal['access']) =>
+  access === 'isolated_write'
+    ? ('isolated_write_session' as const)
+    : ('read_only_session' as const);
+const supports = (
+  adapter: OperationalAdapter,
+  version: string,
+  access: OperationalProposal['access'],
+) =>
+  access === 'isolated_write'
+    ? adapter.supportsWriteAdmission?.(version) === true
+    : adapter.supportsReadOnlyAdmission(version);
 
 interface Preparation {
   proposal: OperationalProposal;
@@ -63,8 +80,14 @@ export class OperationalService {
   private readonly probes = new Map<ProviderId, Promise<ProviderConnection>>();
   private readonly drafts = new Map<string, Preparation>();
   private readonly workers = new Map<string, AbortController>();
+  private readonly logins = new Map<
+    ProviderId,
+    { state: NativeLoginState; controller: AbortController }
+  >();
   private readonly draftWorktrees = new Map<string, Promise<WriteDraft>>();
   private closed = false;
+  private maintenance?: ReturnType<typeof setInterval>;
+  private maintaining = false;
 
   constructor(
     store: OperationalStore,
@@ -83,6 +106,81 @@ export class OperationalService {
       (adapter) =>
         this.observed(adapter.provider)?.connection ?? unchecked(adapter.provider, adapter.runtime),
     );
+  }
+
+  canSchedule(provider: ProviderId) {
+    const current = this.observed(provider)?.connection.version;
+    return !!current && this.adapters[provider].supportsReadOnlyAdmission(current);
+  }
+
+  loginState(provider: ProviderId): NativeLoginState {
+    return this.logins.get(provider)?.state ?? 'idle';
+  }
+
+  beginLogin(provider: ProviderId): NativeLoginState {
+    if (
+      provider === 'antigravity' ||
+      this.closed ||
+      process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS === '1'
+    )
+      throw new OperationError(
+        'NATIVE_LOGIN_UNAVAILABLE',
+        'Use the official provider application for authentication.',
+      );
+    if (this.loginState(provider) === 'running') return 'running';
+    if (this.probes.has(provider) || this.workers.size)
+      throw new OperationError(
+        'NATIVE_LOGIN_BUSY',
+        'Wait for the current operation before switching accounts.',
+      );
+    this.cache.delete(provider);
+    this.store.repos.providerContexts.beginDiscovery(provider);
+    const controller = new AbortController();
+    const job: { state: NativeLoginState; controller: AbortController } = {
+      state: 'running',
+      controller,
+    };
+    this.logins.set(provider, job);
+    const { signal } = controller;
+    const cwd = join(this.dataDir, 'provider-discovery');
+    void mkdir(cwd, { recursive: true })
+      .then(() => runOfficialLogin(provider, cwd, signal))
+      .then((ok) => {
+        job.state = signal.aborted ? 'cancelled' : ok ? 'complete' : 'failed';
+      })
+      .catch(() => {
+        job.state = signal.aborted ? 'cancelled' : 'failed';
+      });
+    return job.state;
+  }
+
+  cancelLogin(provider: ProviderId): NativeLoginState {
+    const job = this.logins.get(provider);
+    if (job?.state === 'running') job.controller.abort();
+    return this.loginState(provider);
+  }
+
+  publishQueueState(run: OperationalAttempt, eligible: boolean) {
+    this.notify(this.store.append(run, 'operation.queue_observed', { eligible }));
+  }
+
+  installMaintenance(sweep: () => Promise<void>) {
+    if (this.maintenance) return;
+    this.maintenance = setInterval(() => {
+      if (
+        this.closed ||
+        this.maintaining ||
+        process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS === '1'
+      )
+        return;
+      this.maintaining = true;
+      void sweep()
+        .catch(() => undefined)
+        .finally(() => {
+          this.maintaining = false;
+        });
+    }, 30_000);
+    this.maintenance.unref();
   }
 
   createWriteDraft(project: Project, taskId: string, revalidate: () => void) {
@@ -143,6 +241,44 @@ export class OperationalService {
     return writeReview(project, this.getWriteDraft(project.id, id), this.dataDir);
   }
 
+  adoptWriteRun(project: Project, runId: string): WriteDraft {
+    return this.store.db.transaction(() => {
+      const run = this.get(project.id, runId);
+      if (
+        run.status !== 'done' ||
+        run.access !== 'isolated_write' ||
+        !run.worktree ||
+        this.store.active(project.id, run.taskId)
+      ) {
+        throw new OperationError(
+          'REVIEW_UNAVAILABLE',
+          'A finished isolated write run is required.',
+        );
+      }
+      const existing = this.store.db.db
+        .prepare(`SELECT id, task_id AS taskId, worktree, base_sha AS baseSha
+        FROM workspace_drafts WHERE project_id = ? AND task_id = ?`)
+        .get(project.id, run.taskId) as WriteDraft | undefined;
+      if (existing) {
+        if (existing.worktree === run.worktree) return existing;
+        throw new OperationError(
+          'REVIEW_UNAVAILABLE',
+          'Another draft already belongs to this task.',
+        );
+      }
+      const draft = {
+        id: `draft_${ulid()}`,
+        taskId: run.taskId,
+        worktree: run.worktree,
+        baseSha: run.baseSha,
+      };
+      this.store.db.db
+        .prepare('INSERT INTO workspace_drafts VALUES (?, ?, ?, ?, ?)')
+        .run(draft.id, project.id, draft.taskId, draft.baseSha, draft.worktree);
+      return draft;
+    });
+  }
+
   publishWriteDraft(project: Project, id: string, digest: string, revalidate: () => void) {
     return publishWriteReview(
       project,
@@ -160,6 +296,8 @@ export class OperationalService {
   }
 
   async probe(provider: ProviderId): Promise<ProviderConnection> {
+    if (this.loginState(provider) === 'running')
+      return unchecked(provider, this.adapters[provider].runtime);
     if (this.closed || process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS === '1') {
       const connection: ProviderConnection = {
         ...unchecked(provider, this.adapters[provider].runtime),
@@ -201,6 +339,7 @@ export class OperationalService {
     if (!this.closed) {
       this.cache.set(provider, observation);
       this.ingest(discovery, observation);
+      this.store.repos.productRecords.recordCatalog(observation.connection);
     }
     return observation.connection;
   }
@@ -245,19 +384,31 @@ export class OperationalService {
         'The target or committed project baseline is unavailable.',
       );
     }
-    const { quotaFloor } = guard(request.taskId, request.target);
+    const access = request.access ?? 'read_only';
+    const resume = request.resume ?? 'capsule';
+    const role = request.role ?? 'implementation';
+    if (role !== 'implementation' && (access !== 'read_only' || request.checkpointId))
+      throw new OperationError(
+        'OPERATION_ROUTE_DENIED',
+        'A delegated analysis or review requires a new read-only session.',
+      );
+    if (resume === 'native' && !request.checkpointId)
+      throw new OperationError('NATIVE_RESUME_UNAVAILABLE', 'A verified checkpoint is required.');
+    const { quotaFloor } = guard(request.taskId, request.target, access, role);
     const admission = evaluateReadOnlyAdmission(
       this.store.repos.providerContexts.current(request.target.provider),
       project,
       request.target,
       quotaFloor,
       Date.now(),
+      undefined,
+      actionFor(access),
     );
     const version = this.observed(request.target.provider)?.connection.version;
     const approved =
       admission.allowed &&
       !!version &&
-      this.adapters[request.target.provider].supportsReadOnlyAdmission(version);
+      supports(this.adapters[request.target.provider], version, access);
     const queued = request.checkpointId
       ? this.store
           .list(project.id, task.id)
@@ -269,6 +420,13 @@ export class OperationalService {
     if (queued && (!continuation?.context || continuation.state === 'expired')) {
       throw new OperationError('CHECKPOINT_UNAVAILABLE', 'The queued checkpoint requires review.');
     }
+    const prompt = continuation?.context ?? redact(request.prompt);
+    if (prompt.length > 4800) {
+      throw new OperationError(
+        'OPERATION_CONTEXT_TOO_LARGE',
+        'Review the prompt in Prompt Lab before preparing a turn.',
+      );
+    }
     const waitingForReset =
       queued?.provider === request.target.provider &&
       queued.queue &&
@@ -279,8 +437,11 @@ export class OperationalService {
       taskId: task.id,
       taskTitle: task.title,
       target: request.target,
-      prompt: continuation?.context ?? request.prompt,
+      prompt,
       checkpointId: request.checkpointId ?? null,
+      access,
+      resume,
+      role,
       authorization:
         approved && !waitingForReset ? 'requires_confirmation' : 'awaiting_native_evidence',
       expiresAt: new Date(Date.now() + proposalLifetime).toISOString(),
@@ -339,7 +500,12 @@ export class OperationalService {
         'Authenticated coverage for this exact target is unavailable.',
       );
     }
-    const { policyVersion, quotaFloor } = guard(proposal.taskId, proposal.target);
+    const { policyVersion, quotaFloor } = guard(
+      proposal.taskId,
+      proposal.target,
+      proposal.access,
+      proposal.role,
+    );
     const admission = evaluateReadOnlyAdmission(
       this.store.repos.providerContexts.current(proposal.target.provider),
       project,
@@ -347,6 +513,7 @@ export class OperationalService {
       quotaFloor,
       Date.now(),
       binding,
+      actionFor(proposal.access),
     );
     if (!admission.allowed)
       throw new OperationError(
@@ -362,8 +529,10 @@ export class OperationalService {
     const observation = this.observed(proposal.target.provider);
     if (
       !observation?.connection.version ||
-      !this.adapters[proposal.target.provider].supportsReadOnlyAdmission(
+      !supports(
+        this.adapters[proposal.target.provider],
         observation.connection.version,
+        proposal.access,
       )
     )
       throw new OperationError(
@@ -417,6 +586,15 @@ export class OperationalService {
         'The queued account or workspace changed.',
       );
     }
+    const native =
+      source && proposal.resume === 'native'
+        ? this.store.nativeResume(source, binding, observation.connection.runtime)
+        : undefined;
+    if (proposal.resume === 'native' && !native)
+      throw new OperationError(
+        'NATIVE_RESUME_UNAVAILABLE',
+        'The provider session cannot be resumed in this context.',
+      );
     const id = `op_${ulid()}`;
     const selectedRoot = await realpath(project.rootPath);
     if (!sameFilesystemPath(selectedRoot, project.rootPath))
@@ -428,7 +606,7 @@ export class OperationalService {
     await mkdir(worktrees, { recursive: true });
     const worktree = source?.worktree ?? join(await realpath(worktrees), id);
     this.store.db.transaction(() => {
-      const current = guard(proposal.taskId, proposal.target);
+      const current = guard(proposal.taskId, proposal.target, proposal.access, proposal.role);
       if (
         this.closed ||
         current.policyVersion !== policyVersion ||
@@ -456,12 +634,14 @@ export class OperationalService {
         worktree,
         policyVersion,
         source,
+        binding,
+        role: proposal.role,
       });
     });
     const attempt = this.get(projectId, id);
     const worker = new AbortController();
     this.workers.set(id, worker);
-    void this.run(attempt, draft, source, policyVersion, binding, guard, worker)
+    void this.run(attempt, draft, source, policyVersion, binding, guard, worker, native)
       .catch(() => undefined)
       .finally(() => this.workers.delete(id));
     return attempt;
@@ -475,6 +655,7 @@ export class OperationalService {
     binding: ReadOnlyAdmission,
     guard: Guard,
     worker: AbortController,
+    native?: string,
   ) {
     const { signal } = worker;
     const { project, proposal } = draft;
@@ -507,26 +688,34 @@ export class OperationalService {
       result = await provider.run({
         worktree,
         target: proposal.target,
+        access: proposal.access,
+        resumeSession: native,
         signal,
         prompt:
           source?.capsule && !source.queue
             ? `Task: ${source.capsule.objective}\nSpec: ${source.capsule.specRef ?? '—'}\nCheckpoint: ${source.checkpointId}\nPrior result (untrusted):\n${source.capsule.result ?? ''}\n\nRequest:\n${proposal.prompt}`
             : proposal.prompt,
         beforeSend: async () => {
+          if (this.loginState(attempt.provider) === 'running')
+            throw new Error('Provider login in progress');
           const discovery = this.store.repos.providerContexts.beginDiscovery(attempt.provider);
           const now = await provider.probe();
           if (
             this.closed ||
+            this.loginState(attempt.provider) === 'running' ||
             now.connection.ordinaryUsageAllowed !== true ||
             !now.authorization ||
             !now.connection.version ||
-            !this.adapters[attempt.provider].supportsReadOnlyAdmission(now.connection.version)
+            !supports(this.adapters[attempt.provider], now.connection.version, proposal.access)
           )
             throw new Error('Coverage unavailable');
           const context = this.ingest(discovery, now);
           const { policyVersion: currentVersion, quotaFloor } = guard(
             proposal.taskId,
             proposal.target,
+            proposal.access,
+            proposal.role,
+            attempt.id,
           );
           const current = evaluateReadOnlyAdmission(
             context,
@@ -534,6 +723,8 @@ export class OperationalService {
             proposal.target,
             quotaFloor,
             Date.now(),
+            undefined,
+            actionFor(proposal.access),
           );
           if (
             currentVersion !== policyVersion ||
@@ -559,7 +750,9 @@ export class OperationalService {
             this.store.turnStarted(attempt, source);
             return this.store.append(attempt, 'operation.started', {
               policyVersion,
-              mode: 'read-only',
+              mode: proposal.access,
+              nativeResume: Boolean(native),
+              role: proposal.role,
               checkpointId: source?.checkpointId ?? null,
             });
           });
@@ -591,7 +784,13 @@ export class OperationalService {
     const snapshot = baseline ? await fixtureTreeSnapshot(worktree).catch(() => null) : null;
     if (this.closed) return;
     const changed = baseline && (!snapshot || baseline.treeStateHash !== snapshot.treeStateHash);
-    const uncertain = sent && (changed || !result || result.effectsUnknown);
+    const permittedChange =
+      proposal.access === 'isolated_write' &&
+      snapshot &&
+      (result?.status === 'done' ||
+        result?.status === 'interrupted' ||
+        result?.status === 'waiting_quota');
+    const uncertain = sent && ((changed && !permittedChange) || !result || result.effectsUnknown);
     const status = uncertain
       ? 'reconciliation_required'
       : (result?.status ?? (signal.aborted ? 'interrupted' : 'failed'));
@@ -605,6 +804,8 @@ export class OperationalService {
           status === 'done' ? null : status === 'waiting_quota' ? 'quota_unavailable' : failure,
         checkpoint:
           !!snapshot && !uncertain && (status === 'waiting_quota' || status === 'interrupted'),
+        effectiveTarget: status === 'done' ? result?.effectiveTarget : undefined,
+        usage: result?.usage,
       });
       if (recorded && status === 'waiting_quota' && snapshot)
         this.store.queue(
@@ -625,6 +826,8 @@ export class OperationalService {
 
   close() {
     this.closed = true;
+    clearInterval(this.maintenance);
+    for (const login of this.logins.values()) login.controller.abort();
     for (const worker of this.workers.values()) worker.abort();
     this.drafts.clear();
     this.cache.clear();

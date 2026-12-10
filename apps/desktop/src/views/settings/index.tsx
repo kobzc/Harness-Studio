@@ -6,6 +6,7 @@ import { persistSetting } from '../../lib/settings';
 import { type QuotaOrbMode, useUiStore } from '../../store/ui';
 import type { ThemeMode, ThemeName } from '../../theme/theme';
 import { ContextResources } from '../runs/ContextResources';
+import { CatalogSettings } from '../runs/NextControls';
 import { ProviderConnections } from '../runs/ProviderConnections';
 import { AttestationsSection } from './AttestationsSection';
 import { BillingGuard } from './BillingSection';
@@ -23,7 +24,6 @@ const LOCALE_OPTIONS: ReadonlyArray<{ id: Locale; label: MessageKey }> = [
 const FUTURE_ITEMS: ReadonlyArray<{ label: MessageKey; version: '0.2' | '0.3' }> = [
   { label: 'settings.future.routingStudio', version: '0.3' },
   { label: 'settings.future.sessions', version: '0.2' },
-  { label: 'settings.future.promptLab', version: '0.2' },
 ];
 
 /**
@@ -184,6 +184,7 @@ export function SettingsView() {
       </Section>
 
       <ProviderConnections />
+      <CatalogSettings key={`catalog:${activeProjectId ?? 'global'}`} projectId={activeProjectId} />
       {activeProjectId && (
         <ContextResources key={activeProjectId} projectId={activeProjectId} inventory />
       )}

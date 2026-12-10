@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { ClaudeTokenNormalizer } from '../../telemetry/normalize/claude.js';
 import { parseAntigravityUsagePayload } from '../../telemetry/quota/antigravity.js';
+import { executeAcp } from './acp.js';
 import {
   type OperationalAdapter,
   type TurnRequest,
@@ -19,68 +22,47 @@ const ClaudeResult = z.object({
   session_id: z.string().max(256),
   is_error: z.boolean(),
   result: z.string().optional(),
+  model_usage_since_last_result: z.record(z.string(), z.unknown()).optional(),
 });
-const AgResult = z.object({
-  event: z.literal('result'),
-  result: z.object({
-    conversation_id: z.string().max(256),
-    status: z.enum(['SUCCESS', 'ERROR', 'CANCELLED']),
-    response: z.string().optional(),
-  }),
-});
-
 type Resolved = Awaited<ReturnType<typeof resolveProviderCommand>>;
-async function scripted(
-  provider: 'claude' | 'antigravity',
+async function runClaude(
   resolved: Resolved,
+  cliVersion: string,
   request: TurnRequest,
 ): Promise<TurnResult> {
-  if (
-    request.target.provider !== provider ||
-    request.target.speed !== 'standard' ||
-    request.target.serviceTier !== 'standard'
-  ) {
-    throw new Error('The stream adapter requires an explicit standard target');
-  }
   const { signal, worktree, target } = request;
-  const cli =
-    provider === 'claude'
-      ? [
-          '--print',
-          '--input-format',
-          'stream-json',
-          '--output-format',
-          'stream-json',
-          '--verbose',
-          '--permission-mode',
-          'plan',
-          '--bare',
-          '--disallowedTools',
-          '*',
-          '--model',
-          target.model,
-        ]
-      : [
-          '--input-format',
-          'stream-json',
-          '--output-format',
-          'stream-json',
-          '--sandbox',
-          '--mode',
-          'plan',
-          '--disable-slash-commands',
-          '--model',
-          target.model,
-        ];
-  if (target.effort) cli.push('--effort', target.effort);
-  const frame =
-    provider === 'claude'
-      ? {
-          type: 'user',
-          message: { role: 'user', content: [{ type: 'text', text: request.prompt }] },
-        }
-      : { event: 'user', message: { content: request.prompt } };
-  let terminal: TurnResult | null = null;
+  if (
+    target.provider !== 'claude' ||
+    target.speed !== 'standard' ||
+    target.serviceTier !== 'standard' ||
+    !target.effort
+  )
+    throw new Error('Claude requires an explicit standard target.');
+  const cli = [
+    '--print',
+    '--input-format',
+    'stream-json',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--permission-mode',
+    'plan',
+    '--restricted',
+    '--tools',
+    'Read,Grep,Glob',
+    '--strict-mcp-config',
+    '--model',
+    target.model,
+    '--effort',
+    target.effort,
+  ];
+  if (request.resumeSession) cli.push('--resume', z.uuid().parse(request.resumeSession));
+  const frame = {
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'text', text: request.prompt }] },
+  };
+  let terminal: TurnResult | undefined;
+  const usage = new ClaudeTokenNormalizer({ cliVersion });
   await request.beforeSend();
   const exit = await runStream(
     resolved,
@@ -89,36 +71,50 @@ async function scripted(
     `${JSON.stringify(frame)}\n`,
     signal,
     (value) => {
-      if (provider === 'claude') {
-        const parsed = ClaudeResult.safeParse(value);
-        if (!parsed.success) return;
-        const result = parsed.data;
-        terminal = {
-          status: result.is_error ? 'failed' : 'done',
-          sessionRef: result.session_id,
-          text: result.result?.slice(0, 6000) ?? null,
-          effectsUnknown: result.is_error,
-        };
-      } else {
-        const parsed = AgResult.safeParse(value);
-        if (!parsed.success) return;
-        const result = parsed.data.result;
-        terminal = {
-          status:
-            result.status === 'SUCCESS'
-              ? 'done'
-              : result.status === 'CANCELLED'
-                ? 'interrupted'
-                : 'failed',
-          sessionRef: result.conversation_id,
-          text: result.response?.slice(0, 6000) ?? null,
-          effectsUnknown: result.status !== 'SUCCESS',
-        };
+      const stream = z
+        .object({
+          type: z.string(),
+          event: z
+            .object({
+              type: z.string(),
+              delta: z.object({ type: z.string(), text: z.string().optional() }).optional(),
+            })
+            .optional(),
+        })
+        .safeParse(value);
+      const delta = stream.success ? stream.data.event?.delta : undefined;
+      if (delta?.type === 'text_delta' && delta.text)
+        request.onEvent({ type: 'message', text: delta.text.slice(0, 500) });
+      const parsed = ClaudeResult.safeParse(value);
+      if (!parsed.success) return;
+      const result = parsed.data;
+      // The requested model and system/init can both disagree with actual execution.
+      const used = Object.keys(result.model_usage_since_last_result ?? {});
+      const matched = used.length === 1 && used[0] === target.model;
+      let counters: ReturnType<ClaudeTokenNormalizer['push']> = [];
+      if (result.model_usage_since_last_result) {
+        try {
+          counters = usage.push(value).filter((delta) => delta.verified);
+        } catch {
+          /* Unverified usage. */
+        }
       }
+      terminal = {
+        status: signal.aborted ? 'interrupted' : result.is_error || !matched ? 'failed' : 'done',
+        sessionRef: result.session_id,
+        text: result.result?.slice(0, 6000) ?? null,
+        effectsUnknown:
+          result.is_error ||
+          !matched ||
+          Boolean(request.resumeSession && request.resumeSession !== result.session_id),
+        usage: counters,
+      };
+      return true;
     },
+    `${JSON.stringify({ type: 'control_request', request_id: randomUUID(), request: { subtype: 'interrupt' } })}\n`,
   );
   return (
-    (exit === 0 ? terminal : null) ?? {
+    (exit === 0 ? terminal : undefined) ?? {
       status: signal.aborted ? 'interrupted' : 'failed',
       sessionRef: null,
       text: null,
@@ -156,7 +152,7 @@ export const claudeAdapter: OperationalAdapter = {
           authorization: null,
         };
       },
-      run: (request) => scripted('claude', resolved, request),
+      run: (request) => runClaude(resolved, cliVersion, request),
       async close() {},
     };
   },
@@ -164,36 +160,54 @@ export const claudeAdapter: OperationalAdapter = {
 
 export const antigravityAdapter: OperationalAdapter = {
   provider: 'antigravity',
-  runtime: 'agy-headless',
+  runtime: 'agy-acp',
   supportsReadOnlyAdmission: () => false,
   async open(cwd) {
     const resolved = await resolveProviderCommand('agy');
     const cliVersion = await version(resolved, cwd);
     return {
       async probe() {
-        const reply = await readCommand(resolved, cwd, ['usage', '--json']);
+        const [reply, modelList] = await Promise.all([
+          readCommand(resolved, cwd, ['usage', '--json']),
+          readCommand(resolved, cwd, ['models']).catch(() => null),
+        ]);
         const payload: unknown = JSON.parse(reply.stdout);
         const standalone = z.object({ groups: z.array(z.unknown()) }).safeParse(payload);
         const normalized = await parseAntigravityUsagePayload(
           standalone.success ? { command: { name: 'usage', data: standalone.data } } : payload,
         );
         const observed = normalized.windows.some((window) => window.state === 'observed');
+        const models = new Map<string, Set<string>>();
+        if (modelList?.code === 0) {
+          for (const line of modelList.stdout.split(/\r?\n/)) {
+            const native = /^\s*(?:[-*]\s+)?((?:gemini|claude|gpt)-[a-z0-9.-]+)(?=\s|[:,]|$)/i.exec(
+              line,
+            )?.[1];
+            if (!native) continue;
+            const effort = /-(low|medium|high|xhigh|max)$/.exec(native)?.[1];
+            const model = effort ? native.slice(0, -effort.length - 1) : native;
+            const efforts = models.get(model) ?? new Set<string>();
+            if (effort) efforts.add(effort);
+            models.set(model, efforts);
+          }
+        }
         return {
           connection: {
-            ...unchecked('antigravity', 'agy-headless'),
+            ...unchecked('antigravity', 'agy-acp'),
             version: cliVersion,
             state: normalized.windows.some((window) => window.reason === 'auth_required')
               ? 'sign_in_required'
               : observed
-                ? 'unsupported'
+                ? 'connected'
                 : 'unavailable',
             quota: normalized.windows,
+            models: [...models].map(([id, efforts]) => ({ id, efforts: [...efforts], tier: null })),
             observedAt: new Date().toISOString(),
           },
           authorization: null,
         };
       },
-      run: (request) => scripted('antigravity', resolved, request),
+      run: (request) => executeAcp(resolved, cliVersion, request),
       async close() {},
     };
   },

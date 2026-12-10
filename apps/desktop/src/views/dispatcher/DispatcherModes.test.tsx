@@ -261,13 +261,13 @@ describe('Orquestrador mode', () => {
     setCoreTransport(null);
   });
 
-  it('shows an honest empty plan, a disabled peers strip with real quota orbs, and no send', async () => {
+  it('shows manual delegation controls and quota orbs without sending from the composer', async () => {
     const user = userEvent.setup();
     setup();
     await user.click(modeRadio('Orquestrador'));
-    expect(
-      screen.getByText('O plano e o que o coordenador enxerga chegam na v0.2'),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Especialidade para delegar' })).toHaveValue(
+      'analysis',
+    );
     const peers = screen.getByRole('group', { name: 'Visível ao coordenador' });
     expect(within(peers).getAllByText('Temperatura: sem dado')).toHaveLength(3);
     expect(within(peers).getByTestId('quota-orb-codex')).toBeInTheDocument();

@@ -1,5 +1,7 @@
 import type {
   DispatchOption,
+  DispatchTarget,
+  PersonalSignals,
   ProviderConnection,
   Recommendation,
   RecommendationSchema,
@@ -63,6 +65,7 @@ export function recommend(
   policyVersion: number,
   pricing: PricingRepo,
   connections: ProviderConnection[],
+  signals?: (target: DispatchTarget) => PersonalSignals,
 ): Recommendation {
   const asOf = new Date(context.now ?? Date.now()).toISOString();
   const preview = decideRoute(context, request);
@@ -120,6 +123,7 @@ export function recommend(
       : null;
     return {
       option,
+      ...(signals && option.availability === 'ok' ? { personal: signals(option.target) } : {}),
       capability,
       remainingPct: remaining.length ? Math.min(...remaining) : null,
       quotaResetsAt:
@@ -164,6 +168,13 @@ export function recommend(
     if (xQuota !== yQuota) return yQuota - xQuota;
     const xBenchmark = x.benchmark?.sameEffort ? x.benchmark.percent : -1;
     const yBenchmark = y.benchmark?.sameEffort ? y.benchmark.percent : -1;
+    if (xBenchmark >= 0 === yBenchmark >= 0) {
+      const adjusted =
+        (yBenchmark - xBenchmark) / 100 +
+        (y.personal?.adjustment ?? 0) -
+        (x.personal?.adjustment ?? 0);
+      if (adjusted) return adjusted;
+    }
     if (xBenchmark !== yBenchmark) return yBenchmark - xBenchmark;
     const xEffort = effortOrder.get(x.option.target.effort ?? '');
     const yEffort = effortOrder.get(y.option.target.effort ?? '');

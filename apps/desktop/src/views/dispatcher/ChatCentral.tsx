@@ -5,6 +5,7 @@ import { useT } from '../../i18n';
 import { coreCall, restartCore } from '../../lib/core';
 import { useLayoutStore } from '../../store/layout';
 import { useUiStore } from '../../store/ui';
+import { DraftInbox } from '../runs/DraftInbox';
 import { AnswerCard } from './AnswerCard';
 import { Composer } from './Composer';
 import { OrchestratorPanel } from './OrchestratorPanel';
@@ -217,7 +218,18 @@ export function ChatCentral() {
       ) : (
         <>
           {mode === 'zero' && <QuickChips disabled={isSubmitting} onSelect={handleChipSelect} />}
-          {mode === 'orchestrator' && <OrchestratorPanel />}
+          <DraftInbox
+            key={`draft-inbox:${activeProjectId}`}
+            projectId={activeProjectId}
+            onUse={(body) => {
+              if (useUiStore.getState().activeProjectId === activeProjectId) {
+                setInput((current) => (current ? `${current}\n\n${body}` : body));
+              }
+            }}
+          />
+          {mode === 'orchestrator' && (
+            <OrchestratorPanel projectId={activeProjectId} objective={input} />
+          )}
 
           <div
             className={`flex-1 space-y-4 overflow-y-auto pr-1 ${compact ? 'min-h-8' : 'min-h-12'}`}

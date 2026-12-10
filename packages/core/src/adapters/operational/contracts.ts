@@ -1,6 +1,7 @@
 import type { DispatchTarget, ProviderConnection, ProviderId, RuntimeId } from '@hs/protocol';
 import type { ContextEvidence, ProviderIdentity } from '../../billing/provider-context.js';
 import type { JsonlPeerLike } from '../../proc/jsonl-peer.js';
+import type { NormalizedTokenDelta } from '../../telemetry/shared.js';
 
 export type TurnEvent =
   | { type: 'progress'; item: string }
@@ -13,12 +14,16 @@ export interface TurnResult {
   text: string | null;
   /** Ambiguous effects require reconciliation before using a checkpoint. */
   effectsUnknown: boolean;
+  effectiveTarget?: DispatchTarget;
+  usage?: NormalizedTokenDelta[];
 }
 
 export interface TurnRequest {
   worktree: string;
   target: DispatchTarget;
   prompt: string;
+  resumeSession?: string;
+  access?: 'read_only' | 'isolated_write';
   signal: AbortSignal;
   beforeSend: () => Promise<void>;
   onEvent: (event: TurnEvent) => void;
@@ -40,6 +45,7 @@ export interface OperationalAdapter {
   provider: ProviderId;
   runtime: RuntimeId;
   supportsReadOnlyAdmission(version: string): boolean;
+  supportsWriteAdmission?(version: string): boolean;
   open(cwd: string): Promise<ProviderTransport>;
 }
 

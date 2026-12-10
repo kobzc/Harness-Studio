@@ -20,9 +20,11 @@ const supportedFlags = new Set([
   '--fixture-runs',
   '--operations',
   '--intelligence',
+  '--planned',
 ]);
 const operationsEnabled = flags.includes('--operations');
 const intelligenceEnabled = flags.includes('--intelligence');
+const plannedEnabled = flags.includes('--planned');
 const nativePicker = flags.includes('--native') || flags.includes('--native-picker');
 const fixtureRunsEnabled = flags.includes('--fixture-runs');
 const nativeVerify =
@@ -36,7 +38,7 @@ if (
   flags.some((flag) => !supportedFlags.has(flag))
 ) {
   throw Error(
-    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify] [--matrix] [--radar] [--fixture-runs] [--operations] [--intelligence]',
+    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify] [--matrix] [--radar] [--fixture-runs] [--operations] [--intelligence] [--planned]',
   );
 }
 const app = resolve(appArg);
@@ -1097,6 +1099,81 @@ try {
       'Reviewed an isolated commit and confirmed its local review ref without touching the original checkout',
     );
   }
+  if (plannedEnabled) {
+    await assert.rejects(
+      desktopRpc('providers.login', { provider: 'codex', nativeApproved: true }),
+    );
+    await assert.rejects(
+      desktopRpc('operations.autoGrant', {
+        ...taskRunParams,
+        runId: randomUUID(),
+        target: {
+          provider: 'codex',
+          model: 'gpt-6.1-terra',
+          effort: 'low',
+          serviceTier: 'standard',
+        },
+        mode: 'native',
+        nativeApproved: true,
+        approvalDigest: '0'.repeat(64),
+      }),
+    );
+    assert.equal(await desktopRpc('providers.loginStatus', { provider: 'codex' }), 'idle');
+    const first = await desktopRpc('catalog.status', {});
+    assert.equal(first.automatic, false);
+    const optIn = await desktopRpc('catalog.preference', { automatic: true });
+    assert.equal(optIn.automatic, true);
+    const catalog = await desktopRpc('catalog.refresh', taskRunParams);
+    assert.deepEqual(catalog.snapshots, []);
+    await desktopRpc('catalog.preference', { automatic: false });
+    const captured = await desktopRpc('drafts.import', {
+      ...taskRunParams,
+      text: 'APP_SECRET=fixture-value\nConfirmar o contexto.',
+    });
+    assert.ok(captured.body.includes('APP_SECRET=[REDACTED]'));
+    assert.ok(
+      (await desktopRpc('drafts.inbox', taskRunParams)).some((row) => row.id === captured.id),
+    );
+    await desktopRpc('drafts.use', { ...taskRunParams, id: captured.id });
+    assert.ok(
+      (await desktopRpc('drafts.inbox', taskRunParams)).every((row) => row.id !== captured.id),
+    );
+    checks.push(
+      'Native login and automatic continuation rejected forged consent and catalog preferences used isolated data',
+    );
+    await press('\uE009', 'k');
+    await clickText('Prompt Lab', '[role=option]');
+    await command(`/element/${await findElement('input[maxlength="100"]')}/value`, 'POST', {
+      text: 'Pré-voo de QA',
+    });
+    await command(`/element/${await findElement('textarea[maxlength="10000"]')}/value`, 'POST', {
+      text: 'Verificar o estado atual e omitir qa@example.invalid.',
+    });
+    await button('Verificar pré-voo');
+    await eventually('redacted preflight in Prompt Lab', () =>
+      execute(
+        'return [...document.querySelectorAll("pre")].some(el => el.innerText.includes("[REDACTED]"));',
+      ),
+    );
+    await button('Salvar');
+    await eventually('saved prompt is scoped to the project', async () =>
+      (await desktopRpc('promptLab.list', taskRunParams)).some(
+        (entry) => entry.title === 'Pré-voo de QA' && !entry.body.includes('qa@example.invalid'),
+      ),
+    );
+    await screenshot('prompt-lab');
+    await press('\uE009', 'k');
+    await clickText('Abrir Tarefas e relatórios', '[role=option]');
+    await eventually('active task preserved after Prompt Lab', () =>
+      execute(
+        'return document.querySelector("[data-testid=task-detail]")?.innerText.includes(arguments[0]);',
+        taskTitle,
+      ),
+    );
+    checks.push(
+      'Prompt Lab sanitized, previewed and saved a project-scoped prompt using the desktop tab',
+    );
+  }
   await button('Gerar relatório');
   await eventually('rendered report belongs to the new task', () =>
     execute(
@@ -1551,6 +1628,7 @@ try {
     fixtureFlow,
     operationsEnabled,
     intelligenceEnabled,
+    plannedEnabled,
     providerReadsDisabled: true,
   };
   await writeFile(join(evidence, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);

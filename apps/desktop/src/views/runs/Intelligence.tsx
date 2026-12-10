@@ -92,7 +92,7 @@ export function ModelRecommendations({
         )}
         <ul className="max-h-72 divide-y divide-line overflow-y-auto">
           {query.data?.candidates.map(
-            ({ option, capability, remainingPct, quotaResetsAt, benchmark, apiCost }) => (
+            ({ option, capability, remainingPct, quotaResetsAt, benchmark, apiCost, personal }) => (
               <li className="space-y-1 py-2" key={JSON.stringify(option.target)}>
                 <div className="flex flex-wrap justify-between gap-1">
                   <strong>
@@ -137,6 +137,18 @@ export function ModelRecommendations({
                       : t('intel.noPrice')}
                   </p>
                 )}
+                {personal && personal.positive + personal.negative > 0 && (
+                  <p className="text-muted">
+                    {t('next.signal', {
+                      positive: personal.positive,
+                      negative: personal.negative,
+                      adjustment: fmt.percent(personal.adjustment, {
+                        maximumFractionDigits: 1,
+                        signDisplay: 'always',
+                      }),
+                    })}
+                  </p>
+                )}
               </li>
             ),
           )}
@@ -171,6 +183,19 @@ export function QuotaContinuation({ run }: { run: OperationalAttempt }) {
       openRunInDock(next);
     },
   });
+  const schedule = useMutation({
+    mutationFn: (target: DispatchTarget) =>
+      coreCall('operations.autoGrant', {
+        ...params,
+        target,
+        mode: target.provider === run.provider ? 'native' : 'transfer',
+      }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: runKey(projectId) }),
+  });
+  const revoke = useMutation({
+    mutationFn: () => coreCall('operations.autoRevoke', params),
+    onSuccess: () => void client.invalidateQueries({ queryKey: runKey(projectId) }),
+  });
   if (!run.queue || run.continuedByRunId) return null;
   return (
     <details
@@ -181,6 +206,16 @@ export function QuotaContinuation({ run }: { run: OperationalAttempt }) {
       {plan.data && (
         <div className="mt-2 space-y-2">
           <p role="status">{t(`intel.continuation.${plan.data.state}`)}</p>
+          {run.queue.auto === 'granted' && (
+            <button
+              className={runButton}
+              type="button"
+              disabled={revoke.isPending}
+              onClick={() => revoke.mutate()}
+            >
+              {t('next.revokeAuto')}
+            </button>
+          )}
           <p className="text-muted">
             {t('intel.contextSize', { count: plan.data.contextCharacters })}
           </p>
@@ -217,6 +252,19 @@ export function QuotaContinuation({ run }: { run: OperationalAttempt }) {
                       {t('ops.prepare')}
                     </button>
                   )}
+                {run.queue?.auto !== 'granted' &&
+                  run.queue?.auto !== 'consumed' &&
+                  option.target.serviceTier === 'standard' &&
+                  ['target_verified', 'quota_exhausted', 'quota_floor'].includes(option.reason) && (
+                    <button
+                      className={runButton}
+                      type="button"
+                      disabled={schedule.isPending}
+                      onClick={() => schedule.mutate(option.target)}
+                    >
+                      {t('next.authorizeAuto')}
+                    </button>
+                  )}
               </li>
             ))}
           </ul>
@@ -234,9 +282,13 @@ export function QuotaContinuation({ run }: { run: OperationalAttempt }) {
           )}
         </div>
       )}
-      {(plan.error || prepare.error || confirm.error) && (
+      {(plan.error || prepare.error || confirm.error || schedule.error || revoke.error) && (
         <p role="alert" className="text-crit">
-          {coreErrorInfo(plan.error ?? prepare.error ?? confirm.error).message}
+          {
+            coreErrorInfo(
+              plan.error ?? prepare.error ?? confirm.error ?? schedule.error ?? revoke.error,
+            ).message
+          }
         </p>
       )}
     </details>

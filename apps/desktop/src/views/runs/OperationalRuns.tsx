@@ -1,12 +1,13 @@
-import type { DispatchTarget, OperationalAttempt } from '@hs/protocol';
+import type { DispatchTarget, OperationalAttempt, RoutingRole } from '@hs/protocol';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall, coreErrorInfo } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
-import { ContextResources } from './ContextResources';
+import { ContextResources, IsolatedDraft } from './ContextResources';
 import { QuotaContinuation } from './Intelligence';
+import { DeliveryRating } from './NextControls';
 import { openRunInDock, runKey } from './queries';
 import { runButton } from './RunDetails';
 
@@ -23,15 +24,20 @@ export function OperationalLaunch({
   projectId,
   target,
   prompt,
+  role = 'implementation',
 }: {
   projectId: string;
   target: DispatchTarget | null;
   prompt: string;
+  role?: RoutingRole;
 }) {
   const { t } = useT();
   const id = useId();
   const [open, setOpen] = useState(false);
   const [taskId, setTaskId] = useState('');
+  const [access, setAccess] = useState<'read_only' | 'isolated_write'>('read_only');
+  const [native, setNative] = useState(false);
+  const [preparedPrompt, setPreparedPrompt] = useState('');
   const ready = useUiStore((s) => s.coreStatus.state === 'ready');
   const client = useQueryClient();
   const tasks = useQuery({
@@ -40,10 +46,11 @@ export function OperationalLaunch({
     queryFn: () => coreCall('tasks.list', { projectId }),
   });
   const latest = useOperations(projectId, taskId, open && taskId !== '');
-  const checkpointId = Array.isArray(latest.data)
-    ? (latest.data.find((run) => run.checkpointId && !run.continuedByRunId)?.checkpointId ??
-      undefined)
-    : undefined;
+  const checkpointId =
+    role === 'implementation' && Array.isArray(latest.data)
+      ? (latest.data.find((run) => run.checkpointId && !run.continuedByRunId)?.checkpointId ??
+        undefined)
+      : undefined;
   const prepare = useMutation({
     mutationFn: async () => {
       if (!target?.effort) throw new Error(t('ops.selectTarget'));
@@ -52,6 +59,9 @@ export function OperationalLaunch({
         taskId,
         prompt,
         checkpointId,
+        access,
+        role,
+        resume: checkpointId && native ? 'native' : 'capsule',
         target: { ...target, serviceTier: 'standard' },
       });
     },
@@ -73,7 +83,10 @@ export function OperationalLaunch({
     proposal.target.provider === target?.provider &&
     proposal.target.model === target?.model &&
     proposal.target.effort === target?.effort &&
-    proposal.prompt === prompt.trim() &&
+    preparedPrompt === prompt.trim() &&
+    proposal.access === access &&
+    proposal.role === role &&
+    proposal.resume === (checkpointId && native ? 'native' : 'capsule') &&
     (proposal.checkpointId ?? undefined) === checkpointId;
   const error = prepare.error ?? confirm.error;
 
@@ -102,6 +115,28 @@ export function OperationalLaunch({
               </option>
             ))}
         </select>
+        {role === 'implementation' && (
+          <label className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              checked={access === 'isolated_write'}
+              onChange={(event) =>
+                setAccess(event.currentTarget.checked ? 'isolated_write' : 'read_only')
+              }
+            />
+            {t('next.isolatedWrite')}
+          </label>
+        )}
+        {checkpointId && (
+          <label className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              checked={native}
+              onChange={(event) => setNative(event.currentTarget.checked)}
+            />
+            {t('next.nativeResume')}
+          </label>
+        )}
         <button
           type="button"
           className={runButton}
@@ -115,6 +150,7 @@ export function OperationalLaunch({
           }
           onClick={() => {
             confirm.reset();
+            setPreparedPrompt(prompt.trim());
             prepare.mutate();
           }}
         >
@@ -210,6 +246,10 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
         </p>
       )}
       <QuotaContinuation run={row} />
+      <DeliveryRating key={row.id} run={row} />
+      {row.access === 'isolated_write' && row.status === 'done' && (
+        <IsolatedDraft projectId={projectId} taskId={row.taskId} runId={row.id} />
+      )}
       <ContextResources projectId={projectId} taskId={row.taskId} sessionId={row.sessionId} />
       {(row.status === 'running' || row.status === 'starting') && (
         <button

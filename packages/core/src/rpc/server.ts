@@ -263,6 +263,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   const registry =
     options.registry ??
     createCoreMethodRegistry({
+      supervised: options.supervision !== undefined,
       repos,
       projects,
       tasks,

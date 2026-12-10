@@ -4,6 +4,7 @@ import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
+import { ProviderLogin } from './ProviderLogin';
 import { runButton } from './RunDetails';
 
 const onboarding = {
@@ -28,6 +29,7 @@ export function ProviderConnections({ compact = false }: { compact?: boolean }) 
       void client.invalidateQueries({ queryKey: ['provider-connections'] });
       void client.invalidateQueries({ queryKey: ['dispatch'] });
       void client.invalidateQueries({ queryKey: ['recommendation'] });
+      void client.invalidateQueries({ queryKey: ['catalog-status'] });
     },
   });
   const connections = Array.isArray(query.data) ? query.data : [];
@@ -78,6 +80,11 @@ export function ProviderConnections({ compact = false }: { compact?: boolean }) 
               {!compact && row?.state === 'not_installed' && (
                 <p className="text-muted">{t('intel.installCli')}</p>
               )}
+              {!compact &&
+                provider !== 'antigravity' &&
+                (row?.state === 'sign_in_required' || row?.state === 'connected') && (
+                  <ProviderLogin provider={provider} ready={ready} />
+                )}
               {!!row?.models.length && !compact && (
                 <details>
                   <summary className="cursor-pointer text-fg">{t('ops.models')}</summary>

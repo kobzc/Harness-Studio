@@ -41,7 +41,7 @@ describe('SettingsView', () => {
 
     const future = screen.getByRole('heading', { name: 'Futuro' }).closest('section');
     const items = within(future as HTMLElement).getAllByRole('listitem');
-    expect(items).toHaveLength(3);
+    expect(items).toHaveLength(2);
     for (const item of items) {
       expect(item).toHaveAttribute('aria-disabled', 'true');
     }
@@ -51,7 +51,7 @@ describe('SettingsView', () => {
     ).toBeInTheDocument();
     expect(within(items[1] as HTMLElement).getByText(/Sessões reais/)).toBeInTheDocument();
     expect(
-      within(items[2] as HTMLElement).getByText('Indisponível nesta fase · v0.2'),
+      within(items[1] as HTMLElement).getByText('Indisponível nesta fase · v0.2'),
     ).toBeInTheDocument();
   });
 

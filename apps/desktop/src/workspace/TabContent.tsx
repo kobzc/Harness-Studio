@@ -3,6 +3,7 @@ import { useT } from '../i18n';
 import type { TabRef } from '../store/layout';
 import { InsightsView } from '../views/insights';
 import { RoutingView } from '../views/routing';
+import { PromptLab } from '../views/runs/PromptLab';
 import { SettingsView } from '../views/settings';
 import { TasksView } from '../views/tasks';
 
@@ -24,6 +25,8 @@ export function TabContent({ tab, active }: { tab: TabRef; active: boolean }) {
       return <TasksView />;
     case 'insights':
       return <InsightsView />;
+    case 'prompt-lab':
+      return <PromptLab />;
     case 'settings':
       return <SettingsView />;
     case 'file':

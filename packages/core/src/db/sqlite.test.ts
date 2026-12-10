@@ -12,6 +12,7 @@ import {
   MIGRATION_005_SQL,
   MIGRATION_006_SQL,
   MIGRATION_007_SQL,
+  MIGRATION_008_SQL,
   migrate,
 } from './migrate.js';
 import { type DatabaseHandle, openDatabase } from './sqlite.js';
@@ -60,14 +61,14 @@ describe('sqlite + migrations (D.2)', () => {
     expect(getSchemaVersion(handle)).toBe(0);
 
     const first = migrate(handle);
-    expect(first).toEqual({ currentVersion: 7, appliedVersions: [1, 2, 3, 4, 5, 6, 7] });
-    expect(getSchemaVersion(handle)).toBe(7);
+    expect(first).toEqual({ currentVersion: 8, appliedVersions: [1, 2, 3, 4, 5, 6, 7, 8] });
+    expect(getSchemaVersion(handle)).toBe(8);
 
     // Reopen existing DB at accented/spaced path and verify state persisted
     handle.close();
     const reopened = trackDb(openDatabase(dbPath));
     expect(reopened.journalMode()).toBe('wal');
-    expect(getSchemaVersion(reopened)).toBe(7);
+    expect(getSchemaVersion(reopened)).toBe(8);
   });
 
   test('migration is idempotent and keeps 001_init.sql parity with embedded SQL', () => {
@@ -102,19 +103,26 @@ describe('sqlite + migrations (D.2)', () => {
       readFileSync(new URL('./migrations/007_project_context.sql', import.meta.url), 'utf8').trim(),
     );
 
+    expect(MIGRATION_008_SQL.trim()).toBe(
+      readFileSync(
+        new URL('./migrations/008_governed_automation.sql', import.meta.url),
+        'utf8',
+      ).trim(),
+    );
+
     const root = createTempDir();
     const handle = trackDb(openDatabase(join(root, 'idempotent.db')));
 
     const first = migrate(handle);
-    expect(first).toEqual({ currentVersion: 7, appliedVersions: [1, 2, 3, 4, 5, 6, 7] });
+    expect(first).toEqual({ currentVersion: 8, appliedVersions: [1, 2, 3, 4, 5, 6, 7, 8] });
 
     const beforeRows = handle.db
       .prepare('SELECT version, applied_at FROM schema_migrations ORDER BY version ASC')
       .all() as Array<{ version: number; applied_at: string }>;
-    expect(beforeRows).toHaveLength(7);
+    expect(beforeRows).toHaveLength(8);
 
     const second = migrate(handle);
-    expect(second).toEqual({ currentVersion: 7, appliedVersions: [] });
+    expect(second).toEqual({ currentVersion: 8, appliedVersions: [] });
 
     const afterRows = handle.db
       .prepare('SELECT version, applied_at FROM schema_migrations ORDER BY version ASC')
@@ -131,6 +139,8 @@ describe('sqlite + migrations (D.2)', () => {
     expect(tableNames).toEqual([
       'attestations',
       'capabilities',
+      'contextual_attestations',
+      'continuation_consent',
       'drafts',
       'events',
       'fixture_runs',
@@ -141,9 +151,12 @@ describe('sqlite + migrations (D.2)', () => {
       'project_context',
       'project_retention',
       'projects',
+      'prompt_lab_entries',
+      'provider_catalog_snapshots',
       'provider_context_keys',
       'provider_contexts',
       'quota_snapshots',
+      'recommendation_feedback',
       'routing_policies',
       'runs',
       'schema_migrations',
@@ -476,7 +489,7 @@ describe('sqlite + migrations (D.2)', () => {
       ]),
     ).toThrow();
 
-    expect(getSchemaVersion(handle)).toBe(7);
+    expect(getSchemaVersion(handle)).toBe(8);
     const tmpTable = handle.db
       .prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tmp_should_rollback'",
@@ -510,8 +523,8 @@ describe('sqlite + migrations (D.2)', () => {
       )
       .run();
 
-    expect(migrate(handle)).toEqual({ currentVersion: 7, appliedVersions: [2, 3, 4, 5, 6, 7] });
-    expect(migrate(handle)).toEqual({ currentVersion: 7, appliedVersions: [] });
+    expect(migrate(handle)).toEqual({ currentVersion: 8, appliedVersions: [2, 3, 4, 5, 6, 7, 8] });
+    expect(migrate(handle)).toEqual({ currentVersion: 8, appliedVersions: [] });
 
     const row = handle.db
       .prepare("SELECT id, last_opened_at FROM projects WHERE id = 'p1'")

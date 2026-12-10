@@ -3,6 +3,7 @@ import {
   type OperationalAttempt,
   OperationalCapsuleSchema,
   type ProviderId,
+  type RoutingRole,
   type RuntimeId,
 } from '@hs/protocol';
 import { ulid } from 'ulid';
@@ -10,12 +11,16 @@ import type { TurnEvent } from '../adapters/operational/contracts.js';
 import type { ReadOnlyAdmission } from '../billing/provider-context.js';
 import type { Repositories } from '../db/repos/index.js';
 import type { DatabaseHandle } from '../db/sqlite.js';
+import type { NormalizedTokenDelta } from '../telemetry/shared.js';
 
-const query = `SELECT a.*, r.provider, r.runtime_id, r.model_ref_json, r.started_at, r.ended_at, r.status,
+const query = `SELECT a.*, r.provider, r.runtime_id, r.model_ref_json, r.started_at, r.ended_at, r.status, r.permission_profile,
   successor.run_id AS continued_by,
-  q.state AS queue_state, q.next_check_at, q.expires_at
+  q.state AS queue_state, q.next_check_at, q.expires_at, q.observed_eligible,
+  c.state AS consent_state, s.effective_model, s.role
   FROM operational_attempts a JOIN runs r ON r.id = a.run_id
+  JOIN sessions s ON s.id = a.session_id
   LEFT JOIN operational_queue q ON q.run_id = a.run_id
+  LEFT JOIN continuation_consent c ON c.run_id = a.run_id
   LEFT JOIN operational_attempts successor ON successor.continues_checkpoint_id = a.checkpoint_id`;
 type DbRow = import('../db/repos/shared.js').DbRow;
 function project(row: DbRow): OperationalAttempt {
@@ -27,6 +32,9 @@ function project(row: DbRow): OperationalAttempt {
     provider: row.provider as ProviderId,
     runtime: row.runtime_id as RuntimeId,
     model: (JSON.parse(String(row.model_ref_json)) as DispatchTarget).model,
+    role: row.role as RoutingRole,
+    effectiveModel: row.effective_model as string | null,
+    access: row.permission_profile === 'workspace-write' ? 'isolated_write' : 'read_only',
     worktree: row.worktree as string | null,
     baseSha: String(row.base_sha),
     headSha: row.head_sha as string | null,
@@ -49,6 +57,8 @@ function project(row: DbRow): OperationalAttempt {
             state: row.queue_state as NonNullable<OperationalAttempt['queue']>['state'],
             nextCheckAt: String(row.next_check_at),
             expiresAt: String(row.expires_at),
+            auto: row.consent_state as NonNullable<OperationalAttempt['queue']>['auto'],
+            eligibleObserved: row.observed_eligible === 1,
           },
   };
 }
@@ -92,6 +102,13 @@ export class OperationalStore {
     return row ? project(row) : null;
   }
 
+  target(runId: string): DispatchTarget | null {
+    const row = this.db.db.prepare('SELECT model_ref_json FROM runs WHERE id = ?').get(runId);
+    return typeof row?.model_ref_json === 'string'
+      ? (JSON.parse(row.model_ref_json) as DispatchTarget)
+      : null;
+  }
+
   insert(input: {
     id: string;
     projectId: string;
@@ -103,6 +120,8 @@ export class OperationalStore {
     worktree: string;
     policyVersion: number;
     source: OperationalAttempt | null;
+    binding?: ReadOnlyAdmission;
+    role?: RoutingRole;
   }) {
     const {
       id,
@@ -115,19 +134,23 @@ export class OperationalStore {
       worktree,
       policyVersion,
       source,
+      binding,
+      role = 'implementation',
     } = input;
     this.db.db
       .prepare(`INSERT INTO runs (id, project_id, task_id, purpose, provider, runtime_id, cli_version,
       model_ref_json, permission_profile, worktree_path, policy_version, status, started_at)
-      VALUES (?, ?, ?, 'dispatch', ?, ?, ?, ?, 'read-only', ?, ?, 'starting', ?)`)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'starting', ?)`)
       .run(
         id,
         projectId,
         taskId,
+        role === 'implementation' ? 'dispatch' : role === 'review' ? 'review' : 'orchestrator',
         target.provider,
         runtime,
         version,
         JSON.stringify(target),
+        binding?.action === 'isolated_write_session' ? 'workspace-write' : 'read-only',
         worktree,
         policyVersion,
         new Date().toISOString(),
@@ -138,17 +161,58 @@ export class OperationalStore {
       provider: target.provider,
       requestedModel: target.model,
       effort: target.effort,
-      role: 'implementation',
+      role,
       worktree,
       parentSessionId: source?.sessionId,
     });
     this.db.db
       .prepare(`INSERT INTO operational_attempts (run_id, project_id, task_id, session_id, worktree,
-      base_sha, continues_checkpoint_id) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, projectId, taskId, session.id, worktree, baseSha, null);
+      base_sha, continues_checkpoint_id, account_ref, workspace_ref, context_generation)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(
+        id,
+        projectId,
+        taskId,
+        session.id,
+        worktree,
+        baseSha,
+        null,
+        binding?.accountRef ?? null,
+        binding?.workspaceRef ?? null,
+        binding?.generation ?? null,
+      );
     this.transition(projectId, session.id, 'queued', 0, 'starting');
-    this.repos.tasks.updateStatus({ taskId, toStatus: 'running', actor: 'user', evidenceRef: id });
+    if (role === 'implementation')
+      this.repos.tasks.updateStatus({
+        taskId,
+        toStatus: 'running',
+        actor: 'user',
+        evidenceRef: id,
+      });
     return session.id;
+  }
+
+  nativeResume(
+    source: OperationalAttempt,
+    binding: ReadOnlyAdmission,
+    runtime: RuntimeId,
+  ): string | undefined {
+    const row = this.db.db
+      .prepare(`SELECT r.native_session_ref FROM runs r JOIN operational_attempts a ON a.run_id = r.id
+      WHERE r.id = ? AND a.project_id = ? AND r.provider = ? AND r.runtime_id = ?
+      AND a.account_ref = ? AND a.workspace_ref = ? AND r.model_ref_json = ?
+      AND r.permission_profile = ? AND r.status IN ('interrupted', 'waiting_quota')`)
+      .get(
+        source.id,
+        binding.projectId,
+        binding.target.provider,
+        runtime,
+        binding.accountRef,
+        binding.workspaceRef,
+        JSON.stringify(binding.target),
+        binding.action === 'isolated_write_session' ? 'workspace-write' : 'read-only',
+      );
+    return typeof row?.native_session_ref === 'string' ? row.native_session_ref : undefined;
   }
 
   private transition(
@@ -212,6 +276,8 @@ export class OperationalStore {
       sessionRef: string | null;
       error: string | null;
       checkpoint: boolean;
+      effectiveTarget?: DispatchTarget;
+      usage?: NormalizedTokenDelta[];
     },
   ) {
     const current = this.get(attempt.projectId, attempt.id);
@@ -229,6 +295,10 @@ export class OperationalStore {
       current.status === 'starting' ? 1 : 2,
       terminal,
     );
+    if (result.status === 'done' && result.effectiveTarget)
+      this.db.db
+        .prepare('UPDATE sessions SET effective_model = ?, effort = ? WHERE id = ?')
+        .run(result.effectiveTarget.model, result.effectiveTarget.effort, current.sessionId);
     const checkpointId = result.checkpoint ? ulid() : null;
     this.db.db
       .prepare(`UPDATE operational_attempts SET head_sha = ?, tree_state_hash = ?, result = coalesce(?, result),
@@ -244,6 +314,37 @@ export class OperationalStore {
     this.db.db
       .prepare('UPDATE runs SET status = ?, native_session_ref = ?, ended_at = ? WHERE id = ?')
       .run(result.status, result.sessionRef, new Date().toISOString(), current.id);
+    for (const delta of result.usage ?? []) {
+      if (
+        delta.verified &&
+        delta.provider === current.provider &&
+        delta.sessionId === result.sessionRef
+      ) {
+        // Sensitive stream text stays outside the session ledger.
+        const {
+          input,
+          cacheRead,
+          cacheWrite,
+          output,
+          reasoning,
+          model,
+          arithmetic,
+          isSubagent,
+          sourceEvent,
+        } = delta;
+        this.append(current, 'usage.turn', {
+          input,
+          cacheRead,
+          cacheWrite,
+          output,
+          reasoning,
+          model,
+          arithmetic,
+          isSubagent,
+          sourceEvent,
+        });
+      }
+    }
     const event = this.append(current, 'operation.finished', {
       status: result.status,
       checkpointId,
@@ -272,12 +373,13 @@ export class OperationalStore {
         .prepare('UPDATE operational_attempts SET capsule_json = ? WHERE run_id = ?')
         .run(JSON.stringify(capsule), current.id);
     }
-    this.repos.tasks.updateStatus({
-      taskId: current.taskId,
-      actor: 'core',
-      evidenceRef: event.eventId,
-      toStatus: result.status === 'done' ? 'done_unverified' : result.status,
-    });
+    if (current.role === 'implementation')
+      this.repos.tasks.updateStatus({
+        taskId: current.taskId,
+        actor: 'core',
+        evidenceRef: event.eventId,
+        toStatus: result.status === 'done' ? 'done_unverified' : result.status,
+      });
     return event;
   }
 

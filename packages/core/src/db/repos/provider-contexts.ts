@@ -82,7 +82,11 @@ export class ProviderContextsRepo {
               .update(JSON.stringify([provider, kind, value]))
               .digest('hex');
       const accountRef = ref('account', observation.nativeAccountId);
-      const workspaceRef = ref('workspace', observation.nativeWorkspaceId);
+      // A personal scope is usable only if the native adapter explicitly identifies it.
+      const workspaceRef =
+        observation.accountKind === 'personal' && observation.nativeWorkspaceId === null
+          ? ref('personal-scope', observation.nativeAccountId)
+          : ref('workspace', observation.nativeWorkspaceId);
       const observedAt = this.now();
       const same =
         current !== null &&
@@ -123,13 +127,59 @@ export class ProviderContextsRepo {
   current(provider: ProviderId): ProviderContext | null {
     if (this.pending.has(provider)) return null;
     const latest = this.latest(provider);
-    return latest &&
-      latest.expiresAt > this.now() &&
-      latest.revision === this.verifiedHere.get(provider) &&
-      latest.accountRef &&
-      latest.workspaceRef
-      ? latest
-      : null;
+    if (
+      !(
+        latest &&
+        latest.expiresAt > this.now() &&
+        latest.revision === this.verifiedHere.get(provider) &&
+        latest.accountRef &&
+        latest.workspaceRef
+      )
+    )
+      return null;
+    const rows = this.handle.db
+      .prepare(`SELECT a.project_id, p.root_path, a.name, a.value, a.attested_at
+      FROM contextual_attestations a JOIN projects p ON p.id = a.project_id
+      WHERE a.provider = ? AND a.generation = ? AND a.account_ref = ? AND a.workspace_ref = ?`)
+      .all(provider, latest.generation, latest.accountRef, latest.workspaceRef);
+    const overlays = rows.flatMap((row) =>
+      (['read_only_session', 'isolated_write_session'] as const).map((action) => ({
+        projectId: String(row.project_id),
+        projectRoot: String(row.root_path),
+        action,
+        name: String(row.name),
+        value: row.value === 1,
+        attestedAt: String(row.attested_at),
+      })),
+    );
+    return {
+      ...latest,
+      evidence: {
+        ...latest.evidence,
+        attestations: [...latest.evidence.attestations, ...overlays],
+      },
+    };
+  }
+
+  attest(projectId: string, provider: ProviderId, name: string, value: boolean): boolean {
+    const current = this.current(provider);
+    if (!current?.accountRef || !current.workspaceRef || current.mode !== 'subscription')
+      return false;
+    this.handle.db
+      .prepare(`INSERT INTO contextual_attestations VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(project_id, provider, generation, name) DO UPDATE SET
+      value = excluded.value, attested_at = excluded.attested_at`)
+      .run(
+        projectId,
+        provider,
+        current.generation,
+        current.accountRef,
+        current.workspaceRef,
+        name,
+        Number(value),
+        new Date(this.now()).toISOString(),
+      );
+    return true;
   }
 
   revokeAttestation(provider: ProviderId, name: string): void {

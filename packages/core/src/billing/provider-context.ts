@@ -25,8 +25,11 @@ export const ProviderIdentitySchema = z.strictObject({
   planRaw: z.string().nullable(),
   plan: PlanIdSchema,
   source: z.string().min(1),
+  accountKind: z.enum(['personal', 'workspace']).optional(),
 });
 export type ProviderIdentity = z.infer<typeof ProviderIdentitySchema>;
+export const AdmissionActionSchema = z.enum(['read_only_session', 'isolated_write_session']);
+export type AdmissionAction = z.infer<typeof AdmissionActionSchema>;
 
 export const ContextEvidenceSchema = z.strictObject({
   capabilities: z.array(
@@ -34,7 +37,7 @@ export const ContextEvidenceSchema = z.strictObject({
       ...EvidenceStamp,
       target: ExecutionTarget,
       effectiveTarget: ExecutionTarget,
-      action: z.literal('read_only_session'),
+      action: AdmissionActionSchema,
     }),
   ),
   coverage: z.array(
@@ -43,7 +46,7 @@ export const ContextEvidenceSchema = z.strictObject({
       projectId: z.string().min(1),
       projectRoot: z.string().min(1),
       target: ExecutionTarget,
-      action: z.literal('read_only_session'),
+      action: AdmissionActionSchema,
       verdict: z.enum(['included', 'excluded', 'unknown']),
       quotaWindows: z
         .array(z.strictObject({ bucket: z.string().min(1), window: z.string().min(1) }))
@@ -55,7 +58,7 @@ export const ContextEvidenceSchema = z.strictObject({
     z.strictObject({
       projectId: z.string().min(1),
       projectRoot: z.string().min(1),
-      action: z.literal('read_only_session'),
+      action: AdmissionActionSchema,
       name: z.string().min(1),
       value: z.boolean(),
       attestedAt: z.iso.datetime(),
@@ -115,6 +118,7 @@ export interface ReadOnlyAdmission {
   generation: number;
   revision: string;
   target: DispatchTarget;
+  action?: AdmissionAction;
 }
 
 const sameTarget = (a: DispatchTarget, b: DispatchTarget) =>
@@ -132,6 +136,7 @@ export function evaluateReadOnlyAdmission(
   quotaFloor: number,
   now: number,
   expected?: ReadOnlyAdmission,
+  action: AdmissionAction = 'read_only_session',
 ): Exclude<ContextDecision, { allowed: true }> | { allowed: true; binding: ReadOnlyAdmission } {
   if (!context?.accountRef || !context.workspaceRef) {
     return { allowed: false, reason: 'coverage_unverified' };
@@ -144,6 +149,7 @@ export function evaluateReadOnlyAdmission(
     generation: context.generation,
     revision: context.revision,
     target: { ...target },
+    ...(action === 'isolated_write_session' ? { action } : {}),
   };
   if (
     expected &&
@@ -153,10 +159,11 @@ export function evaluateReadOnlyAdmission(
       expected.workspaceRef !== binding.workspaceRef ||
       expected.generation !== binding.generation ||
       expected.revision !== binding.revision ||
+      (expected.action ?? 'read_only_session') !== action ||
       !sameTarget(expected.target, target))
   )
     return { allowed: false, reason: 'coverage_unverified' };
-  const decision = authorizeReadOnlyTarget(context, project, target, quotaFloor, now);
+  const decision = authorizeReadOnlyTarget(context, project, target, quotaFloor, now, action);
   return decision.allowed ? { allowed: true, binding } : decision;
 }
 
@@ -170,6 +177,7 @@ export function authorizeReadOnlyTarget(
   target: DispatchTarget,
   quotaFloor: number,
   now: number,
+  action: AdmissionAction = 'read_only_session',
 ): ContextDecision {
   const matchesProject = (proof: { projectId: string; projectRoot: string }) =>
     proof.projectId === project.id && proof.projectRoot === project.rootPath;
@@ -192,14 +200,18 @@ export function authorizeReadOnlyTarget(
   }
   const { evidence } = context;
   const proofs = evidence.capabilities.filter(
-    (proof) => fresh(proof) && sameTarget(proof.target, target),
+    (proof) => proof.action === action && fresh(proof) && sameTarget(proof.target, target),
   );
   if (proofs.length === 0 || proofs.some((proof) => !sameTarget(proof.effectiveTarget, target))) {
     return { allowed: false, reason: 'capability_unverified' };
   }
 
   const coverage = evidence.coverage.filter(
-    (proof) => matchesProject(proof) && fresh(proof) && sameTarget(proof.target, target),
+    (proof) =>
+      proof.action === action &&
+      matchesProject(proof) &&
+      fresh(proof) &&
+      sameTarget(proof.target, target),
   );
   if (coverage.some((proof) => proof.verdict === 'excluded')) {
     return { allowed: false, reason: 'billing_blocked' };
@@ -221,6 +233,7 @@ export function authorizeReadOnlyTarget(
     attestations: evidence.attestations
       .filter(
         (proof) =>
+          proof.action === action &&
           matchesProject(proof) &&
           Date.parse(proof.attestedAt) >= context.generationStartedAt &&
           Date.parse(proof.attestedAt) > (context.revokedAttestations[proof.name] ?? -1) &&

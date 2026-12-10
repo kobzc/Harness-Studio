@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { type DispatchOption, DispatchPreviewSchema, DispatchProjectSchema } from './dispatch.js';
 import { ProviderIdSchema } from './ids.js';
+import type { PersonalSignals } from './next.js';
 import { OperationalRunSchema } from './operational.js';
 
 const key = z.string().min(1).max(80);
@@ -37,6 +38,7 @@ export interface RecommendedTarget {
     setup: string;
   } | null;
   apiCost: { usd: number; sources: string[]; versions: string[] } | null;
+  personal?: PersonalSignals;
 }
 
 export const ContextKindSchema = z.enum(['note', 'decision', 'dependency', 'evidence']);

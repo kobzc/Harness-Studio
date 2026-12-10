@@ -3,6 +3,7 @@ import { DispatchProjectSchema, DispatchTargetSchema } from './dispatch.js';
 import type { ProviderId, RuntimeId } from './ids.js';
 import { ProviderIdSchema } from './ids.js';
 import type { QuotaWindow } from './quota.js';
+import { type RoutingRole, RoutingRoleSchema } from './routing-v2.js';
 
 export const ProviderProbeSchema = z.strictObject({ provider: ProviderIdSchema });
 
@@ -34,6 +35,9 @@ export const OperationalPrepareSchema = DispatchProjectSchema.extend({
   target: DispatchTargetSchema,
   prompt: z.string().trim().min(1).max(10000),
   checkpointId: z.string().min(1).max(80).optional(),
+  access: z.enum(['read_only', 'isolated_write']).optional(),
+  resume: z.enum(['capsule', 'native']).optional(),
+  role: RoutingRoleSchema.optional(),
 });
 export const OperationalConfirmSchema = DispatchProjectSchema.extend({ proposalId: z.uuid() });
 export const OperationalRunSchema = DispatchProjectSchema.extend({
@@ -48,6 +52,9 @@ export interface OperationalProposal {
   taskTitle: string;
   prompt: string;
   checkpointId: string | null;
+  access: 'read_only' | 'isolated_write';
+  resume: 'capsule' | 'native';
+  role: RoutingRole;
   authorization: 'awaiting_native_evidence' | 'requires_confirmation';
   expiresAt: string;
 }
@@ -60,6 +67,9 @@ export interface OperationalAttempt {
   provider: ProviderId;
   runtime: RuntimeId;
   model: string;
+  role?: RoutingRole;
+  effectiveModel?: string | null;
+  access?: 'read_only' | 'isolated_write';
   status:
     | 'starting'
     | 'running'
@@ -81,6 +91,8 @@ export interface OperationalAttempt {
     state: 'waiting' | 'expired_needs_review' | 'continued';
     nextCheckAt: string;
     expiresAt: string;
+    auto?: 'granted' | 'revoked' | 'consumed' | null;
+    eligibleObserved?: boolean;
   } | null;
   startedAt: string;
   endedAt: string | null;

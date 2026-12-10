@@ -1,10 +1,11 @@
 import type { ChatAnswer } from '@hs/protocol';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCoreTransport } from '../../lib/core';
 import { useLayoutStore } from '../../store/layout';
 import { useUiStore } from '../../store/ui';
+import { renderWithQuery } from '../../workspace/test-utils';
 import { ChatCentral } from './ChatCentral';
 
 describe('ChatCentral (Camada 0 zero-quota UI)', () => {
@@ -31,7 +32,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
 
   it('shows empty project notice when no active project is selected', () => {
     useUiStore.getState().setActiveProjectId(null);
-    render(<ChatCentral />);
+    renderWithQuery(<ChatCentral />);
 
     expect(screen.getByText(/Camada 0 · Determinístico · 0 tokens/i)).toBeInTheDocument();
     expect(screen.getByText(/Abra uma pasta de projeto/i)).toBeInTheDocument();
@@ -43,7 +44,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
     useUiStore.getState().setCoreStatus({ state: 'crashed', detail: 'restarts_exhausted' });
     invokeMock.mockResolvedValue(undefined);
     const user = userEvent.setup();
-    render(<ChatCentral />);
+    renderWithQuery(<ChatCentral />);
 
     const panel = screen.getByTestId('chat-core-unavailable');
     expect(panel).toHaveTextContent('O core local do Harness não está em execução');
@@ -57,7 +58,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
 
   it('core starting: shows a neutral starting note instead of the composer', () => {
     useUiStore.getState().setCoreStatus({ state: 'starting' });
-    render(<ChatCentral />);
+    renderWithQuery(<ChatCentral />);
 
     const panel = screen.getByTestId('chat-core-starting');
     expect(panel).toHaveTextContent('O core local está iniciando');
@@ -99,7 +100,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
 
     invokeMock.mockResolvedValueOnce(validatedAnswer);
 
-    render(<ChatCentral />);
+    renderWithQuery(<ChatCentral />);
 
     await user.click(screen.getByRole('button', { name: 'O que foi validado?' }));
 
@@ -173,7 +174,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
 
     invokeMock.mockResolvedValueOnce(unknownAnswer).mockResolvedValueOnce(changesAnswer);
 
-    render(<ChatCentral />);
+    renderWithQuery(<ChatCentral />);
 
     const input = screen.getByPlaceholderText(/Pergunte sobre cotas, mudanças, verificação/i);
     await user.type(input, 'explique física quântica');
@@ -215,7 +216,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
         }),
     );
 
-    render(<ChatCentral />);
+    renderWithQuery(<ChatCentral />);
 
     // Start an in-flight query on proj-chat-1
     await user.click(screen.getByRole('button', { name: 'O que mudou?' }));
@@ -276,7 +277,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
     const user = userEvent.setup();
     invokeMock.mockRejectedValueOnce(new Error('PROJECT_NOT_FOUND: missing workspace'));
 
-    render(<ChatCentral />);
+    renderWithQuery(<ChatCentral />);
 
     await user.click(screen.getByRole('button', { name: 'O que mudou?' }));
 
@@ -294,7 +295,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
       blocks: [{ kind: 'text', data: { text: 'Sin errores' } }],
     } satisfies ChatAnswer);
 
-    render(<ChatCentral />);
+    renderWithQuery(<ChatCentral />);
     const title = screen.getByRole('heading', { level: 1 });
     expect(title).toHaveTextContent('Chat Central');
 

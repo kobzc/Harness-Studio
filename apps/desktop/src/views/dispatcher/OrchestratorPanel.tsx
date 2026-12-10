@@ -1,10 +1,11 @@
-import { PROVIDER_IDS } from '@hs/protocol';
+import { type DispatchTarget, PROVIDER_IDS } from '@hs/protocol';
 import { CircleDashed, Workflow } from 'lucide-react';
+import { useState } from 'react';
 import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { HARNESS_COLOR, QuotaOrb } from '../../indicators/QuotaOrb';
-
-const SESSIONS_VERSION = '0.2';
+import { ModelRecommendations } from '../runs/Intelligence';
+import { OperationalLaunch } from '../runs/OperationalRuns';
 
 /**
  * What the coordinator will see before delegating (ADR-0021 §7). Disabled structure: the chips
@@ -42,8 +43,18 @@ function PeersStrip() {
 }
 
 /** Orchestrator view: the delegation plan area (an honest empty state) plus the peers strip. */
-export function OrchestratorPanel() {
+export function OrchestratorPanel({
+  projectId,
+  objective,
+}: {
+  projectId: string;
+  objective: string;
+}) {
   const { t } = useT();
+  const [role, setRole] = useState<'planning' | 'analysis' | 'research' | 'tests' | 'review'>(
+    'analysis',
+  );
+  const [target, setTarget] = useState<DispatchTarget | null>(null);
   return (
     <section
       aria-label={t('dispatcher.orch.plan')}
@@ -52,12 +63,40 @@ export function OrchestratorPanel() {
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
         <Workflow className="size-4 text-accent" aria-hidden="true" />
         <h2 className="text-sm font-semibold text-fg">{t('dispatcher.orch.plan')}</h2>
-        <span className="ml-auto text-[11px] text-subtle">
-          {t('workspace.unavailable', { version: SESSIONS_VERSION })}
-        </span>
       </div>
       <PeersStrip />
-      <p className="p-6 text-center text-sm text-muted">{t('dispatcher.orch.planEmpty')}</p>
+      <div className="space-y-2 p-3 text-xs">
+        <label className="flex flex-wrap items-center gap-2">
+          {t('next.delegateRole')}
+          <select
+            value={role}
+            className="rounded border border-line bg-ground p-1"
+            onChange={(event) => {
+              setRole(event.currentTarget.value as typeof role);
+              setTarget(null);
+            }}
+          >
+            {(['planning', 'analysis', 'research', 'tests', 'review'] as const).map((item) => (
+              <option key={item} value={item}>
+                {t(`next.delegate.${item}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <ModelRecommendations projectId={projectId} role={role} onSelect={setTarget} />
+        {target && (
+          <p className="text-muted">
+            {formatProviderName(target.provider)} · {target.model} · {target.effort ?? '—'}
+          </p>
+        )}
+        <OperationalLaunch
+          key={role}
+          projectId={projectId}
+          target={target}
+          role={role}
+          prompt={objective}
+        />
+      </div>
     </section>
   );
 }

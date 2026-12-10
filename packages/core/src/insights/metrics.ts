@@ -80,7 +80,7 @@ export function buildSummary(repos: Repositories): InsightsSummary {
     quota,
     spend: needsSessions(),
     savings: needsSessions(),
-    cacheHitRatio: needsSessions(),
+    cacheHitRatio: buildCache(repos).hitRatio,
   };
 }
 
@@ -96,7 +96,24 @@ export function buildRoutingComparison(): InsightsRoutingComparison {
   return { comparison: needsSessions(), savingsBySource: needsSessions() };
 }
 
-export function buildCache(): InsightsCache {
+export function buildCache(repos?: Repositories): InsightsCache {
+  const counters = repos?.productRecords.cacheCounters();
+  if (counters) {
+    const measured = (value: number): MetricState<number> => ({
+      state: 'available',
+      value,
+      source: 'native_turn_usage',
+      at: counters.at,
+    });
+    const input = counters.input + counters.cacheRead + counters.cacheWrite;
+    return {
+      hitRatio: input > 0 ? measured(counters.cacheRead / input) : needsSessions(),
+      cacheReadTokens: measured(counters.cacheRead),
+      cacheWriteTokens: measured(counters.cacheWrite),
+      resumedDispatches: measured(counters.resumed),
+      cacheSavings: needsSessions(),
+    };
+  }
   return {
     hitRatio: needsSessions(),
     cacheReadTokens: needsSessions(),
