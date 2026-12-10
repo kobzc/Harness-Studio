@@ -2,7 +2,19 @@
 
 **Atualizado:** 2026-12-10, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
-## Continuação funcional BYO-CLI
+## Backlog funcional BYO-CLI
+
+O lote está em `45bb01b`. A migração 009 preserva os dados existentes e acrescenta a fila de delegações, versões de preço e a versão fixada por tentativa. O Orquestrador usa um bridge MCP local de vida curta para receber pedidos do coordenador Codex. O core vincula os pedidos à tarefa, à sessão e à revisão da política. No modo copiloto a confirmação é individual. No modo semiautônomo o consentimento vale por dez minutos no processo que iniciou o coordenador e se limita a leitura, rota e orçamento. A fila e a relação com o peer persistem no banco.
+
+O Terminal manual usa ConPTY, xterm.js e Job Object. Gemini Dock posiciona a janela externa Chromium com Win32/DWM e mantém o fluxo de clipboard explícito. O Prompt Lab monta contexto a partir de arquivos selecionados. A aba de Roteamento permite calibrar os pares de cache e ativar afinidade como último desempate. Configurações exibe o snapshot de preços ativo, permite verificar a fonte pública e reativar um snapshot anterior. A transferência manual também recebe a cápsula verificada e a preparação da retomada nativa indica quando a política mudou.
+
+O executável Windows passou 40 verificações no WebDriver 158.0.4370.61 com leituras dos provedores desativadas. O fluxo da Spec `AC-1` criou a tarefa `01M9H20S8F63HT5N9YT73SSRMZ`, executou Verify e recuperou o checkpoint `01M9H216W8D3C678F03ETWDSW4` antes da continuidade em outro harness de fixture. A mesma rodada abriu e fechou um ConPTY após confirmação nativa, montou o pré-voo com um arquivo escolhido, recusou aprovações forjadas e verificou a preferência de captura global e o estado offline do catálogo. O relatório fica em `%TEMP%\hs-release-webdriver-wvZOjP\report.json`. SHA-256 do executável `321dad36e0b035952c8caa9682b593a84681a46c60f5e6ad43dd58e5516a1192`.
+
+Passaram 1.018 testes JS/TS em 144 arquivos, 91 testes Rust, build, typecheck, lint, Clippy, formatação Rust e `git diff --check`. Os testes de core confirmaram o turno MCP por transporte simulado, os limites da fila, o vínculo pai–filho, a recusa de duplicatas, a validação e o rollback de preços e a reprodutibilidade da calibração. O teste nativo confirmava a saída do processo filho ao fechar o Job Object do terminal.
+
+O despacho de produção segue fechado até existir prova oficial de identidade vinculada, inclusão do alvo exato e uso ordinário sem excedente. O caminho de reconciliação usa um produtor local de evidência autenticada e a revalidação do alvo na mesma CLI. O PO precisa decidir a conta e a fonte oficial do piloto. A tabela de requisitos registra os itens que ainda dependem de implementação e os critérios de homologação. Nenhum turno real, login ou alteração financeira foi realizado. [Plano, contrato de evidência e reprodução](../plans/Fechamento-Backlog-BYO-CLI-2026-12-10.md)
+
+## Continuação funcional BYO-CLI — entrega anterior
 
 O lote está em `05542b4` e mantém Codex App Server, Antigravity ACP com consultas complementares e Claude Code stream-json. O PO descartou abrir uma integração por Sign in with ChatGPT neste momento. Nenhum login, turno real ou alteração financeira foi executado. A migração 008 é aditiva e acrescenta vínculos de autorização, consentimento revogável da fila, catálogo, feedback e Prompt Lab.
 
