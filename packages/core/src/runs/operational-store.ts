@@ -1,0 +1,333 @@
+import {
+  type DispatchTarget,
+  type OperationalAttempt,
+  OperationalCapsuleSchema,
+  type ProviderId,
+  type RuntimeId,
+} from '@hs/protocol';
+import { ulid } from 'ulid';
+import type { TurnEvent } from '../adapters/operational/contracts.js';
+import type { ReadOnlyAdmission } from '../billing/provider-context.js';
+import type { Repositories } from '../db/repos/index.js';
+import type { DatabaseHandle } from '../db/sqlite.js';
+
+const query = `SELECT a.*, r.provider, r.runtime_id, r.model_ref_json, r.started_at, r.ended_at, r.status,
+  successor.run_id AS continued_by,
+  q.state AS queue_state, q.next_check_at, q.expires_at
+  FROM operational_attempts a JOIN runs r ON r.id = a.run_id
+  LEFT JOIN operational_queue q ON q.run_id = a.run_id
+  LEFT JOIN operational_attempts successor ON successor.continues_checkpoint_id = a.checkpoint_id`;
+type DbRow = import('../db/repos/shared.js').DbRow;
+function project(row: DbRow): OperationalAttempt {
+  return {
+    id: String(row.run_id),
+    projectId: String(row.project_id),
+    taskId: String(row.task_id),
+    sessionId: String(row.session_id),
+    provider: row.provider as ProviderId,
+    runtime: row.runtime_id as RuntimeId,
+    model: (JSON.parse(String(row.model_ref_json)) as DispatchTarget).model,
+    worktree: row.worktree as string | null,
+    baseSha: String(row.base_sha),
+    headSha: row.head_sha as string | null,
+    treeStateHash: row.tree_state_hash as string | null,
+    status: row.status as OperationalAttempt['status'],
+    result: row.result as string | null,
+    error: row.error as string | null,
+    startedAt: String(row.started_at),
+    endedAt: row.ended_at as string | null,
+    checkpointId: row.checkpoint_id as string | null,
+    capsule:
+      row.capsule_json === null
+        ? null
+        : OperationalCapsuleSchema.parse(JSON.parse(String(row.capsule_json))),
+    continuedByRunId: row.continued_by as string | null,
+    queue:
+      row.queue_state === null
+        ? null
+        : {
+            state: row.queue_state as NonNullable<OperationalAttempt['queue']>['state'],
+            nextCheckAt: String(row.next_check_at),
+            expiresAt: String(row.expires_at),
+          },
+  };
+}
+
+export class OperationalStore {
+  readonly db: DatabaseHandle;
+  readonly repos: Repositories;
+
+  constructor(db: DatabaseHandle, repos: Repositories) {
+    this.db = db;
+    this.repos = repos;
+  }
+
+  list(projectId: string, taskId?: string): OperationalAttempt[] {
+    const rows =
+      taskId === undefined
+        ? this.db.db
+            .prepare(`${query} WHERE a.project_id = ? ORDER BY a.rowid DESC LIMIT 40`)
+            .all(projectId)
+        : this.db.db
+            .prepare(
+              `${query} WHERE a.project_id = ? AND a.task_id = ? ORDER BY a.rowid DESC LIMIT 40`,
+            )
+            .all(projectId, taskId);
+    return rows.map(project);
+  }
+
+  active(projectId: string, taskId: string): boolean {
+    return (
+      this.db.db
+        .prepare(`SELECT 1 FROM runs
+      WHERE project_id = ? AND task_id = ? AND status IN ('starting', 'running') LIMIT 1`)
+        .get(projectId, taskId) !== undefined
+    );
+  }
+
+  get(projectId: string, id: string): OperationalAttempt | null {
+    const row = this.db.db
+      .prepare(`${query} WHERE a.project_id = ? AND a.run_id = ?`)
+      .get(projectId, id);
+    return row ? project(row) : null;
+  }
+
+  insert(input: {
+    id: string;
+    projectId: string;
+    taskId: string;
+    target: DispatchTarget;
+    runtime: RuntimeId;
+    version: string;
+    baseSha: string;
+    worktree: string;
+    policyVersion: number;
+    source: OperationalAttempt | null;
+  }) {
+    const {
+      id,
+      projectId,
+      taskId,
+      target,
+      runtime,
+      version,
+      baseSha,
+      worktree,
+      policyVersion,
+      source,
+    } = input;
+    this.db.db
+      .prepare(`INSERT INTO runs (id, project_id, task_id, purpose, provider, runtime_id, cli_version,
+      model_ref_json, permission_profile, worktree_path, policy_version, status, started_at)
+      VALUES (?, ?, ?, 'dispatch', ?, ?, ?, ?, 'read-only', ?, ?, 'starting', ?)`)
+      .run(
+        id,
+        projectId,
+        taskId,
+        target.provider,
+        runtime,
+        version,
+        JSON.stringify(target),
+        worktree,
+        policyVersion,
+        new Date().toISOString(),
+      );
+    const session = this.repos.sessions.create({
+      projectId,
+      runId: id,
+      provider: target.provider,
+      requestedModel: target.model,
+      effort: target.effort,
+      role: 'implementation',
+      worktree,
+      parentSessionId: source?.sessionId,
+    });
+    this.db.db
+      .prepare(`INSERT INTO operational_attempts (run_id, project_id, task_id, session_id, worktree,
+      base_sha, continues_checkpoint_id) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, projectId, taskId, session.id, worktree, baseSha, null);
+    this.transition(projectId, session.id, 'queued', 0, 'starting');
+    this.repos.tasks.updateStatus({ taskId, toStatus: 'running', actor: 'user', evidenceRef: id });
+    return session.id;
+  }
+
+  private transition(
+    projectId: string,
+    id: string,
+    state: 'queued' | 'starting' | 'running',
+    revision: number,
+    to: 'starting' | 'running' | 'done' | 'failed' | 'interrupted',
+  ) {
+    if (!this.repos.sessions.transition(projectId, id, { state, revision }, to)) {
+      throw new Error('Operational session revision changed.');
+    }
+  }
+
+  turnStarted(attempt: OperationalAttempt, source: OperationalAttempt | null) {
+    if (source?.checkpointId) {
+      this.db.db
+        .prepare('UPDATE operational_attempts SET continues_checkpoint_id = ? WHERE run_id = ?')
+        .run(source.checkpointId, attempt.id);
+      this.db.db
+        .prepare("UPDATE operational_queue SET state = 'continued' WHERE run_id = ?")
+        .run(source.id);
+    }
+    this.transition(attempt.projectId, attempt.sessionId, 'starting', 1, 'running');
+    this.db.db.prepare("UPDATE runs SET status = 'running' WHERE id = ?").run(attempt.id);
+  }
+
+  append(attempt: OperationalAttempt, type: string, payload: unknown) {
+    return this.repos.events.append({
+      eventId: ulid(),
+      ts: new Date().toISOString(),
+      projectId: attempt.projectId,
+      taskId: attempt.taskId,
+      runId: attempt.id,
+      turnId: null,
+      providerId: attempt.provider,
+      origin: 'core',
+      type,
+      causationId: null,
+      depth: 0,
+      payload,
+      rawRef: null,
+    });
+  }
+
+  recordProgress(attempt: OperationalAttempt, event: TurnEvent) {
+    // Persist only the size of partial text. A credential can straddle stream chunks.
+    return this.append(
+      attempt,
+      `operation.${event.type}`,
+      event.type === 'message' ? { characters: event.text.length } : event,
+    );
+  }
+
+  complete(
+    attempt: OperationalAttempt,
+    result: {
+      status: OperationalAttempt['status'];
+      snapshot: { headSha: string; treeStateHash: string } | null;
+      text: string | null;
+      sessionRef: string | null;
+      error: string | null;
+      checkpoint: boolean;
+    },
+  ) {
+    const current = this.get(attempt.projectId, attempt.id);
+    if (!current || (current.status !== 'running' && current.status !== 'starting')) return null;
+    const terminal =
+      result.status === 'done'
+        ? 'done'
+        : result.status === 'interrupted' || result.status === 'waiting_quota'
+          ? 'interrupted'
+          : 'failed';
+    this.transition(
+      current.projectId,
+      current.sessionId,
+      current.status,
+      current.status === 'starting' ? 1 : 2,
+      terminal,
+    );
+    const checkpointId = result.checkpoint ? ulid() : null;
+    this.db.db
+      .prepare(`UPDATE operational_attempts SET head_sha = ?, tree_state_hash = ?, result = coalesce(?, result),
+      error = ?, checkpoint_id = ? WHERE run_id = ?`)
+      .run(
+        result.snapshot?.headSha ?? null,
+        result.snapshot?.treeStateHash ?? null,
+        result.text,
+        result.error,
+        checkpointId,
+        current.id,
+      );
+    this.db.db
+      .prepare('UPDATE runs SET status = ?, native_session_ref = ?, ended_at = ? WHERE id = ?')
+      .run(result.status, result.sessionRef, new Date().toISOString(), current.id);
+    const event = this.append(current, 'operation.finished', {
+      status: result.status,
+      checkpointId,
+      error: result.error,
+    });
+    if (checkpointId && result.snapshot && current.worktree) {
+      const task = this.repos.tasks.getById(current.taskId);
+      if (!task) throw new Error('Checkpoint task unavailable');
+      const capsule = OperationalCapsuleSchema.parse({
+        version: 1,
+        projectId: current.projectId,
+        taskId: current.taskId,
+        sourceRunId: current.id,
+        sourceSessionId: current.sessionId,
+        provider: current.provider,
+        objective: task.title,
+        specRef: task.specRef,
+        worktree: current.worktree,
+        baseSha: current.baseSha,
+        ...result.snapshot,
+        result: result.text ?? current.result,
+        eventId: event.eventId,
+        capturedAt: event.ts,
+      });
+      this.db.db
+        .prepare('UPDATE operational_attempts SET capsule_json = ? WHERE run_id = ?')
+        .run(JSON.stringify(capsule), current.id);
+    }
+    this.repos.tasks.updateStatus({
+      taskId: current.taskId,
+      actor: 'core',
+      evidenceRef: event.eventId,
+      toStatus: result.status === 'done' ? 'done_unverified' : result.status,
+    });
+    return event;
+  }
+
+  queue(attempt: OperationalAttempt, binding: ReadOnlyAdmission, nextCheckAt: string) {
+    const expiresAt = new Date(Date.now() + 7 * 86400_000).toISOString();
+    this.db.db
+      .prepare(`INSERT INTO operational_queue (run_id, state, account_ref, workspace_ref, generation,
+      next_check_at, expires_at) VALUES (?, 'waiting', ?, ?, ?, ?, ?)`)
+      .run(
+        attempt.id,
+        binding.accountRef,
+        binding.workspaceRef,
+        binding.generation,
+        nextCheckAt,
+        expiresAt,
+      );
+  }
+
+  queueMatches(runId: string, binding: ReadOnlyAdmission): boolean {
+    return !!this.db.db
+      .prepare(`SELECT 1 FROM operational_queue
+      WHERE run_id = ? AND account_ref = ? AND workspace_ref = ? AND generation = ?`)
+      .get(runId, binding.accountRef, binding.workspaceRef, binding.generation);
+  }
+
+  expireQueue() {
+    this.db.db
+      .prepare(
+        "UPDATE operational_queue SET state = 'expired_needs_review' WHERE state = 'waiting' AND expires_at <= ?",
+      )
+      .run(new Date().toISOString());
+  }
+
+  recover() {
+    this.db.transaction(() => {
+      const active = this.db.db
+        .prepare(`${query} WHERE r.status IN ('starting', 'running')`)
+        .all()
+        .map(project);
+      for (const run of active) {
+        this.complete(run, {
+          status: 'reconciliation_required',
+          snapshot: null,
+          text: null,
+          sessionRef: null,
+          checkpoint: false,
+          error: 'core_restarted_before_final_observation',
+        });
+      }
+      this.expireQueue();
+    });
+  }
+}

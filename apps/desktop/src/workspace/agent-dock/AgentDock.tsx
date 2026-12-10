@@ -3,6 +3,7 @@ import { Fragment, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { selectVisiblePanes, useLayoutStore } from '../../store/layout';
 import { useUiStore } from '../../store/ui';
+import { OperationalDetails } from '../../views/runs/OperationalRuns';
 import { RunDetails } from '../../views/runs/RunDetails';
 import { DispatcherSlot } from '../DispatcherHost';
 import { ErrorBoundary } from '../ErrorBoundary';
@@ -77,7 +78,15 @@ export function AgentDock() {
                       {pane.kind === 'dispatcher' ? (
                         <DispatcherSlot location="dock" />
                       ) : projectId ? (
-                        <RunDetails key={projectId} projectId={projectId} runId={pane.id} />
+                        pane.id.startsWith('op_') ? (
+                          <OperationalDetails
+                            key={projectId}
+                            projectId={projectId}
+                            runId={pane.id}
+                          />
+                        ) : (
+                          <RunDetails key={projectId} projectId={projectId} runId={pane.id} />
+                        )
                       ) : (
                         <div className="grid flex-1 place-items-center p-4 text-center text-xs text-muted">
                           {t('workspace.dock.empty')}

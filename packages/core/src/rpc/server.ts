@@ -12,6 +12,8 @@ import { createRepositories, type Repositories } from '../db/repos/index.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import { ProjectsService } from '../projects/service.js';
 import { RoutingService } from '../routing/service.js';
+import { OperationalService } from '../runs/operational.js';
+import { OperationalStore } from '../runs/operational-store.js';
 import { FixtureRunService } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner } from '../scripts-registry/runner.js';
@@ -22,6 +24,7 @@ import {
   CORE_PROTOCOL_VERSION,
   CoreHelloParamsSchema,
   generateAuthToken,
+  removeEndpointIfOwned,
   removeTokenFileIfOwned,
   verifyAuthToken,
   writeTokenFile,
@@ -252,6 +255,11 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
         (err) => reportError(err),
         (event) => broadcast('run.event', event),
       );
+  const operations = options.registry
+    ? undefined
+    : new OperationalService(new OperationalStore(db, repos), paths.dataDir, (event) =>
+        broadcast('run.event', event),
+      );
   const registry =
     options.registry ??
     createCoreMethodRegistry({
@@ -260,6 +268,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       tasks,
       routing,
       runs,
+      operations,
       scriptRegistry,
       scriptRunner,
       rawDir: paths.rawDir,
@@ -531,6 +540,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       releaseDatabase = acquireCoreOwnership(realpathSync(db.path), 'database');
     }
     runs?.recover();
+    operations?.store.recover();
     if (options.supervision) {
       await options.supervision.publish(paths.tokenPath);
       for (const session of clients) session.socket.destroy();
@@ -545,7 +555,10 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       await closeListener();
     }
     try {
-      if (releaseToken) removeTokenFileIfOwned(paths.tokenPath, token);
+      if (releaseToken) {
+        if (options.supervision) removeEndpointIfOwned(paths.tokenPath, token);
+        removeTokenFileIfOwned(paths.tokenPath, token);
+      }
     } finally {
       releaseToken?.();
       releaseDatabase?.();
@@ -594,6 +607,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       }
       closed = true;
       runs?.close();
+      operations?.close();
       unsubscribeQuota?.();
       if (options.ownsQuotaScheduler) {
         quotaScheduler?.stop();
@@ -605,6 +619,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       clients.clear();
 
       try {
+        if (options.supervision) removeEndpointIfOwned(paths.tokenPath, token);
         removeTokenFileIfOwned(paths.tokenPath, token);
       } finally {
         await closeListener();

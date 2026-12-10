@@ -1,5 +1,6 @@
 import { useT } from '../../i18n';
 import { useUiStore } from '../../store/ui';
+import { OperationalHistory } from './OperationalRuns';
 import { openRunInDock, useFixtureRuns } from './queries';
 import { RunIdentity, runButton } from './RunDetails';
 
@@ -7,7 +8,7 @@ export function RecentRuns({ routing = false }: { routing?: boolean }) {
   const { t } = useT();
   const projectId = useUiStore((s) => s.activeProjectId) ?? '';
   const runs = useFixtureRuns(projectId, undefined, 5);
-  if (!runs.data?.length) return null;
+  if (!runs.data?.length) return <OperationalHistory projectId={projectId} />;
 
   return (
     <section className="space-y-2 rounded-lg border border-line bg-panel/50 p-3 text-xs">
@@ -32,6 +33,7 @@ export function RecentRuns({ routing = false }: { routing?: boolean }) {
           </li>
         ))}
       </ul>
+      <OperationalHistory projectId={projectId} />
     </section>
   );
 }

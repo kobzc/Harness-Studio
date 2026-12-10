@@ -9,6 +9,7 @@ pub enum Access<'a> {
     Selection,
     Workspace,
     ConfirmVerify { project_id: &'a str },
+    ConfirmOperation { project_id: &'a str },
 }
 
 pub fn denied() -> CoreCallError {
@@ -81,6 +82,25 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "git.fileVersions" => (Access::Read, &["projectId", "path"]),
         "routing.version" => (Access::Read, &["projectId", "policyVersion"]),
         "runs.list" => (Access::Read, &["projectId", "taskId", "limit"]),
+        "providers.connections" => (Access::Read, &[]),
+        "providers.discover" => (Access::Workspace, &["provider"]),
+        "operations.list" => (Access::Read, &["projectId", "taskId"]),
+        "operations.get" => (Access::Read, &["projectId", "runId"]),
+        "operations.stop" => (Access::Workspace, &["projectId", "runId"]),
+        "dispatch.operation.prepare" => (
+            Access::Workspace,
+            &["projectId", "taskId", "target", "prompt", "checkpointId"],
+        ),
+        "dispatch.operation.confirm" => (
+            Access::ConfirmOperation {
+                project_id: params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(invalid_params)?,
+            },
+            &["projectId", "proposalId"],
+        ),
         "runs.get" => (Access::Read, &["projectId", "runId"]),
         "runs.events" => (Access::Read, &["projectId", "runId", "limit", "after"]),
         "verify.latest" => (Access::Read, &["projectId", "taskId"]),
@@ -140,7 +160,7 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
                 .ok_or_else(invalid_params)?;
             (
                 Access::ConfirmVerify { project_id },
-                &["projectId", "taskId"],
+                &["projectId", "taskId", "operationalRunId"],
             )
         }
         _ => return Err(denied()),

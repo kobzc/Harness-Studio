@@ -1,9 +1,13 @@
 import { existsSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { CORE_PROTOCOL_VERSION, readTokenFile, resolveHarnessPaths } from '@hs/core';
 import type { RpcMethodName, RpcMethodParams, RpcMethodResult } from '@hs/protocol';
 
+import { verifiedTransport } from './native-transport.js';
+
 export type CoreConnectionErrorCode =
+  | 'NATIVE_TRANSPORT_UNAVAILABLE'
   | 'INVALID_ENDPOINT'
   | 'INVALID_HANDSHAKE'
   | 'TOKEN_MISSING'
@@ -72,7 +76,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 export class CoreRpcClient {
   readonly pipePath: string;
   readonly hello: CoreHelloResult;
-  private readonly socket: Socket;
+  private readonly socket: Duplex;
   private readonly defaultRequestTimeoutMs: number;
   private readonly pending = new Map<number, PendingCall>();
   private readonly notificationHandlers = new Set<(method: string, params: unknown) => void>();
@@ -81,7 +85,7 @@ export class CoreRpcClient {
   private closed = false;
 
   private constructor(
-    socket: Socket,
+    socket: Duplex,
     pipePath: string,
     hello: CoreHelloResult,
     requestTimeoutMs: number,
@@ -92,7 +96,19 @@ export class CoreRpcClient {
     this.defaultRequestTimeoutMs = requestTimeoutMs;
   }
 
-  static async connect(options: ConnectClientOptions = {}): Promise<CoreRpcClient> {
+  static connect(options: ConnectClientOptions = {}): Promise<CoreRpcClient> {
+    return CoreRpcClient.connectUsing(options, process.platform === 'win32');
+  }
+
+  /** Only an injected caller exercising a fake unsupervised daemon uses this transport. */
+  static connectUnsupervisedForTest(options: ConnectClientOptions): Promise<CoreRpcClient> {
+    return CoreRpcClient.connectUsing(options, false);
+  }
+
+  private static async connectUsing(
+    options: ConnectClientOptions,
+    native: boolean,
+  ): Promise<CoreRpcClient> {
     const paths = resolveHarnessPaths({
       dataDir: options.dataDir,
       pipePath: options.pipePath,
@@ -117,8 +133,8 @@ export class CoreRpcClient {
       }
     }
 
-    let token = options.token?.trim();
-    if (!token) {
+    let token = native ? '' : options.token?.trim();
+    if (!native && !token) {
       if (!existsSync(paths.tokenPath)) {
         throw new CoreConnectionError(
           'TOKEN_MISSING',
@@ -150,7 +166,14 @@ export class CoreRpcClient {
 
     const connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
     const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-    const socket = await CoreRpcClient.openSocket(paths.pipePath, connectTimeoutMs);
+    const socket = native
+      ? await verifiedTransport(paths.pipePath, paths.tokenPath).catch(() => {
+          throw new CoreConnectionError(
+            'NATIVE_TRANSPORT_UNAVAILABLE',
+            'The matching verified Windows CLI transport is unavailable.',
+          );
+        })
+      : await CoreRpcClient.openSocket(paths.pipePath, connectTimeoutMs);
 
     const client = new CoreRpcClient(
       socket,
@@ -162,7 +185,7 @@ export class CoreRpcClient {
 
     try {
       const helloResult: unknown = await client.call('core.hello', {
-        token,
+        token: token ?? '',
         client: options.client ?? 'hs-cli',
         protocolVersion: CORE_PROTOCOL_VERSION,
       });

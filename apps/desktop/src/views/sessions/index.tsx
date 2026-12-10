@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useT } from '../../i18n';
 import { coreCall } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
+import { OperationalDetails } from '../runs/OperationalRuns';
 import { openRunInDock } from '../runs/queries';
 import { RunDetails, runButton } from '../runs/RunDetails';
 import { SessionsList } from './SessionsList';
@@ -52,7 +53,15 @@ export function SessionsView() {
                 {t('runs.openDock')}
               </button>
             </div>
-            <RunDetails key={selected.runId} projectId={projectId} runId={selected.runId} />
+            {selected.runId.startsWith('op_') ? (
+              <OperationalDetails
+                key={selected.runId}
+                projectId={projectId}
+                runId={selected.runId}
+              />
+            ) : (
+              <RunDetails key={selected.runId} projectId={projectId} runId={selected.runId} />
+            )}
           </div>
         )}
       </div>

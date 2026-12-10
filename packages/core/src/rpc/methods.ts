@@ -13,9 +13,13 @@ import {
   type GeminiDockSettings,
   GeminiDockSettingsSchema,
   GeminiDockSplitPresetSchema,
+  OperationalConfirmSchema,
+  OperationalPrepareSchema,
+  OperationalRunSchema,
   PROVIDER_IDS,
   type ProviderId,
   ProviderIdSchema,
+  ProviderProbeSchema,
   type QuotaWindow,
   RoutingPolicySchema,
   RoutingPolicyV2Schema,
@@ -63,6 +67,7 @@ import {
 import { buildProjectReport, ReportBuildError } from '../report/build.js';
 import { decideRoute, listDispatchOptions } from '../routing/decision.js';
 import { RoutingService, RoutingServiceError } from '../routing/service.js';
+import { type OperationalService, OperationError } from '../runs/operational.js';
 import { FixtureRunError, type FixtureRunService, runSummary } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
@@ -131,6 +136,7 @@ export interface CoreMethodDeps {
   projects: ProjectsService;
   tasks?: TasksService;
   runs?: FixtureRunService;
+  operations?: OperationalService;
   routing?: RoutingService;
   scriptRegistry?: ScriptRegistry;
   scriptRunner?: ScriptRunner;
@@ -239,6 +245,7 @@ const VerifyRunParamsSchema = z.object({
   projectId: z.string().min(1),
   worktreePath: z.string().min(1).optional(),
   taskId: z.string().min(1).optional(),
+  operationalRunId: z.string().min(1).max(80).optional(),
   requireActiveProject: z.literal(true).optional(),
   expectedConfigDigest: z
     .string()
@@ -994,13 +1001,34 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     },
   });
 
+  const checkedOperation = (projectId: string, runId: string) => {
+    const operation = deps.operations?.store.get(projectId, runId);
+    if (!operation?.worktree || operation.status !== 'done') {
+      throw new RpcError(
+        RPC_DOMAIN_ERROR_CODE,
+        'The operational worktree is unavailable for verification',
+        {
+          code: 'OPERATION_WORKTREE_UNAVAILABLE',
+        },
+      );
+    }
+    return { ...operation, worktree: operation.worktree };
+  };
+  const VerifyDescribeSchema = ProjectsIdParamsSchema.extend({
+    operationalRunId: z.string().min(1).max(80).optional(),
+  });
   registry.register('verify.describe', {
-    paramsSchema: ProjectsIdParamsSchema,
+    paramsSchema: VerifyDescribeSchema,
     handler: async (rawParams) => {
-      const { id } = rawParams as z.infer<typeof ProjectsIdParamsSchema>;
+      const { id, operationalRunId } = rawParams as z.infer<typeof VerifyDescribeSchema>;
       const project = requireProject(id);
       try {
-        const config = await loadVerifyConfig(project.rootPath);
+        const target = operationalRunId ? checkedOperation(id, operationalRunId) : null;
+        const path = await resolveAuthorizedWorktree(project.rootPath, target?.worktree);
+        if (target && !sameFilesystemPath(path, target.worktree)) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, 'The operational worktree identity changed.');
+        }
+        const config = await loadVerifyConfig(path);
         return {
           digest: verifyConfigDigest(config),
           commands: config.steps.map((step) => ({
@@ -1030,8 +1058,14 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
   registry.register('verify.run', {
     paramsSchema: VerifyRunParamsSchema,
     handler: async (rawParams, context) => {
-      const { projectId, worktreePath, taskId, requireActiveProject, expectedConfigDigest } =
-        rawParams as z.infer<typeof VerifyRunParamsSchema>;
+      const {
+        projectId,
+        worktreePath,
+        taskId,
+        operationalRunId,
+        requireActiveProject,
+        expectedConfigDigest,
+      } = rawParams as z.infer<typeof VerifyRunParamsSchema>;
       const project = requireProject(projectId);
       if (
         context.supervised &&
@@ -1061,9 +1095,22 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         }
       }
 
+      const operation = operationalRunId ? checkedOperation(projectId, operationalRunId) : null;
+      if (operation && (taskId !== operation.taskId || worktreePath !== undefined)) {
+        throw new RpcError(
+          RPC_ERROR_CODES.UNAUTHORIZED,
+          'Verify requires the task that owns the operational worktree',
+        );
+      }
       let targetWorktree: string;
       try {
-        targetWorktree = await resolveAuthorizedWorktree(project.rootPath, worktreePath);
+        targetWorktree = await resolveAuthorizedWorktree(
+          project.rootPath,
+          operation?.worktree ?? worktreePath,
+        );
+        if (operation && !sameFilesystemPath(targetWorktree, operation.worktree)) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, 'The operational worktree identity changed.');
+        }
       } catch (err) {
         if (err instanceof RpcError) {
           throw err;
@@ -1092,7 +1139,33 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           deps: createCoreVerifyDeps(deps.rawDir),
         });
 
-        if (deps.runs) {
+        if (operation && deps.operations) {
+          const store = deps.operations.store;
+          const event = store.db.transaction(() => {
+            const verification = deps.repos.verification.insert({
+              projectId,
+              taskId,
+              worktreePath: targetWorktree,
+              result,
+            });
+            const evidence = store.append(operation, 'verify.finished', {
+              verificationId: verification.id,
+              status: result.status,
+              headSha: result.headSha,
+              treeStateHash: result.treeStateHash,
+            });
+            if (store.list(projectId, operation.taskId)[0]?.id === operation.id) {
+              deps.repos.tasks.updateStatus({
+                taskId: operation.taskId,
+                actor: 'core',
+                evidenceRef: evidence.eventId,
+                toStatus: result.status === 'passed' ? 'completed_verified' : 'done_unverified',
+              });
+            }
+            return evidence;
+          });
+          deps.broadcast?.('run.event', event);
+        } else if (deps.runs) {
           deps.runs.recordVerification(
             projectId,
             taskId ?? null,
@@ -1140,9 +1213,32 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           summary,
           repos: deps.repos,
         });
+        const operationalRuns =
+          deps.operations?.store.list(projectId, taskId).map((run) => ({
+            ...run,
+            verificationEvents: deps.repos.events.listRecent(25, {
+              projectId,
+              runId: run.id,
+              type: 'verify.finished',
+            }),
+          })) ?? [];
+        const lines = operationalRuns.map((run) => {
+          const checkpoint = run.checkpointId ?? '—';
+          const verification =
+            run.verificationEvents.map((event) => event.eventId).join(', ') || '—';
+          return `| ${run.id} | ${run.provider} | ${run.status} | ${checkpoint} | ${verification} |`;
+        });
+        const section = [
+          '\n## Execuções operacionais',
+          '',
+          '| Execução | Provedor | Estado | Checkpoint | Verify |',
+          '| --- | --- | --- | --- | --- |',
+          ...lines,
+          '',
+        ].join('\n');
         return {
-          markdown: built.markdown,
-          json: built.json,
+          markdown: built.markdown + (lines.length ? section : ''),
+          json: { ...built.json, ...(lines.length ? { operationalRuns } : {}) },
         };
       } catch (err) {
         if (err instanceof ReportBuildError || err instanceof ProjectConfigError) {
@@ -1178,10 +1274,138 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     now: Date.now(),
   });
 
+  const operations = deps.operations;
+  if (operations) {
+    const operationCall = async <T>(work: () => T | Promise<T>) => {
+      try {
+        return await work();
+      } catch (error) {
+        if (error instanceof OperationError) {
+          throw new RpcError(RPC_DOMAIN_ERROR_CODE, error.message, { code: error.code });
+        }
+        throw error;
+      }
+    };
+    const active = (projectId: string, context: RpcCallContext) => {
+      if (
+        !context.supervised ||
+        deps.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) !== projectId
+      ) {
+        throw new RpcError(
+          RPC_ERROR_CODES.UNAUTHORIZED,
+          'The operation requires the active supervised desktop project',
+        );
+      }
+    };
+    const routeGuard =
+      (projectId: string, context: RpcCallContext, requireAccepted: boolean) =>
+      (taskId: string, target: z.output<typeof OperationalPrepareSchema>['target']) => {
+        active(projectId, context);
+        const task = deps.repos.tasks.getById(taskId);
+        if (!task || task.projectId !== projectId)
+          throw new OperationError('TASK_NOT_FOUND', 'Task unavailable in this project.');
+        const current = dispatchContext(projectId);
+        const result = decideRoute(current, {
+          taskClass: task.class ?? 'N1',
+          target,
+          role: 'implementation',
+          access: 'read_only',
+          scope: 'localized',
+        });
+        if ((requireAccepted && !result.accepted) || result.reason === 'target_not_allowed') {
+          throw new OperationError(
+            'OPERATION_ROUTE_DENIED',
+            'Routing does not admit this exact target.',
+          );
+        }
+        return {
+          policyVersion: deps.repos.routingPolicies.getLatest(projectId)?.policyVersion ?? 0,
+          quotaFloor: current.policy.budget.quota_floor_pct,
+        };
+      };
+    registry.register('providers.connections', {
+      paramsSchema: EmptyParamsSchema,
+      handler: () => operations.connections(),
+    });
+    registry.register('providers.discover', {
+      paramsSchema: ProviderProbeSchema,
+      handler: (raw, ctx) => {
+        if (!ctx.supervised)
+          throw new RpcError(
+            RPC_ERROR_CODES.UNAUTHORIZED,
+            'Discovery requires the supervised desktop',
+          );
+        return operations.probe((raw as z.output<typeof ProviderProbeSchema>).provider);
+      },
+    });
+    registry.register('dispatch.operation.prepare', {
+      paramsSchema: OperationalPrepareSchema,
+      handler: (raw, ctx) =>
+        operationCall(async () => {
+          const request = raw as z.output<typeof OperationalPrepareSchema>;
+          const project = requireProject(request.projectId);
+          active(request.projectId, ctx);
+          const task = deps.repos.tasks.getById(request.taskId);
+          if (task?.projectId !== project.id)
+            throw new OperationError('TASK_NOT_FOUND', 'Task unavailable in this project.');
+          return operations.prepare(request, project, task, routeGuard(project.id, ctx, false));
+        }),
+    });
+    registry.register('dispatch.operation.describe', {
+      paramsSchema: OperationalConfirmSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, proposalId } = raw as z.output<typeof OperationalConfirmSchema>;
+          active(projectId, ctx);
+          return operations.describe(projectId, proposalId);
+        }),
+    });
+    const NativeConfirmSchema = OperationalConfirmSchema.extend({
+      nativeApproved: z.literal(true),
+    });
+    registry.register('dispatch.operation.confirm', {
+      paramsSchema: NativeConfirmSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, proposalId } = raw as z.output<typeof NativeConfirmSchema>;
+          active(projectId, ctx);
+          return operations.confirm(projectId, proposalId, routeGuard(projectId, ctx, true));
+        }),
+    });
+    const OperationListSchema = DispatchProjectSchema.extend({
+      taskId: z.string().min(1).max(80).optional(),
+    });
+    registry.register('operations.list', {
+      paramsSchema: OperationListSchema,
+      handler: (raw) => {
+        const { projectId, taskId } = raw as z.output<typeof OperationListSchema>;
+        operations.store.expireQueue();
+        return operations.store.list(requireProject(projectId).id, taskId);
+      },
+    });
+    registry.register('operations.get', {
+      paramsSchema: OperationalRunSchema,
+      handler: (raw) =>
+        operationCall(() => {
+          const { projectId, runId } = raw as z.output<typeof OperationalRunSchema>;
+          return operations.get(projectId, runId);
+        }),
+    });
+    registry.register('operations.stop', {
+      paramsSchema: OperationalRunSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId } = raw as z.output<typeof OperationalRunSchema>;
+          active(projectId, ctx);
+          return operations.stop(projectId, runId);
+        }),
+    });
+  }
+
   const runs = deps.runs;
   if (runs) {
     const failRun = (err: unknown): never => {
-      if (err instanceof FixtureRunError) {
+      if (err instanceof FixtureRunError || err instanceof OperationError) {
         throw new RpcError(RPC_DOMAIN_ERROR_CODE, err.message, { code: err.code });
       }
       throw err;
@@ -1267,7 +1491,8 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       handler: (raw) => {
         const { projectId, runId, limit, after } = raw as z.output<typeof FixtureEventsSchema>;
         try {
-          runs.get(projectId, runId);
+          if (runId.startsWith('op_') && deps.operations) deps.operations.get(projectId, runId);
+          else runs.get(projectId, runId);
           const page = deps.repos.events.pageRun(projectId, runId, limit, after);
           if (!page)
             throw new FixtureRunError(

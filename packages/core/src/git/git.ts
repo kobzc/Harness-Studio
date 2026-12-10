@@ -43,6 +43,8 @@ export interface RunGitOptions {
   timeoutMs?: number;
   maxStdoutBytes?: number;
   allowNonZero?: boolean;
+  /** For local worktree admission, missing objects must remain local failures. */
+  disableLazyFetch?: boolean;
 }
 
 export type RunGitResult = SafeChildResult;
@@ -175,6 +177,7 @@ export async function runGit(
   const childEnv = buildChildEnv(options.env ?? process.env, {
     LC_ALL: 'C',
     LANG: 'C',
+    ...(options.disableLazyFetch ? { GIT_NO_LAZY_FETCH: '1' } : {}),
   });
   let gitCmd: Awaited<ReturnType<typeof resolveCommand>>;
   try {

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 mod windows;
 
 #[cfg(windows)]
+pub use windows::bridge;
+#[cfg(windows)]
 pub use windows::{verify_pipe_acl, verify_pipe_pid};
 
 pub struct Bootstrap {
@@ -60,11 +62,17 @@ use windows::secure_pipe;
 #[must_use]
 pub struct StagedToken {
     path: PathBuf,
+    #[cfg(windows)]
+    endpoint: Option<PathBuf>,
 }
 
 impl Drop for StagedToken {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
+        #[cfg(windows)]
+        if let Some(endpoint) = &self.endpoint {
+            let _ = fs::remove_file(endpoint);
+        }
     }
 }
 
@@ -91,7 +99,11 @@ pub fn secure_and_stage(
     windows::token_options(&mut options);
 
     let mut file = options.open(&staging)?;
-    let staged = StagedToken { path: staging };
+    let staged = StagedToken {
+        path: staging,
+        #[cfg(windows)]
+        endpoint: None,
+    };
     let result = (|| {
         #[cfg(windows)]
         windows::restrict_handle(&file, true)
@@ -102,4 +114,35 @@ pub fn secure_and_stage(
     })();
     drop(file);
     result.map(|()| staged)
+}
+
+/// The normal Windows supervisor stages both artifacts under the publication lease.
+pub fn stage_supervised_endpoint(
+    pipe: &str,
+    path: &Path,
+    pid: u32,
+    token: &str,
+    generation: &str,
+) -> io::Result<StagedToken> {
+    let staged = secure_and_stage(pipe, path, pid, token, generation)?;
+    #[cfg(windows)]
+    {
+        let mut staged = staged;
+        let suffix = format!(".endpoint.{generation}.pending");
+        let mut endpoint = path.as_os_str().to_owned();
+        endpoint.push(suffix);
+        let endpoint = PathBuf::from(endpoint);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        windows::token_options(&mut options);
+        let mut file = options.open(&endpoint)?;
+        staged.endpoint = Some(endpoint);
+        windows::restrict_handle(&file, true)?;
+        let value = windows::EndpointRecord::new(pipe, pid, token, generation)?;
+        serde_json::to_writer(&mut file, &value)?;
+        file.sync_all()?;
+        Ok(staged)
+    }
+    #[cfg(not(windows))]
+    Ok(staged)
 }

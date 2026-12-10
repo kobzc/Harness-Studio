@@ -1,0 +1,338 @@
+import type { QuotaWindow } from '@hs/protocol';
+import { z } from 'zod';
+import { sameFilesystemPath } from '../../git/git.js';
+import { JsonlPeer } from '../../proc/jsonl-peer.js';
+import { spawnSafe } from '../../proc/run.js';
+import { parseCodexRateLimitsResponse } from '../../telemetry/quota/codex.js';
+import {
+  type CodexPeer,
+  type NativeObservation,
+  type OperationalAdapter,
+  type TurnRequest,
+  type TurnResult,
+  unchecked,
+} from './contracts.js';
+import { resolveProviderCommand, version } from './process.js';
+
+const Id = z.string().min(1).max(256);
+const Account = z.object({
+  account: z
+    .object({
+      type: z.string(),
+      planType: z.string().nullable().optional(),
+      workspaceName: z.string().nullable().optional(),
+    })
+    .nullable(),
+  userId: Id.nullable().optional(),
+});
+const Models = z.object({
+  data: z
+    .array(
+      z.object({
+        model: Id,
+        hidden: z.boolean().optional(),
+        defaultServiceTier: z.string().nullish(),
+        supportedReasoningEfforts: z.array(z.object({ reasoningEffort: Id })).default([]),
+      }),
+    )
+    .max(500),
+  nextCursor: Id.nullish(),
+});
+const Quota = z.object({ ordinaryUsageAllowed: z.boolean().nullish() });
+const Thread = z.object({
+  thread: z.object({ id: Id }),
+  cwd: z.string(),
+  model: Id,
+  modelProvider: z.literal('openai'),
+  reasoningEffort: Id,
+  serviceTier: z.literal('default'),
+  approvalPolicy: z.literal('never'),
+  sandbox: z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
+});
+const ReceivedTurn = z.object({ turn: z.object({ id: Id }) });
+const Finished = z.object({
+  threadId: Id,
+  turn: z.object({
+    id: Id,
+    status: z.enum(['completed', 'failed', 'interrupted']),
+    error: z
+      .object({
+        codexErrorInfo: z.unknown(),
+      })
+      .nullish(),
+  }),
+});
+const Message = z.object({ threadId: Id, turnId: Id, delta: z.string().max(100_000) });
+const Item = z.object({ threadId: Id, turnId: Id, item: z.object({ id: Id, type: Id }) });
+
+export async function initializeCodex(peer: CodexPeer) {
+  await peer.request('initialize', {
+    clientInfo: { name: 'harness-studio', title: 'Harness Studio', version: '0.1.0' },
+    capabilities: { experimentalApi: false },
+  });
+  peer.notify('initialized');
+}
+
+export async function observeCodex(
+  peer: CodexPeer,
+  cliVersion: string,
+): Promise<NativeObservation> {
+  const connection = unchecked('codex', 'codex-appserver');
+  connection.version = cliVersion;
+  connection.observedAt = new Date().toISOString();
+  const response = Account.parse(await peer.request('account/read', { refreshToken: false }));
+  if (!response.account)
+    return { connection: { ...connection, state: 'sign_in_required' }, authorization: null };
+  if (response.account.type !== 'chatgpt') {
+    return {
+      connection: {
+        ...connection,
+        state: 'unsupported',
+        auth: response.account.type === 'apiKey' ? 'api_key' : 'unknown',
+      },
+      authorization: null,
+    };
+  }
+
+  const [catalog, limits] = await Promise.allSettled([
+    peer.request('model/list', { includeHidden: false, limit: 100 }),
+    peer.request('account/rateLimits/read', {}),
+  ]);
+  const modelPage = catalog.status === 'fulfilled' ? Models.safeParse(catalog.value) : null;
+  if (modelPage?.success)
+    connection.models = modelPage.data.data
+      .filter((item) => !item.hidden)
+      .map((item) => ({
+        id: item.model,
+        tier: item.defaultServiceTier ?? null,
+        efforts: item.supportedReasoningEfforts.map((entry) => entry.reasoningEffort),
+      }));
+  let quota: QuotaWindow[] = [];
+  if (limits.status === 'fulfilled') {
+    const observed = Quota.safeParse(limits.value);
+    if (observed.success) {
+      quota = (await parseCodexRateLimitsResponse(limits.value)).windows;
+      connection.ordinaryUsageAllowed = observed.data.ordinaryUsageAllowed ?? null;
+    }
+  }
+  return {
+    connection: {
+      ...connection,
+      auth: 'subscription',
+      state: 'connected',
+      quota,
+      plan: response.account.planType ?? null,
+      accountObserved: Boolean(response.userId),
+      workspaceName: response.account.workspaceName ?? null,
+    },
+    // A display name, usage accountId and visible model do not bind exact included coverage.
+    authorization: null,
+  };
+}
+
+export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<TurnResult> {
+  const { signal, target, worktree } = request;
+  if (
+    target.provider !== 'codex' ||
+    target.speed !== 'standard' ||
+    target.serviceTier !== 'standard' ||
+    target.effort === null
+  ) {
+    throw new Error('Only an explicit standard tier and effort can be prepared for Codex');
+  }
+  const config = {
+    'features.multi_agent': false,
+    'features.hooks': false,
+    'features.apps': false,
+    'features.plugins': false,
+    'features.memory_tool': false,
+    mcp_servers: {},
+    'sandbox_workspace_write.network_access': false,
+    web_search: 'disabled',
+    model_reasoning_effort: target.effort,
+  };
+  const start = {
+    cwd: worktree,
+    model: target.model,
+    modelProvider: 'openai',
+    serviceTier: 'default',
+    sandbox: 'read-only',
+    approvalPolicy: 'never',
+    ephemeral: true,
+    config,
+  };
+  signal.throwIfAborted();
+  const thread = Thread.parse(await peer.request('thread/start', start));
+  if (
+    !sameFilesystemPath(thread.cwd, worktree) ||
+    thread.model !== target.model ||
+    thread.reasoningEffort !== target.effort
+  ) {
+    throw new Error('Codex returned a different execution target');
+  }
+
+  const sessionRef = thread.thread.id;
+  let turnId: string | undefined;
+  let text = '';
+  let complete: (value: TurnResult) => void = () => {};
+  let reject: (error: unknown) => void = () => {};
+  const finished = new Promise<TurnResult>((resolve, fail) => {
+    complete = resolve;
+    reject = fail;
+  });
+  // Cancellation may happen while waiting for turn/start to return.
+  void finished.catch(() => undefined);
+  const active = new Set<string>();
+  const pending: Array<[string, unknown]> = [];
+  function onMessage(method: string, params: unknown) {
+    if (!turnId) {
+      if (pending.length < 120) pending.push([method, params]);
+      return;
+    }
+    if (method === 'item/agentMessage/delta') {
+      const frame = Message.safeParse(params);
+      if (!frame.success || frame.data.threadId !== sessionRef || frame.data.turnId !== turnId)
+        return;
+      text = (text + frame.data.delta).slice(-6000);
+      request.onEvent({ type: 'message', text: frame.data.delta.slice(0, 500) });
+    } else if (method === 'item/started' || method === 'item/completed') {
+      const frame = Item.safeParse(params);
+      if (!frame.success || frame.data.threadId !== sessionRef || frame.data.turnId !== turnId)
+        return;
+      const { item } = frame.data;
+      if (
+        [
+          'commandExecution',
+          'fileChange',
+          'mcpToolCall',
+          'dynamicToolCall',
+          'collabAgentToolCall',
+        ].includes(item.type)
+      ) {
+        if (method === 'item/started') active.add(item.id);
+        else active.delete(item.id);
+        request.onEvent({
+          type: method === 'item/started' ? 'tool_started' : 'tool_finished',
+          id: item.id,
+        });
+      }
+    } else if (method === 'turn/completed') {
+      const frame = Finished.safeParse(params);
+      if (!frame.success || frame.data.threadId !== sessionRef || frame.data.turn.id !== turnId)
+        return;
+      const { turn } = frame.data;
+      const quota = turn.status === 'failed' && turn.error?.codexErrorInfo === 'usageLimitExceeded';
+      complete({
+        status: quota ? 'waiting_quota' : turn.status === 'completed' ? 'done' : turn.status,
+        sessionRef,
+        effectsUnknown: active.size > 0,
+        text: text || null,
+      });
+    }
+  }
+  const remove = peer.onNotification(onMessage);
+  let interruptTimer: ReturnType<typeof setTimeout> | undefined;
+  const abort = () => {
+    if (!turnId) {
+      reject(signal.reason);
+      return;
+    }
+    void peer.request('turn/interrupt', { threadId: sessionRef, turnId }).catch(() => undefined);
+    interruptTimer ??= setTimeout(() => {
+      complete({ status: 'interrupted', sessionRef, text: text || null, effectsUnknown: true });
+    }, 2500);
+  };
+  signal.addEventListener('abort', abort);
+  try {
+    // The trusted controller performs the last revalidation in this same provider process.
+    await request.beforeSend();
+    signal.throwIfAborted();
+    const turn = {
+      threadId: sessionRef,
+      cwd: worktree,
+      approvalPolicy: 'never',
+      serviceTierForTurn: 'default',
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+      model: target.model,
+      input: [{ type: 'text', text: request.prompt, text_elements: [] }],
+    };
+    const response = await Promise.race([
+      peer.request('turn/start', turn),
+      finished.then(() => {
+        throw new Error('Turn ended before acknowledgement');
+      }),
+    ]);
+    turnId = ReceivedTurn.parse(response).turn.id;
+    if (signal.aborted) abort();
+    for (const frame of pending) onMessage(...frame);
+    return await finished;
+  } finally {
+    clearTimeout(interruptTimer);
+    signal.removeEventListener('abort', abort);
+    remove();
+  }
+}
+
+export const codexAdapter: OperationalAdapter = {
+  provider: 'codex',
+  runtime: 'codex-appserver',
+  supportsReadOnlyAdmission: (release) => release === '0.173.0',
+  async open(cwd) {
+    const resolved = await resolveProviderCommand('codex');
+    const cliVersion = await version(resolved, cwd);
+    const child = spawnSafe(resolved.command, ['app-server'], {
+      cwd,
+      env: resolved.env,
+      stdin: 'pipe',
+      timeoutMs: 180_000,
+      maxStdoutBytes: 4 * 1024 * 1024,
+    });
+    if (!child.stdin || !child.stdout) {
+      await child.kill();
+      throw new Error('Codex streams unavailable');
+    }
+    const rpc = new JsonlPeer({ input: child.stdout, output: child.stdin, omitJsonrpc: true });
+    const stop = async () => {
+      rpc.close();
+      child.stdin?.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      await child.kill();
+    };
+    const peer: CodexPeer = Object.assign(rpc, { stop });
+    const probe = async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          observeCodex(peer, cliVersion),
+          new Promise<never>((_, fail) => {
+            timer = setTimeout(() => fail(new Error('Codex discovery timed out')), 7000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    try {
+      await Promise.race([
+        initializeCodex(peer),
+        new Promise<void>((_, fail) => {
+          const timer = setTimeout(() => fail(new Error('Codex initialization timed out')), 5000);
+          timer.unref();
+        }),
+      ]);
+      return {
+        probe,
+        run: (request) => {
+          if (cliVersion !== '0.173.0')
+            throw new Error('Codex runtime schema has not been validated');
+          return runCodex(peer, request);
+        },
+        close: stop,
+      };
+    } catch (error) {
+      await stop();
+      throw error;
+    }
+  },
+};

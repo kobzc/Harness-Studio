@@ -18,7 +18,9 @@ const supportedFlags = new Set([
   '--matrix',
   '--radar',
   '--fixture-runs',
+  '--operations',
 ]);
+const operationsEnabled = flags.includes('--operations');
 const nativePicker = flags.includes('--native') || flags.includes('--native-picker');
 const fixtureRunsEnabled = flags.includes('--fixture-runs');
 const nativeVerify =
@@ -32,7 +34,7 @@ if (
   flags.some((flag) => !supportedFlags.has(flag))
 ) {
   throw Error(
-    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify] [--matrix] [--radar] [--fixture-runs]',
+    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify] [--matrix] [--radar] [--fixture-runs] [--operations]',
   );
 }
 const app = resolve(appArg);
@@ -1153,6 +1155,72 @@ try {
     };
   }
 
+  if (operationsEnabled) {
+    const cli = fileURLToPath(new URL('../../apps/cli/dist/hs.mjs', import.meta.url));
+    const cliArgs = [cli, 'status', '--json', '--pipe', pipe, '--token-file', tokenPath];
+    const cliOptions = { encoding: 'utf8', windowsHide: true, timeout: 10000 };
+    const positive = JSON.parse(execFileSync(process.execPath, cliArgs, cliOptions));
+    assert.equal(positive.connected, true);
+    const published = JSON.parse(await readFile(`${tokenPath}.endpoint`, 'utf8'));
+    assert.match(published.created, /^\d+$/);
+    assert.match(published.generation, /^[a-f0-9]{24}$/);
+    const wrong = [...cliArgs];
+    wrong[wrong.indexOf('--pipe') + 1] = `${pipe}-not-registered`;
+    assert.throws(() => execFileSync(process.execPath, wrong, { ...cliOptions, stdio: 'pipe' }));
+    const malformed = join(evidence, 'unsupervised.token');
+    await writeFile(
+      `${malformed}.endpoint`,
+      JSON.stringify({ ...published, token: '0'.repeat(64) }),
+    );
+    const unsafe = [...cliArgs];
+    unsafe[unsafe.indexOf('--token-file') + 1] = malformed;
+    assert.throws(() => execFileSync(process.execPath, unsafe, { ...cliOptions, stdio: 'pipe' }));
+    checks.push(
+      'The distributed CLI authenticated the supervised Windows handle and rejected a different pipe and unprotected registration',
+    );
+
+    await button('Configurações');
+    await clickText('Abrir Configurações', '[role=menuitem]');
+    await button('Consultar Codex CLI');
+    await eventually('disabled provider readers keep the connection unavailable', () =>
+      execute(
+        'return [...document.querySelectorAll("section")].some(el => el.getAttribute("aria-label") === "Conexões com provedores" && el.innerText.includes("CLI indisponível"));',
+      ),
+    );
+    await execute(
+      'document.querySelector(\'section[aria-label="Conexões com provedores"]\').scrollIntoView({ block: "center", behavior: "instant" });',
+    );
+    await screenshot('provider-connections');
+    const tasks = await desktopRpc('tasks.list', taskRunParams);
+    const task = tasks.find((item) => item.title === taskTitle);
+    assert.ok(task);
+    const opts = await desktopRpc('dispatch.options', taskRunParams);
+    const codexTarget = opts.find(
+      (item) => item.target.provider === 'codex' && item.target.model === 'gpt-6.1-terra',
+    )?.target;
+    if (fixtureRunsEnabled) {
+      assert.ok(codexTarget);
+      const proposal = await desktopRpc('dispatch.operation.prepare', {
+        ...taskRunParams,
+        taskId: task.id,
+        target: { ...codexTarget, serviceTier: 'standard' },
+        prompt: 'Inspect the isolated QA baseline.',
+      });
+      assert.equal(proposal.authorization, 'awaiting_native_evidence');
+    }
+    await assert.rejects(
+      desktopRpc('dispatch.operation.confirm', {
+        ...taskRunParams,
+        proposalId: randomUUID(),
+        nativeApproved: true,
+      }),
+    );
+    assert.deepEqual(await desktopRpc('operations.list', taskRunParams), []);
+    checks.push(
+      'The desktop displayed unavailable provider readings, prepared a blocked turn, and rejected forged native approval',
+    );
+  }
+
   await button('Maximizar');
   await eventually('native window is maximized', () =>
     execute(
@@ -1361,6 +1429,7 @@ try {
     matrix,
     syntheticQuota: radarEnabled,
     fixtureFlow,
+    operationsEnabled,
     providerReadsDisabled: true,
   };
   await writeFile(join(evidence, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);

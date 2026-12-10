@@ -3,6 +3,8 @@ pub mod core_supervisor;
 mod desktop_access;
 pub mod fs;
 mod ipc_endpoint;
+#[cfg(windows)]
+pub use ipc_endpoint::bridge as run_cli_transport;
 pub mod job_object;
 pub mod pipe_client;
 

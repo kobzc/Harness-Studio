@@ -180,6 +180,9 @@ async function runSupervisedCore(): Promise<void> {
             throw new Error('Supervisor did not stage the secured IPC endpoint');
           }
           // The Node process holds the ownership lock through the commit.
+          if (process.platform === 'win32') {
+            renameSync(`${tokenPath}.endpoint.${stagingId}.pending`, `${tokenPath}.endpoint`);
+          }
           renameSync(`${tokenPath}.${stagingId}.pending`, tokenPath);
         },
       },

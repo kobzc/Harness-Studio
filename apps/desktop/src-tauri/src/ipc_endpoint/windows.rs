@@ -1,10 +1,14 @@
 use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::windows::fs::MetadataExt;
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle, RawHandle};
+use std::path::Path;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{LocalFree, GENERIC_READ, GENERIC_WRITE, HANDLE};
+use windows_sys::Win32::Foundation::{
+    LocalFree, FILETIME, GENERIC_READ, GENERIC_WRITE, HANDLE, WAIT_TIMEOUT,
+};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
     SetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SE_OBJECT_TYPE,
@@ -16,10 +20,15 @@ use windows_sys::Win32::Security::{
     TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ALL_ACCESS, READ_CONTROL, SECURITY_IDENTIFICATION, WRITE_DAC,
+    GetFinalPathNameByHandleW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, READ_CONTROL, SECURITY_IDENTIFICATION,
+    SYNCHRONIZE, WRITE_DAC,
 };
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 struct LocalMemory(*mut c_void);
 
@@ -62,8 +71,12 @@ fn sid_text(sid: PSID) -> io::Result<String> {
 }
 
 fn own_sid() -> io::Result<String> {
+    process_sid(unsafe { GetCurrentProcess() })
+}
+
+fn process_sid(process: HANDLE) -> io::Result<String> {
     let mut token = null_mut();
-    check(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) })?;
+    check(unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) })?;
     let token = unsafe { OwnedHandle::from_raw_handle(token) };
     let token = token.as_raw_handle();
     let mut bytes = 0;
@@ -271,6 +284,206 @@ pub fn token_options(options: &mut OpenOptions) {
     options
         .access_mode(GENERIC_WRITE | READ_CONTROL | WRITE_DAC)
         .share_mode(0);
+}
+
+#[derive(serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EndpointRecord {
+    version: u8,
+    pipe: String,
+    pid: u32,
+    created: String,
+    generation: String,
+    token: String,
+}
+
+impl EndpointRecord {
+    pub fn new(pipe: &str, pid: u32, token: &str, generation: &str) -> io::Result<Self> {
+        let process = open_process(pid)?;
+        Ok(Self {
+            version: 1,
+            pipe: pipe.into(),
+            pid,
+            created: creation_time(&process)?,
+            generation: generation.into(),
+            token: token.into(),
+        })
+    }
+}
+
+fn open_process(pid: u32) -> io::Result<OwnedHandle> {
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let process = unsafe { OwnedHandle::from_raw_handle(handle) };
+    if process_sid(process.as_raw_handle())? != own_sid()? {
+        return Err(denied("Server process SID changed"));
+    }
+    Ok(process)
+}
+
+fn creation_time(process: &OwnedHandle) -> io::Result<String> {
+    let handle = process.as_raw_handle();
+    if unsafe { WaitForSingleObject(handle, 0) } != WAIT_TIMEOUT {
+        return Err(denied("Server process exited"));
+    }
+    let mut times = [FILETIME::default(); 4];
+    let [created, exited, kernel, user] = &mut times;
+    check(unsafe { GetProcessTimes(handle, created, exited, kernel, user) })?;
+    Ok(((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime)).to_string())
+}
+
+fn read_record(path: &Path, pipe: &str) -> io::Result<EndpointRecord> {
+    if !path.is_absolute() {
+        return Err(denied("Registration path must be absolute"));
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .access_mode(GENERIC_READ | READ_CONTROL)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || metadata.len() > 4096
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    {
+        return Err(denied("Invalid IPC registration file"));
+    }
+    let mut actual = vec![0u16; 32768];
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            actual.as_mut_ptr(),
+            actual.len() as u32,
+            0,
+        )
+    };
+    if length == 0 || length as usize >= actual.len() {
+        return Err(denied("Cannot determine IPC registration path"));
+    }
+    let actual = String::from_utf16_lossy(&actual[..length as usize]);
+    let expected = path
+        .to_str()
+        .ok_or_else(|| denied("Unsupported registration path"))?;
+    let actual = actual.strip_prefix(r"\\?\").unwrap_or(&actual);
+    if !actual.eq_ignore_ascii_case(expected) || expected.starts_with(r"\\") {
+        return Err(denied("IPC registration is redirected"));
+    }
+    verify_acl(file.as_raw_handle(), SE_FILE_OBJECT, &own_sid()?)?;
+    let record: EndpointRecord = serde_json::from_reader(file.take(4097))?;
+    let hex =
+        |value: &str, length| value.len() == length && value.bytes().all(|b| b.is_ascii_hexdigit());
+    if record.version != 1
+        || record.pipe != pipe
+        || !hex(&record.token, 64)
+        || !hex(&record.generation, 24)
+        || record.created.parse::<u64>().is_err()
+    {
+        return Err(denied("Invalid IPC registration"));
+    }
+    Ok(record)
+}
+
+fn verify_connection(
+    handle: RawHandle,
+    process: &OwnedHandle,
+    record: &EndpointRecord,
+    path: &Path,
+) -> io::Result<()> {
+    verify_pipe_acl(handle)?;
+    verify_pipe_pid(handle, record.pid)?;
+    if creation_time(process)? != record.created || read_record(path, &record.pipe)? != *record {
+        return Err(denied("IPC registration generation changed"));
+    }
+    Ok(())
+}
+
+/// Authenticate the exact handle that carries the handshake and every subsequent RPC.
+pub fn bridge(pipe: &str, path: &Path) -> io::Result<()> {
+    let name = pipe
+        .strip_prefix(r"\\.\pipe\")
+        .ok_or_else(|| denied("Expected a local pipe"))?;
+    if name.is_empty() || name.len() > 240 || name.contains(['/', '\\', '\0']) {
+        return Err(denied("Invalid local pipe name"));
+    }
+    let record = read_record(path, pipe)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .access_mode(GENERIC_READ | GENERIC_WRITE | READ_CONTROL)
+        .security_qos_flags(SECURITY_IDENTIFICATION)
+        .custom_flags(FILE_FLAG_OVERLAPPED)
+        .open(pipe)?;
+    let process = open_process(record.pid)?;
+    verify_connection(file.as_raw_handle(), &process, &record, path)?;
+
+    let mut stdin = BufReader::new(io::stdin());
+    let mut line = String::new();
+    stdin.by_ref().take(8192).read_line(&mut line)?;
+    let mut hello: serde_json::Value = serde_json::from_str(&line)?;
+    if hello["method"] != "core.hello" || !hello["params"].is_object() {
+        return Err(denied("Expected the CLI handshake"));
+    }
+    verify_connection(file.as_raw_handle(), &process, &record, path)?;
+    hello["params"]["token"] = serde_json::Value::String(record.token.clone());
+    let mut bytes = serde_json::to_vec(&hello)?;
+    bytes.push(b'\n');
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    std::thread::spawn(move || loop {
+        let mut message = Vec::new();
+        match stdin
+            .by_ref()
+            .take(10 * 1024 * 1024 + 1)
+            .read_until(b'\n', &mut message)
+        {
+            Ok(0) => return,
+            Ok(_) if message.ends_with(b"\n") => {
+                if tx.blocking_send(message).is_err() {
+                    return;
+                }
+            }
+            _ => return,
+        }
+    });
+
+    // Overlapped I/O keeps reads from blocking writes on the authenticated pipe handle.
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            use tokio::net::windows::named_pipe::NamedPipeClient;
+            let mut pipe = unsafe { NamedPipeClient::from_raw_handle(file.into_raw_handle()) }?;
+            let handle = pipe.as_raw_handle();
+            verify_connection(handle, &process, &record, path)?;
+            pipe.write_all(&bytes).await?;
+            let (mut input, mut output) = tokio::io::split(pipe);
+            let send = async {
+                let mut first = true;
+                while let Some(message) = rx.recv().await {
+                    if first {
+                        verify_connection(handle, &process, &record, path)?;
+                        first = false;
+                    }
+                    output.write_all(&message).await?;
+                }
+                Ok::<(), io::Error>(())
+            };
+            let receive = async {
+                let mut stdout = io::stdout().lock();
+                let mut buffer = [0; 16384];
+                loop {
+                    let length = input.read(&mut buffer).await?;
+                    if length == 0 {
+                        return Ok(());
+                    }
+                    stdout.write_all(&buffer[..length])?;
+                    stdout.flush()?;
+                }
+            };
+            tokio::select! { value = send => value, value = receive => value }
+        })
 }
 
 #[cfg(test)]

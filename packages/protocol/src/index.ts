@@ -4,6 +4,7 @@ export * from './events.js';
 export * from './ids.js';
 export * from './insights.js';
 export * from './model.js';
+export * from './operational.js';
 export * from './quota.js';
 export * from './routing.js';
 export * from './routing-v2.js';

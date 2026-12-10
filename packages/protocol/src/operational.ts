@@ -1,0 +1,100 @@
+import { z } from 'zod';
+import { DispatchProjectSchema, DispatchTargetSchema } from './dispatch.js';
+import type { ProviderId, RuntimeId } from './ids.js';
+import { ProviderIdSchema } from './ids.js';
+import type { QuotaWindow } from './quota.js';
+
+export const ProviderProbeSchema = z.strictObject({ provider: ProviderIdSchema });
+
+export interface ProviderConnection {
+  provider: ProviderId;
+  runtime: RuntimeId;
+  version: string | null;
+  state: 'unchecked' | 'unavailable' | 'sign_in_required' | 'connected' | 'unsupported';
+  auth: 'subscription' | 'api_key' | 'unknown';
+  accountObserved: boolean;
+  workspaceName: string | null;
+  stableWorkspaceObserved: boolean;
+  plan: string | null;
+  models: Array<{ id: string; efforts: string[]; tier: string | null }>;
+  quota: QuotaWindow[];
+  ordinaryUsageAllowed: boolean | null;
+  coverage: 'unverified';
+  observedAt: string | null;
+}
+
+export const OperationalPrepareSchema = DispatchProjectSchema.extend({
+  taskId: z.string().min(1).max(80),
+  target: DispatchTargetSchema,
+  prompt: z.string().trim().min(1).max(10000),
+  checkpointId: z.string().min(1).max(80).optional(),
+});
+export const OperationalConfirmSchema = DispatchProjectSchema.extend({ proposalId: z.uuid() });
+export const OperationalRunSchema = DispatchProjectSchema.extend({
+  runId: z.string().min(1).max(80),
+});
+
+export interface OperationalProposal {
+  id: string;
+  projectId: string;
+  taskId: string;
+  target: z.output<typeof DispatchTargetSchema>;
+  taskTitle: string;
+  prompt: string;
+  checkpointId: string | null;
+  authorization: 'awaiting_native_evidence' | 'requires_confirmation';
+  expiresAt: string;
+}
+
+export interface OperationalAttempt {
+  id: string;
+  projectId: string;
+  taskId: string;
+  sessionId: string;
+  provider: ProviderId;
+  runtime: RuntimeId;
+  model: string;
+  status:
+    | 'starting'
+    | 'running'
+    | 'done'
+    | 'failed'
+    | 'interrupted'
+    | 'reconciliation_required'
+    | 'waiting_quota';
+  worktree: string | null;
+  baseSha: string;
+  headSha: string | null;
+  treeStateHash: string | null;
+  result: string | null;
+  error: string | null;
+  checkpointId: string | null;
+  capsule: OperationalCapsule | null;
+  continuedByRunId: string | null;
+  queue: {
+    state: 'waiting' | 'expired_needs_review' | 'continued';
+    nextCheckAt: string;
+    expiresAt: string;
+  } | null;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export const OperationalCapsuleSchema = z.strictObject({
+  version: z.literal(1),
+  projectId: z.string().min(1),
+  taskId: z.string().min(1),
+  sourceRunId: z.string().min(1),
+  sourceSessionId: z.string().min(1),
+  provider: ProviderIdSchema,
+  objective: z.string(),
+  specRef: z.string().nullable(),
+  worktree: z.string().min(1),
+  baseSha: z.string().min(1),
+  headSha: z.string().min(1),
+  treeStateHash: z.string().regex(/^[a-f0-9]{64}$/),
+  result: z.string().nullable(),
+  eventId: z.string().min(1),
+  capturedAt: z.iso.datetime(),
+});
+export type OperationalCapsule = z.infer<typeof OperationalCapsuleSchema>;

@@ -37,6 +37,7 @@ async function execCli(
       stderr += chunk;
     },
     env,
+    connect: CoreRpcClient.connectUnsupervisedForTest,
   });
   return { exitCode, stdout, stderr };
 }

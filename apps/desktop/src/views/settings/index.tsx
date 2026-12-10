@@ -5,6 +5,7 @@ import { useQuotaOrbMode } from '../../indicators/useQuotaOrbMode';
 import { persistSetting } from '../../lib/settings';
 import { type QuotaOrbMode, useUiStore } from '../../store/ui';
 import type { ThemeMode, ThemeName } from '../../theme/theme';
+import { ProviderConnections } from '../runs/ProviderConnections';
 import { AttestationsSection } from './AttestationsSection';
 import { BillingGuard } from './BillingSection';
 import { GeminiDockFields } from './GeminiDockSection';
@@ -179,6 +180,8 @@ export function SettingsView() {
         </p>
         <GeminiDockFields value={geminiDock} onChange={changeGeminiDock} />
       </Section>
+
+      <ProviderConnections />
 
       <Section id="billing" title={t('settings.section.billing')}>
         <BillingGuard />

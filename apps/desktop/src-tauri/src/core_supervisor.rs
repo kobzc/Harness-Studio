@@ -1,4 +1,4 @@
-use crate::ipc_endpoint::{secure_and_stage, Bootstrap, StagedToken};
+use crate::ipc_endpoint::{stage_supervised_endpoint, Bootstrap, StagedToken};
 use crate::pipe_client::{resolve_data_dir, resolve_pipe_path, resolve_token_path, PipeClient};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -604,7 +604,7 @@ where
                         let token = bootstrap.tool_token.clone();
                         let staging_id = bootstrap.staging_id.clone();
                         staging_task = Some(tokio::task::spawn_blocking(move || {
-                            secure_and_stage(&resolve_pipe_path(), &resolve_token_path(), pid, &token, &staging_id)
+                            stage_supervised_endpoint(&resolve_pipe_path(), &resolve_token_path(), pid, &token, &staging_id)
                         }));
                     } else if event == BootEvent::Ready && ipc_published {
                         if let Some(pid) = child_pid {

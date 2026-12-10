@@ -1,0 +1,67 @@
+import type { DispatchTarget, ProviderConnection, ProviderId, RuntimeId } from '@hs/protocol';
+import type { ContextEvidence, ProviderIdentity } from '../../billing/provider-context.js';
+import type { JsonlPeerLike } from '../../proc/jsonl-peer.js';
+
+export type TurnEvent =
+  | { type: 'progress'; item: string }
+  | { type: 'message'; text: string }
+  | { type: 'tool_started' | 'tool_finished'; id: string };
+
+export interface TurnResult {
+  status: 'done' | 'failed' | 'interrupted' | 'waiting_quota';
+  sessionRef: string | null;
+  text: string | null;
+  /** Ambiguous effects require reconciliation before using a checkpoint. */
+  effectsUnknown: boolean;
+}
+
+export interface TurnRequest {
+  worktree: string;
+  target: DispatchTarget;
+  prompt: string;
+  signal: AbortSignal;
+  beforeSend: () => Promise<void>;
+  onEvent: (event: TurnEvent) => void;
+}
+
+export interface NativeObservation {
+  connection: ProviderConnection;
+  /** Only an authenticated native source can supply the scoped, exact evidence. */
+  authorization: { identity: ProviderIdentity; evidence: ContextEvidence } | null;
+}
+
+export interface ProviderTransport {
+  probe(): Promise<NativeObservation>;
+  run(request: TurnRequest): Promise<TurnResult>;
+  close(): Promise<void>;
+}
+
+export interface OperationalAdapter {
+  provider: ProviderId;
+  runtime: RuntimeId;
+  supportsReadOnlyAdmission(version: string): boolean;
+  open(cwd: string): Promise<ProviderTransport>;
+}
+
+export interface CodexPeer extends JsonlPeerLike {
+  stop(): Promise<void>;
+}
+
+export function unchecked(provider: ProviderId, runtime: RuntimeId): ProviderConnection {
+  return {
+    provider,
+    runtime,
+    version: null,
+    state: 'unchecked',
+    auth: 'unknown',
+    accountObserved: false,
+    workspaceName: null,
+    stableWorkspaceObserved: false,
+    plan: null,
+    models: [],
+    quota: [],
+    ordinaryUsageAllowed: null,
+    coverage: 'unverified',
+    observedAt: null,
+  };
+}

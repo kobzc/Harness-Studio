@@ -121,6 +121,16 @@ export class FixtureRunsRepo {
     ).map(fromRow);
   }
 
+  hasActiveRun(projectId: string, taskId: string): boolean {
+    return (
+      this.handle.db
+        .prepare(
+          "SELECT 1 FROM runs WHERE project_id = ? AND task_id = ? AND status IN ('starting', 'running') LIMIT 1",
+        )
+        .get(projectId, taskId) !== undefined
+    );
+  }
+
   active(projectId?: string, taskId?: string): RunRecord[] {
     const query = this.handle.db.prepare(`${SELECT} WHERE r.status = 'running'
       ${projectId === undefined ? '' : 'AND f.project_id = ? AND f.task_id = ?'}`);

@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -79,6 +79,17 @@ export function removeTokenFileIfOwned(tokenPath: string, token: string): void {
   }
   if (current === token) {
     removeTokenFile(tokenPath);
+  }
+}
+
+/** The Windows registration is only deleted while the publication lock is held. */
+export function removeEndpointIfOwned(tokenPath: string, token: string): void {
+  const endpoint = `${tokenPath}.endpoint`;
+  try {
+    const record = JSON.parse(readFileSync(endpoint, 'utf8')) as { token?: string };
+    if (record.token === token) unlinkSync(endpoint);
+  } catch {
+    // Missing, invalid or already reclaimed registrations are inert.
   }
 }
 

@@ -146,7 +146,7 @@ export class FixtureRunService {
       checkActive();
       const duplicate = existing();
       if (duplicate) return { summary: duplicate };
-      if (this.repos.fixtureRuns.active(projectId, taskId).length > 0) {
+      if (this.repos.fixtureRuns.hasActiveRun(projectId, taskId)) {
         throw new FixtureRunError(
           'TASK_RUN_ACTIVE',
           'This task already has an active fixture run.',

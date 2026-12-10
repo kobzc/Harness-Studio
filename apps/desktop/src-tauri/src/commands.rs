@@ -45,6 +45,9 @@ pub async fn core_call(
         Access::ConfirmVerify { project_id } => {
             confirm_verify(&state, &window, project_id, &params).await
         }
+        Access::ConfirmOperation { project_id } => {
+            confirm_operation(&state, &window, project_id, &params).await
+        }
         Access::Read
         | Access::Preferences {
             layout_project: None,
@@ -90,7 +93,11 @@ async fn confirm_verify(
     if active.as_str() != Some(project_id) {
         return Err(denied());
     }
-    let preview = call_core(state, "verify.describe", json!({"id":project_id})).await?;
+    let mut description = json!({"id":project_id});
+    if let Some(run_id) = params.get("operationalRunId") {
+        description["operationalRunId"] = run_id.clone();
+    }
+    let preview = call_core(state, "verify.describe", description).await?;
     let digest = preview
         .get("digest")
         .and_then(Value::as_str)
@@ -138,6 +145,59 @@ async fn confirm_verify(
     drop(selection);
     drop(_dialog);
     reply.wait().await.map_err(CoreCallError::from)
+}
+
+async fn confirm_operation(
+    state: &AppState,
+    window: &WebviewWindow,
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, CoreCallError> {
+    let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+    let revision = *state.selection.revision.lock().await;
+    let project = registered_project(state, project_id).await?;
+    let proposal = call_core(state, "dispatch.operation.describe", params.clone()).await?;
+    if proposal["authorization"].as_str() != Some("requires_confirmation") {
+        return Err(denied());
+    }
+    let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
+    let heading = match locale.as_str() {
+        Some("en") => "Send this one standard read-only turn if included coverage is confirmed?",
+        Some("es") => "¿Enviar este turno de solo lectura estándar si se confirma la cobertura incluida?",
+        _ => "Enviar este único turno padrão de somente leitura se a cobertura incluída for confirmada?",
+    };
+    let target = &proposal["target"];
+    let provider = target["provider"].as_str().ok_or_else(denied)?;
+    let model = target["model"].as_str().ok_or_else(denied)?;
+    let effort = target["effort"].as_str().ok_or_else(denied)?;
+    let title = proposal["taskTitle"].as_str().ok_or_else(denied)?;
+    let prompt = proposal["prompt"].as_str().ok_or_else(denied)?;
+    let (send, receive) = oneshot::channel();
+    window
+        .dialog()
+        .message(format!(
+            "{heading}\n\n{}\n{provider} · {model} · {effort}\n{title}\n\n{prompt}",
+            project.root_path
+        ))
+        .title("Harness Studio")
+        .parent(window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |accepted| {
+            let _ = send.send(accepted);
+        });
+    if !receive.await.unwrap_or(false) {
+        return Err(denied());
+    }
+    let selection = state.selection.current(revision).await.ok_or_else(denied)?;
+    let mut approved = params.clone();
+    approved["nativeApproved"] = Value::Bool(true);
+    let call = state
+        .pipe_client
+        .begin_call("dispatch.operation.confirm", approved)
+        .await?;
+    drop(selection);
+    call.wait().await.map_err(CoreCallError::from)
 }
 
 /// Only the OS picker can supply the path for this desktop registration command.

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useT } from '../../i18n';
 import { FixtureControls } from '../runs/FixtureControls';
+import { OperationalHistory } from '../runs/OperationalRuns';
 import { ReportView } from './ReportView';
 
 export interface VerifyProgressStep {
@@ -174,6 +175,7 @@ export function TaskDetail({
         </div>
 
         <FixtureControls projectId={projectId} taskId={task.id} />
+        <OperationalHistory projectId={projectId} taskId={task.id} />
 
         <VerifyProgressPanel
           verifySteps={verifySteps}

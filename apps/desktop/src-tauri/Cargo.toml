@@ -5,6 +5,7 @@ description = "Harness Studio desktop shell (Tauri v2)"
 authors = ["Harness Studio Contributors"]
 license = "Apache-2.0"
 edition = "2021"
+default-run = "harness-studio"
 
 [lib]
 name = "harness_studio_lib"

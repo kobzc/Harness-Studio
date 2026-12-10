@@ -101,7 +101,7 @@ export class ProviderContextsRepo {
         accountRef,
         workspaceRef,
         generation: same ? current.generation : (current?.generation ?? 0) + 1,
-        generationStartedAt: same ? current.generationStartedAt : observedAt,
+        generationStartedAt: same ? current.generationStartedAt : pending.startedAt,
         observedAt,
         expiresAt: observedAt + DISCOVERY_TTL_MS,
         mode: observation.mode,

@@ -18,6 +18,15 @@ import type {
   InsightsSummary,
   PerfSnapshot,
 } from './insights.js';
+import type {
+  OperationalAttempt,
+  OperationalConfirmSchema,
+  OperationalPrepareSchema,
+  OperationalProposal,
+  OperationalRunSchema,
+  ProviderConnection,
+  ProviderProbeSchema,
+} from './operational.js';
 import type { QuotaWindow } from './quota.js';
 import type { RoutingPolicy } from './routing.js';
 import type { RoutingPolicyV2 } from './routing-v2.js';
@@ -261,6 +270,22 @@ export interface RpcMethods {
     params: Record<string, never>;
     result: CapabilityRow[];
   };
+  'providers.connections': { params: Record<string, never>; result: ProviderConnection[] };
+  'providers.discover': { params: z.input<typeof ProviderProbeSchema>; result: ProviderConnection };
+  'dispatch.operation.prepare': {
+    params: z.input<typeof OperationalPrepareSchema>;
+    result: OperationalProposal;
+  };
+  'dispatch.operation.confirm': {
+    params: z.input<typeof OperationalConfirmSchema>;
+    result: OperationalAttempt;
+  };
+  'operations.list': {
+    params: { projectId: string; taskId?: string };
+    result: OperationalAttempt[];
+  };
+  'operations.get': { params: z.input<typeof OperationalRunSchema>; result: OperationalAttempt };
+  'operations.stop': { params: z.input<typeof OperationalRunSchema>; result: OperationalAttempt };
   'dispatch.runFixture': { params: z.input<typeof FixtureStartSchema>; result: FixtureRunSummary };
   'runs.list': { params: z.input<typeof FixtureListSchema>; result: FixtureRunSummary[] };
   'runs.get': { params: z.input<typeof FixtureRunSchema>; result: FixtureRunSummary };
@@ -309,7 +334,7 @@ export interface RpcMethods {
     result: ScriptRunResult;
   };
   'verify.describe': {
-    params: { id: string };
+    params: { id: string; operationalRunId?: string };
     result: { digest: string; commands: Array<{ run: string[]; cwd: string; envKeys: string[] }> };
   };
   'verify.latest': { params: { projectId: string; taskId: string }; result: VerifyResult | null };
@@ -320,6 +345,7 @@ export interface RpcMethods {
       taskId?: string;
       requireActiveProject?: true;
       expectedConfigDigest?: string;
+      operationalRunId?: string;
     };
     result: VerifyResult;
   };

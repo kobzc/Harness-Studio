@@ -15,6 +15,7 @@ import { CoreConnectionError, CoreRpcClient, CoreRpcError } from './client.js';
 export interface CliIo {
   stdout: (chunk: string) => void;
   stderr: (chunk: string) => void;
+  connect?: typeof CoreRpcClient.connect;
   env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -299,7 +300,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
 
   try {
     const connectClient = async (): Promise<CoreRpcClient> => {
-      client = await CoreRpcClient.connect({
+      client = await (io.connect ?? CoreRpcClient.connect)({
         pipePath: getStringFlag(parsed.flags, 'pipe'),
         tokenPath: getStringFlag(parsed.flags, 'token-file'),
         dataDir: getStringFlag(parsed.flags, 'data-dir'),
