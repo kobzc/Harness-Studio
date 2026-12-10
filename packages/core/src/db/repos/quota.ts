@@ -8,6 +8,7 @@ import {
   QuotaStateSchema,
   type QuotaWindow,
   QuotaWindowSchema,
+  quotaAtTime,
 } from '@hs/protocol';
 import { ulid } from 'ulid';
 import type { DatabaseHandle } from '../sqlite.js';
@@ -212,14 +213,14 @@ export class QuotaRepo {
     return row ? mapSnapshotRow(row) : null;
   }
 
-  listLatestWindows(provider?: ProviderId): QuotaWindow[] {
+  listLatestWindows(provider?: ProviderId, now = Date.now()): QuotaWindow[] {
     const latestRows = this.listLatest(provider);
 
     return latestRows.map((row) => {
       const priorValid =
         row.state === 'unavailable' ? this.lastValid(row.providerId, row.bucket, row.window) : null;
 
-      return QuotaWindowSchema.parse({
+      const window = QuotaWindowSchema.parse({
         providerId: row.providerId,
         plan: row.plan,
         bucket: row.bucket,
@@ -234,6 +235,7 @@ export class QuotaRepo {
         lastValid: priorValid ? toSnapshotValue(priorValid) : null,
         rawRef: row.rawRef,
       });
+      return quotaAtTime(window, now);
     });
   }
 }

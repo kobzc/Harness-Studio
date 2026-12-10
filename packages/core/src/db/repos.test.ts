@@ -170,6 +170,20 @@ describe('db repositories CRUD & invariants', () => {
     expect(repos.quota.lastValid('codex', 'codex', '5h')).toEqual(obs2);
     expect(repos.quota.listLatest()).toEqual([claude7d, unavail]);
     expect(repos.quota.listLatest('codex')).toEqual([unavail]);
+    const reset = Date.parse('2026-12-10T00:00:00Z');
+    expect(repos.quota.listLatestWindows('claude', reset - 1)[0]).toMatchObject({
+      state: 'observed',
+      usedPct: 12,
+      lastValid: null,
+    });
+    expect(repos.quota.listLatestWindows('claude', reset)[0]).toMatchObject({
+      state: 'unavailable',
+      reason: 'window_expired',
+      usedPct: null,
+      remainingFraction: null,
+      lastValid: { usedPct: 12, remainingFraction: 0.88, readAt: '2026-12-04T12:05:00Z' },
+    });
+    expect(repos.quota.lastValid('claude', 'claude', '7d')).toEqual(claude7d);
 
     const windows = repos.quota.listLatestWindows('codex');
     expect(windows).toHaveLength(1);

@@ -50,7 +50,10 @@ describe('perf.mark first-useful-data (D-05)', () => {
   });
 
   it('emits exactly once after an observed window is displayed, and never again', async () => {
-    const core = setup([quotaWindow(), quotaWindow({ providerId: 'claude', bucket: 'claude' })]);
+    const core = setup([
+      quotaWindow({ resetsAt: null }),
+      quotaWindow({ providerId: 'claude', bucket: 'claude', resetsAt: null }),
+    ]);
     renderWithQuery(
       <>
         <QuotaOrb provider="codex" />
@@ -66,6 +69,16 @@ describe('perf.mark first-useful-data (D-05)', () => {
     await screen.findAllByTestId('quota-orb-codex');
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(marks(core).length).toBe(1);
+  });
+
+  it('shows an expired observation as unavailable without marking first useful data', async () => {
+    const expired = quotaWindow({ resetsAt: new Date(Date.now() - 60_000).toISOString() });
+    const core = setup([expired]);
+    renderWithQuery(<QuotaOrb provider="codex" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('quota-orb-codex').dataset.orbState).toBe('unavailable'),
+    );
+    expect(marks(core)).toEqual([]);
   });
 
   it('does not emit for test-seam windows that did not come from the core', async () => {

@@ -140,6 +140,7 @@ const KNOWN_REASONS = new Set([
   'parse_error',
   'inbox_empty',
   'rate_limited',
+  'window_expired',
   'plan_window_not_applicable',
   'plan_window_contradiction',
   'unknown',

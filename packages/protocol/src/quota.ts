@@ -31,6 +31,30 @@ export interface QuotaWindow extends QuotaSnapshotValue {
   rawRef: string | null;
 }
 
+/** A known reset ends the current window. The persisted observation remains historical. */
+export function quotaAtTime(window: QuotaWindow, now: number): QuotaWindow {
+  if (
+    window.state !== 'observed' ||
+    window.resetsAt === null ||
+    !(Date.parse(window.resetsAt) <= now)
+  ) {
+    return window;
+  }
+  return {
+    ...window,
+    state: 'unavailable',
+    reason: 'window_expired',
+    usedPct: null,
+    remainingFraction: null,
+    lastValid: {
+      usedPct: window.usedPct,
+      remainingFraction: window.remainingFraction,
+      resetsAt: window.resetsAt,
+      readAt: window.readAt,
+    },
+  };
+}
+
 export const QuotaWindowSchema: z.ZodType<QuotaWindow> = z
   .object({
     providerId: ProviderIdSchema,

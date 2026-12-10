@@ -352,6 +352,7 @@ describe('telemetry/quota/scheduler', () => {
       quotaRepo: repo,
       readers: {},
       planByProvider: { claude: 'claude:max' },
+      now: () => new Date('2026-12-01T00:00:00Z'),
       rawDir,
       onUpdated: (payload) => events.push(payload),
     });

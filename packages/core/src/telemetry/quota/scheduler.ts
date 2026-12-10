@@ -78,7 +78,7 @@ export class QuotaScheduler {
   }
 
   list(provider?: ProviderId): QuotaWindow[] {
-    return this.quotaRepo.listLatestWindows(provider);
+    return this.quotaRepo.listLatestWindows(provider, this.now().getTime());
   }
 
   async refresh(provider?: ProviderId, options: QuotaRefreshOptions = {}): Promise<QuotaWindow[]> {

@@ -10,7 +10,7 @@ export function quotaWindow(overrides: Partial<QuotaWindow> = {}): QuotaWindow {
     state: 'observed',
     usedPct: 30,
     remainingFraction: 0.7,
-    resetsAt: '2026-12-05T14:00:00.000Z',
+    resetsAt: null,
     readAt: '2026-12-05T11:59:00.000Z',
     reason: null,
     source: 'codex-appserver',

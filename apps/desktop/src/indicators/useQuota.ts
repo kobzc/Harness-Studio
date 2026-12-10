@@ -1,4 +1,9 @@
-import type { ProviderId, QuotaWindow, RpcNotifications } from '@hs/protocol';
+import {
+  type ProviderId,
+  type QuotaWindow,
+  quotaAtTime,
+  type RpcNotifications,
+} from '@hs/protocol';
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { coreCall, coreErrorInfo } from '../lib/core';
 import { useUiStore } from '../store/ui';
@@ -20,11 +25,12 @@ export function mergeQuotaUpdate(
   const keyOf = (window: QuotaWindow) =>
     JSON.stringify([window.providerId, window.bucket, window.window]);
   const merged = new Map(previous.map((window) => [keyOf(window), window]));
+  const now = Date.now();
   for (const window of update.windows) {
     const key = keyOf(window);
     const current = merged.get(key);
     if (!current?.readAt || !window.readAt || current.readAt <= window.readAt) {
-      merged.set(key, window);
+      merged.set(key, quotaAtTime(window, now));
     }
   }
   return [...merged.values()];
@@ -54,7 +60,8 @@ export function useQuota() {
       try {
         const windows = await coreCall('quota.list', {});
         useQuotaFaultStore.getState().clear();
-        return windows;
+        const now = Date.now();
+        return windows.map((window) => quotaAtTime(window, now));
       } catch (error) {
         useQuotaFaultStore.getState().set(faultOf(error));
         throw error;

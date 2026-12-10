@@ -352,6 +352,8 @@ describe('createCoreComposition', () => {
 
 describe('runCoreMain composition root', () => {
   test('quota.refresh via RPC returns observed windows for all 3 providers and emits quota.updated', async () => {
+    // Evaluate the recorded quota windows before their original reset times.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-01T00:00:00Z'));
     const dataDir = createTempDir();
     const fixtures = await createFixtureReaders();
 
