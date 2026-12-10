@@ -5,7 +5,7 @@ param(
   [Parameter(Mandatory)]
   [string]$AppPath,
   [Parameter(Mandatory)]
-  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review')]
+  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal')]
   [string]$Action,
   [string]$FixtureRoot,
   [string]$ExpectedPath
@@ -78,7 +78,7 @@ if ($dialog.Current.ProcessId -ne $AppPid -or $dialog.Current.ClassName -ne '#32
 
 $target = $handle
 $wParam = [IntPtr]::Zero
-if ($Action -eq 'confirm-verify' -or $Action -eq 'confirm-review') {
+if ($Action -in @('confirm-verify', 'confirm-review', 'confirm-terminal')) {
   $fixtureText = $dialog.FindAll($scope::Descendants,
     $condition::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))
   $dialogText = @($fixtureText | ForEach-Object { $_.Current.Name }) -join "`n"
@@ -91,6 +91,13 @@ if ($Action -eq 'confirm-verify' -or $Action -eq 'confirm-review') {
     -not $dialogText.Contains($ExpectedPath) -or $dialogText -notmatch 'harness-review/draft_[A-Z0-9]{26}'
   )) {
     throw 'The review confirmation does not describe the isolated fixture'
+  }
+  if ($Action -eq 'confirm-terminal' -and (
+    -not $ExpectedPath -or -not $FixtureRoot -or
+    -not [string]::Equals((Split-Path -Parent $ExpectedPath), $FixtureRoot, [StringComparison]::OrdinalIgnoreCase) -or
+    -not $dialogText.Contains($ExpectedPath) -or $dialogText -notmatch 'terminal manual'
+  )) {
+    throw 'The terminal confirmation does not describe the isolated fixture'
   }
   # rfd uses TaskDialogIndirect. Simulate its standard OK button on this fixture dialog.
   $message = 0x0400 + 102 # TDM_CLICK_BUTTON

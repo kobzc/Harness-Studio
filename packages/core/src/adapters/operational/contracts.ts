@@ -1,4 +1,10 @@
-import type { DispatchTarget, ProviderConnection, ProviderId, RuntimeId } from '@hs/protocol';
+import type {
+  DispatchTarget,
+  ProviderConnection,
+  ProviderId,
+  RuntimeId,
+  ToolApproval,
+} from '@hs/protocol';
 import type { ContextEvidence, ProviderIdentity } from '../../billing/provider-context.js';
 import type { JsonlPeerLike } from '../../proc/jsonl-peer.js';
 import type { NormalizedTokenDelta } from '../../telemetry/shared.js';
@@ -24,6 +30,8 @@ export interface TurnRequest {
   prompt: string;
   resumeSession?: string;
   access?: 'read_only' | 'isolated_write';
+  bridgeUrl?: string;
+  approveTool?: (operation: ToolApproval['operation'], paths: string[]) => Promise<boolean>;
   signal: AbortSignal;
   beforeSend: () => Promise<void>;
   onEvent: (event: TurnEvent) => void;

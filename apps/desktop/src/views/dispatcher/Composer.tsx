@@ -1,4 +1,4 @@
-import type { DispatchTarget, ProviderId } from '@hs/protocol';
+import type { DispatchTarget, OperationalAttempt, ProviderId } from '@hs/protocol';
 import { Lock, Send, Zap } from 'lucide-react';
 import { type FormEvent, type KeyboardEvent, useId, useState } from 'react';
 import { type MessageKey, useT } from '../../i18n';
@@ -46,10 +46,10 @@ export function Composer({
 }: ComposerProps) {
   const { t } = useT();
   const reasonId = useId();
-  const resumeId = useId();
   // The Direct target survives switching to another mode and back.
   const [provider, setProvider] = useState<ProviderId>('codex');
   const [target, setTarget] = useState<DispatchTarget | null>(null);
+  const [resume, setResume] = useState<OperationalAttempt | null>(null);
 
   const sends = mode === 'zero';
   const canSend = sends && !busy && draft.trim().length > 0;
@@ -99,14 +99,19 @@ export function Composer({
               <TargetPicker
                 projectId={projectId}
                 provider={provider}
-                onProviderChange={setProvider}
+                onProviderChange={(choice) => {
+                  setResume(null);
+                  setProvider(choice);
+                }}
                 target={target}
                 onTargetChange={setTarget}
               />
-              <ResumePicker describedBy={resumeId} />
-              <span id={resumeId} className="text-[11px] text-subtle">
-                {unavailable} · {t('dispatcher.resume.explanation')}
-              </span>
+              <ResumePicker
+                projectId={projectId}
+                provider={provider}
+                selected={resume}
+                onSelect={setResume}
+              />
             </>
           )}
           <span className="flex-1" />
@@ -130,7 +135,13 @@ export function Composer({
         </div>
       </form>
       {mode === 'direct' && (
-        <OperationalLaunch projectId={projectId} target={target} prompt={draft} />
+        <OperationalLaunch
+          key={resume?.id ?? 'fresh'}
+          projectId={projectId}
+          target={target}
+          prompt={draft}
+          resumeRun={resume}
+        />
       )}
       {mode === 'direct' && <DispatcherFixtures projectId={projectId} target={target} />}
 

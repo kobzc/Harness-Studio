@@ -1,0 +1,207 @@
+import {
+  type DelegationRequest,
+  DelegationRequestSchema,
+  type OperationalAttempt,
+  type ProviderId,
+} from '@hs/protocol';
+import { ulid } from 'ulid';
+import { z } from 'zod';
+import type { DbRow } from '../db/repos/shared.js';
+import { redact } from '../raw/redact.js';
+import { OperationError } from '../runs/errors.js';
+import type { OperationalStore } from '../runs/operational-store.js';
+import type { BridgeTool } from './mcp.js';
+
+function decode(row: DbRow): DelegationRequest {
+  return {
+    ...DelegationRequestSchema.parse(JSON.parse(String(row.input_json))),
+    id: String(row.id),
+    parentRunId: String(row.parent_run_id),
+    taskId: String(row.task_id),
+    mode: row.mode as DelegationRequest['mode'],
+    state: row.state as DelegationRequest['state'],
+    childRunId: row.child_run_id as string | null,
+    createdAt: String(row.created_at),
+  };
+}
+
+const limit = 30;
+const noArgs = z.strictObject({});
+
+export class DelegationQueue {
+  private readonly automatic = new Map<string, number>();
+  private readonly store: OperationalStore;
+
+  constructor(store: OperationalStore) {
+    this.store = store;
+    // Process restart forfeits any consent whose provider turn had not been safely recorded.
+    store.db.db
+      .prepare("UPDATE delegation_requests SET state='blocked' WHERE state='claimed'")
+      .run();
+  }
+
+  list(projectId: string): DelegationRequest[] {
+    return this.store.db.db
+      .prepare('SELECT * FROM delegation_requests WHERE project_id=? ORDER BY id DESC LIMIT ?')
+      .all(projectId, limit)
+      .map(decode);
+  }
+
+  get(projectId: string, id: string) {
+    const row = this.store.db.db
+      .prepare('SELECT * FROM delegation_requests WHERE project_id=? AND id=?')
+      .get(projectId, id);
+    if (!row)
+      throw new OperationError('DELEGATION_UNAVAILABLE', 'Delegation is outside this project.');
+    return { ...decode(row), policyVersion: Number(row.policy_version) };
+  }
+
+  update(
+    projectId: string,
+    id: string,
+    expected: DelegationRequest['state'],
+    next: DelegationRequest['state'],
+    child: string | null = null,
+  ) {
+    return (
+      this.store.db.db
+        .prepare(
+          'UPDATE delegation_requests SET state=?, child_run_id=? WHERE project_id=? AND id=? AND state=?',
+        )
+        .run(next, child, projectId, id, expected).changes === 1
+    );
+  }
+
+  findAutomatic(projectId: string) {
+    const now = Date.now();
+    for (const [id, expires] of this.automatic) if (expires <= now) this.automatic.delete(id);
+    return this.list(projectId).find(
+      (ticket) =>
+        ticket.state === 'pending' &&
+        ticket.mode === 'semi_autonomous' &&
+        this.automatic.has(ticket.parentRunId) &&
+        this.store.get(projectId, ticket.parentRunId)?.status === 'done',
+    );
+  }
+
+  tools({
+    parent,
+    mode,
+    policyVersion,
+    budget,
+    isCurrent,
+    providers,
+    check,
+    notify,
+  }: {
+    parent: OperationalAttempt;
+    mode: DelegationRequest['mode'];
+    policyVersion: number;
+    budget: number;
+    isCurrent(): boolean;
+    providers: readonly ProviderId[];
+    check(target: DelegationRequest['target'], role: DelegationRequest['role']): void;
+    notify(type: string, payload: Record<string, unknown>): void;
+  }): BridgeTool[] {
+    if (mode === 'semi_autonomous') this.automatic.set(parent.id, Date.now() + 10 * 60_000);
+    const admit = () => {
+      if (!isCurrent() || this.store.get(parent.projectId, parent.id)?.status !== 'running')
+        throw new Error('Coordinator unavailable.');
+    };
+    return [
+      {
+        name: 'hs_peers_status',
+        description: 'Read quota and recent cache observations in the active project.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        call: (raw) => {
+          noArgs.parse(raw);
+          admit();
+          const sessions = this.store.repos.sessions.list(parent.projectId);
+          return providers.map((provider) => ({
+            provider,
+            quota: this.store.repos.quota.listLatestWindows(provider),
+            sessions: sessions
+              .filter((session) => session.provider === provider)
+              .slice(0, 5)
+              .map(({ id, warmth, effectiveModel }) => ({ id, warmth, effectiveModel })),
+            policyVersion,
+          }));
+        },
+      },
+      {
+        name: 'hs_handoff_read',
+        description: 'Read the sanitized checkpoint evidence for this task.',
+        inputSchema: {
+          type: 'object',
+          properties: { checkpointId: { type: 'string' } },
+          required: ['checkpointId'],
+          additionalProperties: false,
+        },
+        call: (raw) => {
+          admit();
+          const { checkpointId } = z.strictObject({ checkpointId: z.string().max(80) }).parse(raw);
+          const run = this.store
+            .list(parent.projectId, parent.taskId)
+            .find((item) => item.checkpointId === checkpointId);
+          if (!run?.capsule) throw new Error('Checkpoint unavailable.');
+          const {
+            checkpointId: id,
+            capsule: { objective, specRef, headSha, treeStateHash, eventId, result },
+          } = run;
+          const reference = { id, objective, specRef, headSha, treeStateHash, eventId };
+          return {
+            ...reference,
+            result:
+              result &&
+              redact(result).slice(0, Math.max(0, 2450 - JSON.stringify(reference).length)),
+          };
+        },
+      },
+      {
+        name: 'hs_delegate_peer',
+        description:
+          'Queue a scoped read-only peer turn. The desktop enforces its route, budget and approval.',
+        inputSchema: z.toJSONSchema(DelegationRequestSchema),
+        call: (raw) => {
+          admit();
+          const input = DelegationRequestSchema.parse(raw);
+          if (input.target.speed !== 'standard' || input.target.serviceTier !== 'standard')
+            throw new Error('Only standard coverage is allowed.');
+          check(input.target, input.role);
+          const id = this.store.db.transaction(() => {
+            const counts = this.store.db.db
+              .prepare(
+                "SELECT count(*) AS n FROM delegation_requests WHERE task_id=? AND project_id=? AND state IN ('pending', 'claimed', 'started', 'blocked')",
+              )
+              .get(parent.taskId, parent.projectId);
+            if (Number(counts?.n) >= Math.min(limit, budget))
+              throw new Error('Delegation budget exceeded.');
+            const id = ulid();
+            this.store.db.db
+              .prepare(
+                "INSERT INTO delegation_requests VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL)",
+              )
+              .run(
+                id,
+                parent.id,
+                parent.projectId,
+                parent.taskId,
+                JSON.stringify({ ...input, prompt: redact(input.prompt) }),
+                mode,
+                policyVersion,
+                new Date().toISOString(),
+              );
+            return id;
+          });
+          notify('operation.delegation_requested', {
+            id,
+            role: input.role,
+            provider: input.target.provider,
+            mode,
+          });
+          return { id, state: 'pending' };
+        },
+      },
+    ];
+  }
+}

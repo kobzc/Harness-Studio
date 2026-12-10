@@ -8,8 +8,7 @@ import type {
   RecommendedTarget,
 } from '@hs/protocol';
 import type { z } from 'zod';
-import type { PricingRepo } from '../db/repos/pricing.js';
-import { resolvePriceRate } from '../pricing/compute.js';
+import { type PriceRateSource, resolvePriceRate } from '../pricing/compute.js';
 import { decideRoute, type RouteContext } from './decision.js';
 
 type Request = z.output<typeof RecommendationSchema>;
@@ -63,9 +62,10 @@ export function recommend(
   context: RouteContext,
   request: Request,
   policyVersion: number,
-  pricing: PricingRepo,
+  pricing: PriceRateSource,
   connections: ProviderConnection[],
   signals?: (target: DispatchTarget) => PersonalSignals,
+  affinity?: (target: DispatchTarget) => boolean,
 ): Recommendation {
   const asOf = new Date(context.now ?? Date.now()).toISOString();
   const preview = decideRoute(context, request);
@@ -124,6 +124,9 @@ export function recommend(
     return {
       option,
       ...(signals && option.availability === 'ok' ? { personal: signals(option.target) } : {}),
+      ...(affinity && option.availability === 'ok' && affinity(option.target)
+        ? { cacheAffinity: true as const }
+        : {}),
       capability,
       remainingPct: remaining.length ? Math.min(...remaining) : null,
       quotaResetsAt:
@@ -185,8 +188,16 @@ export function recommend(
       x.option.target.provider === y.option.target.provider &&
       x.option.target.model === y.option.target.model
     )
-      return xEffort - yEffort || a.index - b.index;
-    return (x.apiCost?.usd ?? Infinity) - (y.apiCost?.usd ?? Infinity) || a.index - b.index;
+      return (
+        xEffort - yEffort ||
+        Number(!!y.cacheAffinity) - Number(!!x.cacheAffinity) ||
+        a.index - b.index
+      );
+    return (
+      (x.apiCost?.usd ?? Infinity) - (y.apiCost?.usd ?? Infinity) ||
+      Number(!!y.cacheAffinity) - Number(!!x.cacheAffinity) ||
+      a.index - b.index
+    );
   });
   return { asOf, policyVersion, candidates: adjusted.map(({ row }) => row) };
 }

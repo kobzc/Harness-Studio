@@ -31,8 +31,37 @@ export const PersonalPreferenceSchema = DispatchProjectSchema.extend({
   scope: z.enum(['off', 'project', 'profile']),
 });
 export const CatalogPreferenceSchema = z.strictObject({ automatic: z.boolean() });
+export const PriceVersionSchema = z.strictObject({
+  version: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/i),
+});
+export const CacheAffinitySchema = DispatchProjectSchema.extend({ enabled: z.boolean() });
+export interface CacheProfileStatus {
+  enabled: boolean;
+  profiles: Array<{
+    provider: string;
+    model: string;
+    result: {
+      seed: number;
+      pairs: number;
+      estimate: number;
+      lower: number;
+      upper: number;
+      ttlSec: number;
+      passed: boolean;
+    };
+    pairs: Array<{ freshRunId: string; resumedRunId: string }>;
+  }>;
+}
 export interface CatalogStatus {
   automatic: boolean;
+  prices?: {
+    activeVersion: string;
+    versions: string[];
+    lastCheck: {
+      at: string;
+      status: 'updated' | 'no_change' | 'failed_network' | 'failed_validation' | 'offline';
+    } | null;
+  };
   snapshots: Array<{
     provider: string;
     digest: string;

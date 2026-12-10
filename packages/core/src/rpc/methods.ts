@@ -2,8 +2,10 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AppLocaleSchema,
+  CacheAffinitySchema,
   CatalogPreferenceSchema,
   ContinuationSchema,
+  DelegationKeySchema,
   DispatchPreviewSchema,
   DispatchProjectSchema,
   DraftImportSchema,
@@ -24,6 +26,7 @@ import {
   OperationalRunSchema,
   PersonalPreferenceSchema,
   PROVIDER_IDS,
+  PriceVersionSchema,
   PromptLabSchema,
   PromptPreflightSchema,
   type ProviderId,
@@ -44,6 +47,7 @@ import {
   type RpcNotificationName,
   type RpcNotifications,
   TaskClassSchema,
+  ToolApprovalKeySchema,
   WriteDraftSchema,
   WritePublishSchema,
   WriteReviewSchema,
@@ -77,6 +81,7 @@ import {
   buildSummary,
 } from '../insights/index.js';
 import { seedDefaultPriceTables } from '../pricing/seed-2026-12-01.js';
+import { PriceCatalog, pricingRates } from '../pricing/sync.js';
 import { ProjectConfigError } from '../project/config.js';
 import {
   ACTIVE_PROJECT_SETTING_KEY,
@@ -94,6 +99,7 @@ import { QuotaAutomation } from '../runs/quota-automation.js';
 import { FixtureRunError, type FixtureRunService, runSummary } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
+import { type CacheCalibration, calibrateProjectCache } from '../sessions/warm-cache.js';
 import { getProjectSpecStatus } from '../spec/status.js';
 import { TasksService, TasksServiceError } from '../tasks/service.js';
 import { createCoreVerifyDeps } from '../verify/adapter.js';
@@ -315,6 +321,7 @@ const KNOWN_SETTING_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   locale: AppLocaleSchema,
   allow_additional_billing: z.literal(false),
   active_project_id: z.string().min(1).nullable(),
+  capture_shortcut: z.boolean(),
 };
 
 function validateAndNormalizeSettingValue(
@@ -666,7 +673,12 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     paramsSchema: sessionsListParams,
     handler: (rawParams) => {
       const { projectId } = rawParams as z.infer<typeof sessionsListParams>;
-      return projectId === undefined ? [] : deps.repos.sessions.list(requireProject(projectId).id);
+      return projectId === undefined
+        ? []
+        : deps.repos.sessions.list(
+            requireProject(projectId).id,
+            deps.repos.settings.get<CacheCalibration[]>(`cache_calibration:${projectId}`) ?? [],
+          );
     },
   });
 
@@ -1302,12 +1314,12 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     now: Date.now(),
   });
 
-  const recommendFor = (request: z.output<typeof RecommendationSchema>) =>
+  const recommendFor = (request: z.output<typeof RecommendationSchema>, affinityTarget?: string) =>
     recommend(
       dispatchContext(request.projectId),
       request,
       deps.repos.routingPolicies.getLatest(request.projectId)?.policyVersion ?? 0,
-      deps.repos.pricing,
+      pricingRates(deps.repos),
       deps.operations?.connections() ?? [],
       (target) =>
         deps.repos.productRecords.signals(
@@ -1318,6 +1330,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           ) ?? 'profile',
           request.projectId,
         ),
+      affinityTarget ? (target) => JSON.stringify(target) === affinityTarget : undefined,
     );
   registry.register('dispatch.recommend', {
     paramsSchema: RecommendationSchema,
@@ -1330,6 +1343,43 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The active desktop project is required.');
     return project;
   };
+  const readCacheSettings = (projectId: string) => ({
+    enabled: deps.repos.settings.get<boolean>(`cache_affinity:${projectId}`) === true,
+    profiles: deps.repos.settings.get<CacheCalibration[]>(`cache_calibration:${projectId}`) ?? [],
+  });
+  registry.register('cache.status', {
+    paramsSchema: DispatchProjectSchema,
+    handler: (raw, ctx) =>
+      readCacheSettings(requireActiveDesktop((raw as { projectId: string }).projectId, ctx).id),
+  });
+  registry.register('cache.calibrate', {
+    paramsSchema: DispatchProjectSchema,
+    handler: (raw, ctx) => {
+      const project = requireActiveDesktop((raw as { projectId: string }).projectId, ctx);
+      const profiles = calibrateProjectCache(deps.repos.productRecords.handle, project.id);
+      deps.repos.settings.set(`cache_calibration:${project.id}`, profiles);
+      if (!profiles.some((profile) => profile.result.passed))
+        deps.repos.settings.set(`cache_affinity:${project.id}`, false);
+      return readCacheSettings(project.id);
+    },
+  });
+  registry.register('cache.affinity', {
+    paramsSchema: CacheAffinitySchema,
+    handler: (raw, ctx) => {
+      const { projectId, enabled } = raw as z.output<typeof CacheAffinitySchema>;
+      requireActiveDesktop(projectId, ctx);
+      if (
+        enabled &&
+        !readCacheSettings(projectId).profiles.some((profile) => profile.result.passed)
+      )
+        throw new RpcError(
+          RPC_ERROR_CODES.INVALID_PARAMS,
+          'A successful paired calibration is required.',
+        );
+      deps.repos.settings.set(`cache_affinity:${projectId}`, enabled);
+      return readCacheSettings(projectId);
+    },
+  });
   registry.register('context.inventory', {
     paramsSchema: DispatchProjectSchema,
     handler: (raw, ctx) =>
@@ -1374,10 +1424,15 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     });
   }
   const product = deps.repos.productRecords;
+  const pricing = new PriceCatalog(deps.repos);
   const automaticCatalog = () => deps.repos.settings.get<boolean>('catalog_auto_refresh') === true;
+  const catalogStatus = () => ({
+    ...product.catalogs(automaticCatalog()),
+    prices: pricing.status(),
+  });
   registry.register('catalog.status', {
     paramsSchema: EmptyParamsSchema,
-    handler: () => product.catalogs(automaticCatalog()),
+    handler: catalogStatus,
   });
   registry.register('catalog.preference', {
     paramsSchema: CatalogPreferenceSchema,
@@ -1386,7 +1441,16 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The supervised desktop is required.');
       const { automatic } = raw as z.output<typeof CatalogPreferenceSchema>;
       deps.repos.settings.set('catalog_auto_refresh', automatic);
-      return product.catalogs(automatic);
+      return catalogStatus();
+    },
+  });
+  registry.register('catalog.usePrices', {
+    paramsSchema: PriceVersionSchema,
+    handler: (raw, ctx) => {
+      if (!ctx.supervised)
+        throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The supervised desktop is required.');
+      pricing.use((raw as z.output<typeof PriceVersionSchema>).version);
+      return catalogStatus();
     },
   });
   registry.register('feedback.get', {
@@ -1595,12 +1659,85 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         return {
           policyVersion: deps.repos.routingPolicies.getLatest(projectId)?.policyVersion ?? 0,
           quotaFloor: current.policy.budget.quota_floor_pct,
+          coordinator: {
+            ...current.policy.orchestrator,
+            budget: current.policy.budget.max_delegations_per_task,
+            depth: current.policy.budget.max_depth,
+          },
         };
       };
     const automation = new QuotaAutomation(operations);
+    registry.register('orchestrator.requests', {
+      paramsSchema: DispatchProjectSchema,
+      handler: (raw, ctx) => {
+        const { projectId } = raw as z.output<typeof DispatchProjectSchema>;
+        requireActiveDesktop(projectId, ctx);
+        return operations.delegations.list(projectId);
+      },
+    });
+    registry.register('orchestrator.prepare', {
+      paramsSchema: DelegationKeySchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, id } = raw as z.output<typeof DelegationKeySchema>;
+          return operations.prepareDelegation(
+            requireActiveDesktop(projectId, ctx),
+            id,
+            routeGuard(projectId, ctx, false),
+          );
+        }),
+    });
+    registry.register('orchestrator.decline', {
+      paramsSchema: DelegationKeySchema,
+      handler: (raw, ctx) => {
+        const { projectId, id } = raw as z.output<typeof DelegationKeySchema>;
+        requireActiveDesktop(projectId, ctx);
+        operations.delegations.update(projectId, id, 'pending', 'declined');
+        return {};
+      },
+    });
+    registry.register('approvals.list', {
+      paramsSchema: OperationalRunSchema,
+      handler: (raw, ctx) => {
+        const { projectId, runId } = raw as z.output<typeof OperationalRunSchema>;
+        requireActiveDesktop(projectId, ctx);
+        return operations.approvals.list(projectId, runId);
+      },
+    });
+    registry.register('approvals.describe', {
+      paramsSchema: ToolApprovalKeySchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId, id } = raw as z.output<typeof ToolApprovalKeySchema>;
+          requireActiveDesktop(projectId, ctx);
+          return operations.approvals.describe(projectId, runId, id);
+        }),
+    });
+    const ResolveToolApprovalSchema = ToolApprovalKeySchema.extend({
+      approve: z.boolean(),
+      nativeApproved: z.literal(true),
+    });
+    registry.register('approvals.resolve', {
+      paramsSchema: ResolveToolApprovalSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId, id, approve } = raw as z.output<
+            typeof ResolveToolApprovalSchema
+          >;
+          requireActiveDesktop(projectId, ctx);
+          return operations.approvals.resolve(projectId, runId, id, approve);
+        }),
+    });
     if (deps.supervised)
       operations.installMaintenance(async () => {
         const ctx = { client: 'scheduler', supervised: true };
+        const lastPriceCheck = pricing.status().lastCheck?.at;
+        if (
+          automaticCatalog() &&
+          (!lastPriceCheck || Date.now() - Date.parse(lastPriceCheck) >= 24 * 60 * 60 * 1000)
+        ) {
+          void pricing.refresh().catch(() => undefined);
+        }
         const projectId = deps.repos.settings.get<string>(ACTIVE_PROJECT_SETTING_KEY);
         if (!projectId || !deps.repos.projects.getById(projectId)) return;
         const project = requireActiveDesktop(projectId, ctx);
@@ -1609,6 +1746,20 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
             deps.repos.tasks.getById(id),
           );
         } finally {
+          const ticket = operations.delegations.findAutomatic(project.id);
+          if (ticket) {
+            try {
+              const guard = routeGuard(projectId, ctx, true);
+              const route = guard(ticket.taskId, ticket.target, 'read_only', ticket.role);
+              if (route.coordinator.mode === 'semi_autonomous') {
+                const prepared = await operations.prepareDelegation(project, ticket.id, guard);
+                if (prepared.authorization === 'requires_confirmation')
+                  await operations.confirm(projectId, prepared.id, guard);
+              }
+            } catch {
+              operations.delegations.update(projectId, ticket.id, 'pending', 'blocked');
+            }
+          }
           const previous = deps.repos.settings.get<number>('catalog_last_refresh') ?? 0;
           if (automaticCatalog() && Date.now() - previous >= 6 * 60 * 60 * 1000) {
             deps.repos.settings.set('catalog_last_refresh', Date.now());
@@ -1664,14 +1815,30 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       const task = deps.repos.tasks.getById(attempt.taskId);
       if (!task || task.projectId !== projectId)
         throw new OperationError('TASK_NOT_FOUND', 'Task unavailable in this project.');
-      const recommendations = recommendFor({
-        projectId,
-        taskClass: task.class ?? 'N1',
-        role: 'implementation',
-        access: 'read_only',
-        scope: 'localized',
-        nature: 'localized_change',
-      });
+      const cache = readCacheSettings(projectId);
+      const cachedSession = cache.enabled
+        ? deps.repos.sessions
+            .list(projectId, cache.profiles)
+            .find(
+              (session) =>
+                session.id === attempt.sessionId &&
+                session.warmth.resumable &&
+                session.warmth.state === 'hot' &&
+                !session.warmth.unsuitable &&
+                session.worktree === attempt.worktree,
+            )
+        : undefined;
+      const recommendations = recommendFor(
+        {
+          projectId,
+          taskClass: task.class ?? 'N1',
+          role: 'implementation',
+          access: 'read_only',
+          scope: 'localized',
+          nature: 'localized_change',
+        },
+        cachedSession ? JSON.stringify(operations.store.target(attempt.id)) : undefined,
+      );
       return {
         task,
         plan: continuationPlan(attempt, recommendations.candidates, memory, Date.now()),
@@ -1764,10 +1931,11 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       handler: async (raw, ctx) => {
         const { projectId } = raw as { projectId: string };
         const project = requireActiveDesktop(projectId, ctx);
-        await Promise.allSettled(
-          [...new Set(project.allowedProviders)].map((provider) => operations.probe(provider)),
-        );
-        return product.catalogs(automaticCatalog());
+        await Promise.allSettled([
+          pricing.refresh(),
+          ...[...new Set(project.allowedProviders)].map((provider) => operations.probe(provider)),
+        ]);
+        return catalogStatus();
       },
     });
     registry.register('providers.login', {

@@ -1,0 +1,149 @@
+import '@xterm/xterm/css/xterm.css';
+import { invoke } from '@tauri-apps/api/core';
+import { FitAddon } from '@xterm/addon-fit';
+import { Terminal } from '@xterm/xterm';
+import { useEffect, useRef, useState } from 'react';
+import { useT } from '../i18n';
+import { isTauriRuntime } from '../lib/core';
+import { runButton } from '../views/runs/RunDetails';
+
+type TerminalOutput = { bytes: number[]; truncated: boolean; ended: boolean };
+type Action =
+  | { type: 'read' | 'close' }
+  | { type: 'resize'; cols: number; rows: number }
+  | { type: 'write'; bytes: number[] };
+
+function control(token: string, action: Action) {
+  return invoke<TerminalOutput | null>('terminal_control', { token, action });
+}
+
+export default function TerminalPanel({ projectId }: { projectId: string }) {
+  const { t } = useT();
+  const host = useRef<HTMLElement>(null);
+  const [opening, setOpening] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const labels = useRef(t);
+  labels.current = t;
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const connect = async () => {
+    setOpening(true);
+    setError(null);
+    try {
+      const id = await invoke<string>('terminal_open', { projectId, cols: 80, rows: 24 });
+      if (mounted.current) setToken(id);
+      else await control(id, { type: 'close' });
+    } catch (cause) {
+      if (mounted.current && cause !== 'TERMINAL_CANCELLED') setError(String(cause));
+    } finally {
+      if (mounted.current) setOpening(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!token || !host.current) return;
+    const terminalId = token;
+    const element = host.current;
+    const colors = getComputedStyle(element);
+    const terminal = new Terminal({
+      fontFamily: 'JetBrains Mono Variable, monospace',
+      fontSize: 13,
+      scrollback: 2000,
+      cursorBlink: false,
+      theme: {
+        background: colors.backgroundColor,
+        foreground: colors.color,
+        cursor: colors.color,
+      },
+    });
+    const fit = new FitAddon();
+    terminal.loadAddon(fit);
+    terminal.open(element);
+    terminal.focus();
+    const send = (action: Action) => {
+      void control(terminalId, action).catch((cause) => {
+        if (!disposed) setError(String(cause));
+      });
+    };
+    let disposed = false;
+    let next: ReturnType<typeof setTimeout>;
+    let writes = Promise.resolve();
+    const encoder = new TextEncoder();
+    const input = terminal.onData((data) => {
+      const bytes = Array.from(encoder.encode(data));
+      writes = writes
+        .then(async () => {
+          if (!disposed) await control(terminalId, { type: 'write', bytes });
+        })
+        .catch((cause) => {
+          if (!disposed) setError(String(cause));
+        });
+    });
+    const size = terminal.onResize(({ cols, rows }) => send({ type: 'resize', cols, rows }));
+    const resize = new ResizeObserver(() => fit.fit());
+    resize.observe(element);
+    fit.fit();
+    const poll = async () => {
+      try {
+        const output = await control(terminalId, { type: 'read' });
+        if (disposed || !output) return;
+        if (output.truncated) terminal.writeln(labels.current('terminal.truncated'));
+        if (output.bytes.length) terminal.write(Uint8Array.from(output.bytes));
+        if (output.ended) {
+          terminal.writeln(labels.current('terminal.ended'));
+          terminal.options.disableStdin = true;
+          return;
+        }
+        next = setTimeout(poll, 75);
+      } catch (cause) {
+        if (!disposed) setError(String(cause));
+      }
+    };
+    void poll();
+    return () => {
+      disposed = true;
+      clearTimeout(next);
+      resize.disconnect();
+      size.dispose();
+      input.dispose();
+      terminal.dispose();
+      void control(terminalId, { type: 'close' }).catch(() => undefined);
+    };
+  }, [token]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {token ? (
+        <section
+          ref={host}
+          aria-label={t('terminal.title')}
+          className="min-h-0 flex-1 bg-surface px-2 py-1 text-fg"
+        />
+      ) : (
+        <div className="flex flex-wrap items-center gap-3 px-3 py-2">
+          <button
+            type="button"
+            className={runButton}
+            disabled={opening || !isTauriRuntime()}
+            onClick={() => void connect()}
+          >
+            {t('terminal.start')}
+          </button>
+          <span className="text-xs text-muted">{t('terminal.manual')}</span>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="px-3 pb-2 text-xs text-crit">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

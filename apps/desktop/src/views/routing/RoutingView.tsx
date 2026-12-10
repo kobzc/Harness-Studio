@@ -17,7 +17,7 @@ import { CheckCircle2, RotateCcw, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
-import { coreCall, subscribeCoreNotification } from '../../lib/core';
+import { coreCall, coreErrorInfo, subscribeCoreNotification } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
 import { hsEditorTheme } from '../../theme/codemirror';
 import { ModelRecommendations } from '../runs/Intelligence';
@@ -137,6 +137,78 @@ function DecisionOption({ option }: { option: DispatchOption }) {
       {' · '}
       {t(`dispatcher.preview.${option.reason}`)}
     </li>
+  );
+}
+
+function CacheCalibrationControl({ projectId }: { projectId: string }) {
+  const { t, fmt } = useT();
+  const [open, setOpen] = useState(false);
+  const client = useQueryClient();
+  const key = ['cache-calibration', projectId];
+  const status = useQuery({
+    queryKey: key,
+    queryFn: () => coreCall('cache.status', { projectId }),
+    enabled: open,
+  });
+  const calibration = useMutation({
+    mutationFn: () => coreCall('cache.calibrate', { projectId }),
+    onSuccess: (result) => {
+      client.setQueryData(key, result);
+      void client.invalidateQueries({ queryKey: ['sessions', 'list', projectId] });
+    },
+  });
+  const affinity = useMutation({
+    mutationFn: (enabled: boolean) => coreCall('cache.affinity', { projectId, enabled }),
+    onSuccess: (result) => client.setQueryData(key, result),
+  });
+  const error = status.error ?? calibration.error ?? affinity.error;
+  return (
+    <details
+      className="space-y-2 rounded-xl border border-line bg-panel/50 p-4 text-xs"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary className="cursor-pointer text-sm font-semibold">{t('cache.calibration')}</summary>
+      {open && (
+        <>
+          <button
+            type="button"
+            className={buttonClass}
+            disabled={calibration.isPending}
+            onClick={() => calibration.mutate()}
+          >
+            {t('cache.evaluate')}
+          </button>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={status.data?.enabled ?? false}
+              disabled={affinity.isPending || !status.data?.profiles.some((p) => p.result.passed)}
+              onChange={(e) => affinity.mutate(e.currentTarget.checked)}
+            />
+            {t('cache.affinity')}
+          </label>
+          {status.data?.profiles.length === 0 && <p className="text-muted">{t('cache.noPairs')}</p>}
+          <ul className="space-y-1">
+            {status.data?.profiles.map(({ provider, model, result }) => (
+              <li key={`${provider}:${model}`}>
+                {model} ·{' '}
+                {t('cache.interval', {
+                  count: result.pairs,
+                  low: fmt.number(result.lower * 100),
+                  high: fmt.number(result.upper * 100),
+                  seed: result.seed,
+                })}
+              </li>
+            ))}
+          </ul>
+          {error && (
+            <p className="text-crit" role="alert">
+              {coreErrorInfo(error).message}
+            </p>
+          )}
+        </>
+      )}
+    </details>
   );
 }
 
@@ -460,6 +532,7 @@ function ProjectRouting({ projectId }: { projectId: string }) {
           </fieldset>
           <Simulator projectId={projectId} policy={policy} role={role} taskClass={taskClass} />
           <ModelRecommendations projectId={projectId} role={role} taskClass={taskClass} />
+          <CacheCalibrationControl projectId={projectId} />
           <PolicyHistory projectId={projectId} version={version} />
           <RecentRuns routing />
         </>

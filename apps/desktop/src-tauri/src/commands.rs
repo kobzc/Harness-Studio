@@ -20,6 +20,8 @@ pub struct AppState {
     pub supervisor: Arc<CoreSupervisor>,
     pub pipe_client: Arc<PipeClient>,
     pub selection: DesktopSelection,
+    pub terminal: Arc<crate::terminal::TerminalState>,
+    pub gemini: crate::gemini::DockState,
 }
 
 #[tauri::command]
@@ -34,6 +36,7 @@ pub async fn core_call(
         Access::Selection => {
             let mut revision = state.selection.revision.lock().await;
             *revision = revision.wrapping_add(1);
+            state.terminal.close();
             call_core(&state, &method, params).await
         }
         Access::Preferences {
@@ -55,18 +58,339 @@ pub async fn core_call(
             confirm_continuation(&state, &window, project_id, &params).await
         }
         Access::ConfirmProviderLogin => confirm_provider_login(&state, &window, &params).await,
+        Access::ConfirmTool => confirm_tool(&state, &window, params).await,
         Access::OpenGemini => {
             window
                 .opener()
-                .open_url("https://gemini.google.com/app", None::<&str>)
+                .open_url(crate::gemini::URL, None::<&str>)
                 .map_err(|_| denied())?;
             Ok(json!({}))
         }
+        Access::DockGemini => gemini_dock(&state, &window).await,
+        Access::UndockGemini => gemini_undock(&state, &window, false).await,
+        Access::GeminiStatus => gemini_status(&state, &window).await,
+        Access::CaptureShortcut => capture_settings(&state, &window).await,
         Access::Read
         | Access::Preferences {
             layout_project: None,
         }
-        | Access::Workspace => call_core(&state, &method, params).await,
+        | Access::Workspace => {
+            let result = call_core(&state, &method, params).await?;
+            if method == "dispatch.runFixture" {
+                let _ = gemini_undock(&state, &window, true).await;
+            }
+            Ok(result)
+        }
+    }
+}
+
+async fn confirm_tool(
+    state: &AppState,
+    window: &WebviewWindow,
+    mut params: Value,
+) -> Result<Value, CoreCallError> {
+    if params["approve"].as_bool() != Some(false) {
+        let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+        let revision = *state.selection.revision.lock().await;
+        let key = json!({ "projectId": params["projectId"], "runId": params["runId"], "id": params["id"] });
+        let card = call_core(state, "approvals.describe", key).await?;
+        let paths = card["paths"].as_array().ok_or_else(denied)?;
+        let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
+        let operation = match (card["operation"].as_str(), locale.as_str()) {
+            (Some("read_file"), Some("en")) => "Allow one read of these worktree files?",
+            (Some("read_file"), Some("es")) => "¿Permitir una lectura de estos archivos?",
+            (Some("read_file"), _) => "Permitir uma leitura destes arquivos na worktree?",
+            (Some("isolated_patch"), Some("en")) => "Allow this change to the isolated worktree?",
+            (Some("isolated_patch"), Some("es")) => {
+                "¿Permitir este cambio en el árbol de trabajo aislado?"
+            }
+            (Some("isolated_patch"), _) => "Permitir esta alteração na worktree isolada?",
+            _ => return Err(denied()),
+        };
+        let (send, receive) = oneshot::channel();
+        window
+            .dialog()
+            .message(format!(
+                "{operation}\n\n{}",
+                paths
+                    .iter()
+                    .map(Value::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ))
+            .title("Harness Studio")
+            .parent(window)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancel)
+            .show(move |accepted| {
+                let _ = send.send(accepted);
+            });
+        let accepted = receive.await.unwrap_or(false);
+        let _selection = state.selection.current(revision).await.ok_or_else(denied)?;
+        params["approve"] = json!(accepted);
+        params["nativeApproved"] = json!(true);
+        return call_core(state, "approvals.resolve", params).await;
+    }
+    params["nativeApproved"] = json!(true);
+    call_core(state, "approvals.resolve", params).await
+}
+
+#[cfg(windows)]
+async fn gemini_settings(state: &AppState) -> Result<crate::gemini::Settings, CoreCallError> {
+    let value = call_core(state, "settings.get", json!({"key":"gemini_dock"})).await?;
+    if value.is_null() {
+        return Ok(crate::gemini::Settings {
+            auto_fullscreen_on_dispatch: true,
+            ..Default::default()
+        });
+    }
+    serde_json::from_value(value).map_err(|_| denied())
+}
+
+fn dock_error(message: String) -> CoreCallError {
+    CoreCallError::Rpc {
+        rpc_code: -32008,
+        message,
+        data: Some(json!({"code":"E_GEMINI_DOCK"})),
+    }
+}
+
+async fn gemini_dock(state: &AppState, window: &WebviewWindow) -> Result<Value, CoreCallError> {
+    #[cfg(windows)]
+    {
+        let mut slot = state.gemini.try_lock().map_err(|_| denied())?;
+        if slot.is_some() {
+            return Ok(json!({"docked":true}));
+        }
+        let settings = gemini_settings(state).await?;
+        if window.is_fullscreen().unwrap_or(false) {
+            window
+                .set_fullscreen(false)
+                .map_err(|e| dock_error(e.to_string()))?;
+        }
+        let hwnd = window.hwnd().map_err(|e| dock_error(e.to_string()))?.0 as isize;
+        *slot = Some(
+            tokio::task::spawn_blocking(move || crate::gemini::dock(hwnd, &settings))
+                .await
+                .map_err(|e| dock_error(e.to_string()))?
+                .map_err(dock_error)?,
+        );
+        let _ = window.emit("dock://state", true);
+        Ok(json!({"docked":true}))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, window);
+        Err(dock_error("The native Gemini Dock requires Windows".into()))
+    }
+}
+
+async fn gemini_undock(
+    state: &AppState,
+    window: &WebviewWindow,
+    on_dispatch: bool,
+) -> Result<Value, CoreCallError> {
+    #[cfg(windows)]
+    {
+        let mut slot = state.gemini.try_lock().map_err(|_| denied())?;
+        if slot.is_none() {
+            return Ok(json!({"docked":false}));
+        }
+        let settings = gemini_settings(state).await?;
+        if on_dispatch && !settings.auto_fullscreen_on_dispatch {
+            return Ok(json!({"docked":true}));
+        }
+        if let Some(dock) = slot.take() {
+            tokio::task::spawn_blocking(move || {
+                crate::gemini::undock(dock, settings.on_undock, on_dispatch)
+            })
+            .await
+            .map_err(|e| dock_error(e.to_string()))?;
+            let _ = window.emit("dock://state", false);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (state, window, on_dispatch);
+    Ok(json!({"docked":false}))
+}
+
+async fn gemini_status(state: &AppState, window: &WebviewWindow) -> Result<Value, CoreCallError> {
+    #[cfg(windows)]
+    {
+        let mut slot = state.gemini.lock().await;
+        if slot.as_ref().is_some_and(crate::gemini::alive) {
+            return Ok(json!({"docked":true}));
+        }
+        if let Some(dock) = slot.take() {
+            tokio::task::spawn_blocking(move || {
+                crate::gemini::undock(dock, crate::gemini::Undock::LeaveOpen, false)
+            })
+            .await
+            .map_err(|e| dock_error(e.to_string()))?;
+            let _ = window.emit("dock://state", false);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (state, window);
+    Ok(json!({"docked":false}))
+}
+
+#[cfg(windows)]
+fn capture_key() -> tauri_plugin_global_shortcut::Shortcut {
+    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyH)
+}
+
+async fn capture_settings(
+    state: &AppState,
+    window: &WebviewWindow,
+) -> Result<Value, CoreCallError> {
+    #[cfg(windows)]
+    {
+        use tauri_plugin_global_shortcut::GlobalShortcutExt;
+        let enabled = call_core(state, "settings.get", json!({"key":"capture_shortcut"}))
+            .await?
+            .as_bool()
+            == Some(true);
+        let keyboard = window.global_shortcut();
+        let key = capture_key();
+        let result = match (enabled, keyboard.is_registered(key)) {
+            (true, false) => keyboard.register(key),
+            (false, true) => keyboard.unregister(key),
+            _ => Ok(()),
+        };
+        result.map_err(|e| dock_error(e.to_string()))?;
+        Ok(json!({"registered":enabled}))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, window);
+        Ok(json!({"registered":false}))
+    }
+}
+
+#[cfg(windows)]
+pub async fn capture_draft(app: AppHandle) {
+    use tauri::Manager;
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _selection = state.selection.revision.lock().await;
+    if !matches!(call_core(&state, "settings.get", json!({"key":"capture_shortcut"})).await, Ok(value) if value.as_bool() == Some(true))
+    {
+        return;
+    }
+    let result = call_core(&state, "settings.get", json!({"key":"active_project_id"})).await;
+    let Ok(Value::String(project)) = result else {
+        return;
+    };
+    let body = tokio::task::spawn_blocking(|| {
+        clipboard_win::get_clipboard::<String, _>(clipboard_win::formats::Unicode)
+    })
+    .await;
+    let Ok(Ok(text)) = body else { return };
+    if text.trim().is_empty() || text.len() > 204800 {
+        return;
+    }
+    if call_core(
+        &state,
+        "drafts.import",
+        json!({"projectId":project,"text":text}),
+    )
+    .await
+    .is_ok()
+    {
+        let _ = window.emit("draft://captured", project);
+    }
+}
+
+#[tauri::command]
+pub async fn terminal_open(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    project_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let _dialog = state
+            .selection
+            .dialog
+            .try_lock()
+            .map_err(|e| e.to_string())?;
+        let revision = *state.selection.revision.lock().await;
+        let project = registered_project(&state, &project_id)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let active = call_core(&state, "settings.get", json!({"key":"active_project_id"}))
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        if active.as_str() != Some(&project_id) {
+            return Err("The project is no longer active".into());
+        }
+        let locale = call_core(&state, "settings.get", json!({"key":"locale"}))
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let message = match locale.as_str() {
+            Some("en") => "Open a manual terminal? Commands will run with your Windows permissions.",
+            Some("es") => "¿Abrir una terminal manual? Los comandos se ejecutan con tus permisos de Windows.",
+            _ => "Abrir um terminal manual? Os comandos serão executados com suas permissões do Windows.",
+        };
+        let (send, receive) = oneshot::channel();
+        window
+            .dialog()
+            .message(format!("{message}\n\n{}", project.root_path))
+            .title("Harness Studio")
+            .parent(&window)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancel)
+            .show(move |accepted| {
+                let _ = send.send(accepted);
+            });
+        if !receive.await.unwrap_or(false) {
+            return Err("TERMINAL_CANCELLED".into());
+        }
+        let _selection = state
+            .selection
+            .current(revision)
+            .await
+            .ok_or("The project changed")?;
+        let root = ensure_registered_root(&state, &project.root_path)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let terminal = Arc::clone(&state.terminal);
+        tokio::task::spawn_blocking(move || terminal.start(&root, cols, rows))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, state, project_id, cols, rows);
+        Err("The integrated terminal requires Windows".into())
+    }
+}
+
+#[tauri::command]
+pub async fn terminal_control(
+    state: State<'_, AppState>,
+    token: String,
+    action: crate::terminal::Action,
+) -> Result<Option<crate::terminal::Output>, String> {
+    #[cfg(windows)]
+    {
+        let terminal = Arc::clone(&state.terminal);
+        tokio::task::spawn_blocking(move || terminal.control(&token, action))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, token, action);
+        Err("The integrated terminal requires Windows".into())
     }
 }
 
@@ -193,11 +517,18 @@ async fn confirm_operation(
     };
     let resume = proposal["resume"].as_str().ok_or_else(denied)?;
     let role = proposal["role"].as_str().ok_or_else(denied)?;
+    let coordinator = match (proposal["coordinator"].as_str(), locale.as_str()) {
+        (Some("semi_autonomous"), Some("en")) => "\nFuture read-only delegations may start within the current routing budget.",
+        (Some("semi_autonomous"), Some("es")) => "\nLas delegaciones de lectura pueden iniciarse dentro del presupuesto actual.",
+        (Some("semi_autonomous"), _) => "\nDelegações futuras somente leitura podem iniciar dentro do orçamento da política atual.",
+        (Some("copilot"), _) => "\nMCP · copilot",
+        _ => "",
+    };
     let (send, receive) = oneshot::channel();
     window
         .dialog()
         .message(format!(
-            "{heading}\n\n{}\n{provider} · {model} · {effort}\n{access} · {resume} · {role}\n{title}\n\n{prompt}",
+            "{heading}\n\n{}\n{provider} · {model} · {effort}\n{access} · {resume} · {role}{coordinator}\n{title}\n\n{prompt}",
             project.root_path
         ))
         .title("Harness Studio")
@@ -218,7 +549,9 @@ async fn confirm_operation(
         .begin_call("dispatch.operation.confirm", approved)
         .await?;
     drop(selection);
-    call.wait().await.map_err(CoreCallError::from)
+    let result = call.wait().await.map_err(CoreCallError::from)?;
+    let _ = gemini_undock(state, window, true).await;
+    Ok(result)
 }
 
 async fn confirm_provider_login(

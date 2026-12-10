@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useT } from '../../i18n';
 import { coreCall, coreErrorInfo } from '../../lib/core';
+import { fsReadFile, fsSearchFiles } from '../../lib/fs';
+import { useActiveProject } from '../../lib/projects';
 import { useUiStore } from '../../store/ui';
 import { runButton } from './RunDetails';
 
@@ -16,11 +18,20 @@ function PromptWorkspace({ projectId }: { projectId: string }) {
   const { t } = useT();
   const client = useQueryClient();
   const id = useId();
+  const project = useActiveProject();
   const ready = useUiStore((state) => state.coreStatus.state === 'ready');
   const [selected, select] = useState<PromptLabEntry | null>(null);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [precision, setPrecision] = useState(false);
+  const [fileQuery, setFileQuery] = useState('');
+  const [files, setFiles] = useState<string[]>([]);
+  const rootPath = project?.id === projectId ? project.rootPath : null;
+  const search = useQuery({
+    queryKey: ['prompt-lab-files', rootPath, fileQuery],
+    queryFn: () => fsSearchFiles(rootPath ?? '', fileQuery.trim(), 12),
+    enabled: Boolean(rootPath && fileQuery.trim().length >= 2),
+  });
   const cacheKey = ['prompt-lab', projectId];
   const entries = useQuery({
     queryKey: cacheKey,
@@ -37,7 +48,19 @@ function PromptWorkspace({ projectId }: { projectId: string }) {
     },
   });
   const preview = useMutation({
-    mutationFn: () => coreCall('prompt.preflight', { text: body, precision }),
+    mutationFn: async () => {
+      if (files.length && !rootPath) throw new Error(t('gemini.contextRead'));
+      const sources = await Promise.all(
+        files.map(async (path) => {
+          const file = await fsReadFile(rootPath ?? '', path, 4800);
+          if (file.content === null || file.binary || file.lossy || file.truncated) {
+            throw new Error(`${t('gemini.contextRead')} ${path}`);
+          }
+          return `--- ${path} ---\n${file.content}`;
+        }),
+      );
+      return coreCall('prompt.preflight', { text: [body, ...sources].join('\n\n'), precision });
+    },
   });
   const copy = useMutation({ mutationFn: (text: string) => navigator.clipboard.writeText(text) });
   const error = entries.error ?? save.error ?? preview.error ?? copy.error;
@@ -47,6 +70,8 @@ function PromptWorkspace({ projectId }: { projectId: string }) {
     setBody(entry?.body ?? '');
     preview.reset();
     copy.reset();
+    setFiles([]);
+    setFileQuery('');
   };
   return (
     <section className="mx-auto max-w-4xl space-y-4 p-6 text-xs">
@@ -96,6 +121,61 @@ function PromptWorkspace({ projectId }: { projectId: string }) {
               preview.reset();
             }}
           />
+          <details className="rounded border border-line p-2">
+            <summary className="cursor-pointer">{t('gemini.contextFiles')}</summary>
+            <input
+              type="search"
+              className="mt-2 w-full rounded border border-line bg-ground p-2"
+              aria-label={t('gemini.searchFiles')}
+              value={fileQuery}
+              onChange={(e) => setFileQuery(e.currentTarget.value)}
+            />
+            <ul className="mt-2 space-y-1">
+              {files.map((path) => (
+                <li key={path} className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 break-all">{path}</span>
+                  <button
+                    className={runButton}
+                    type="button"
+                    onClick={() => {
+                      setFiles(files.filter((item) => item !== path));
+                      preview.reset();
+                    }}
+                  >
+                    {t('gemini.removeFile')}
+                  </button>
+                </li>
+              ))}
+              {search.data
+                ?.filter(
+                  ({ path }) =>
+                    !files.includes(path) &&
+                    !/(?:^|[\\/])(?:\.env(?:\.|$)|\.git[\\/]|id_rsa|id_ed25519)|\.(?:pem|pfx|p12|key)$/i.test(
+                      path,
+                    ),
+                )
+                .map(({ path }) => (
+                  <li key={path}>
+                    <button
+                      className={runButton}
+                      type="button"
+                      disabled={files.length >= 6}
+                      onClick={() => {
+                        setFiles([...files, path]);
+                        preview.reset();
+                      }}
+                    >
+                      {path}
+                    </button>
+                  </li>
+                ))}
+            </ul>
+            {search.error && (
+              <p role="alert" className="text-crit">
+                {coreErrorInfo(search.error).message}
+              </p>
+            )}
+          </details>
           <label className="flex items-center gap-2">
             <input
               type="checkbox"

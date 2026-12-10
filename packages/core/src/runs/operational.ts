@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
@@ -27,6 +27,9 @@ import {
 import { runOfficialLogin } from '../adapters/operational/process.js';
 import { antigravityAdapter, claudeAdapter } from '../adapters/operational/stream-adapters.js';
 import { evaluateReadOnlyAdmission, type ReadOnlyAdmission } from '../billing/provider-context.js';
+import { ToolApprovals } from '../bridge/approvals.js';
+import { DelegationQueue } from '../bridge/delegation.js';
+import { openMcpBridge } from '../bridge/mcp.js';
 import type { ProviderContextsRepo } from '../db/repos/provider-contexts.js';
 import { runGit, sameFilesystemPath } from '../git/git.js';
 import { createIsolatedWorktree } from '../git/isolated-worktree.js';
@@ -34,7 +37,7 @@ import { fixtureTreeSnapshot } from '../git/tree-hash.js';
 import { listWorktrees } from '../git/worktrees.js';
 import { CommandNotFoundError } from '../proc/resolve-command.js';
 import { redact } from '../raw/redact.js';
-import { continuationPlan } from './continuation.js';
+import { checkpointContext, continuationPlan } from './continuation.js';
 import { OperationError } from './errors.js';
 import type { OperationalStore } from './operational-store.js';
 import { publishWriteReview, writeReview } from './write-review.js';
@@ -48,7 +51,17 @@ type Guard = (
   access?: OperationalProposal['access'],
   role?: OperationalProposal['role'],
   runId?: string,
-) => { policyVersion: number; quotaFloor: number };
+) => {
+  policyVersion: number;
+  quotaFloor: number;
+  coordinator?: {
+    provider: ProviderId;
+    model: string;
+    mode: 'copilot' | 'semi_autonomous';
+    budget: number;
+    depth: number;
+  };
+};
 const providers = { codex: codexAdapter, claude: claudeAdapter, antigravity: antigravityAdapter };
 const proposalLifetime = 120_000;
 const actionFor = (access: OperationalProposal['access']) =>
@@ -69,10 +82,15 @@ interface Preparation {
   project: Project;
   headSha: string;
   binding: ReadOnlyAdmission | null;
+  policyVersion: number;
+  transferContext?: string;
+  delegation?: { id: string; parentSessionId: string; policyVersion: number };
 }
 
 export class OperationalService {
   readonly store: OperationalStore;
+  readonly delegations: DelegationQueue;
+  readonly approvals = new ToolApprovals();
   private readonly dataDir: string;
   private readonly adapters: Record<ProviderId, OperationalAdapter>;
   private readonly notify: (event: HarnessEvent) => void;
@@ -96,6 +114,7 @@ export class OperationalService {
     adapters = providers,
   ) {
     this.store = store;
+    this.delegations = new DelegationQueue(store);
     this.dataDir = dataDir;
     this.notify = notify;
     this.adapters = adapters;
@@ -394,7 +413,23 @@ export class OperationalService {
       );
     if (resume === 'native' && !request.checkpointId)
       throw new OperationError('NATIVE_RESUME_UNAVAILABLE', 'A verified checkpoint is required.');
-    const { quotaFloor } = guard(request.taskId, request.target, access, role);
+    const route = guard(request.taskId, request.target, access, role);
+    const { quotaFloor } = route;
+    if (
+      request.coordinator &&
+      (role !== 'implementation' ||
+        access !== 'read_only' ||
+        request.checkpointId ||
+        request.target.provider !== 'codex' ||
+        request.target.provider !== route.coordinator?.provider ||
+        request.target.model !== route.coordinator.model ||
+        request.coordinator !== route.coordinator.mode ||
+        route.coordinator.depth <= 1)
+    )
+      throw new OperationError(
+        'COORDINATOR_UNAVAILABLE',
+        'The active policy does not allow this coordinator.',
+      );
     const admission = evaluateReadOnlyAdmission(
       this.store.repos.providerContexts.current(request.target.provider),
       project,
@@ -409,18 +444,48 @@ export class OperationalService {
       admission.allowed &&
       !!version &&
       supports(this.adapters[request.target.provider], version, access);
-    const queued = request.checkpointId
+    const source = request.checkpointId
       ? this.store
           .list(project.id, task.id)
-          .find((attempt) => attempt.checkpointId === request.checkpointId && attempt.queue)
+          .find(
+            (attempt) => attempt.checkpointId === request.checkpointId && !attempt.continuedByRunId,
+          )
       : undefined;
+    if (request.checkpointId && !source)
+      throw new OperationError(
+        'CHECKPOINT_UNAVAILABLE',
+        'The requested checkpoint is unavailable.',
+      );
+    const queued = source?.queue ? source : undefined;
     const continuation = queued
       ? continuationPlan(queued, [], this.store.repos.projectContext, Date.now())
       : null;
     if (queued && (!continuation?.context || continuation.state === 'expired')) {
       throw new OperationError('CHECKPOINT_UNAVAILABLE', 'The queued checkpoint requires review.');
     }
-    const prompt = continuation?.context ?? redact(request.prompt);
+    const transfer =
+      source && !queued && resume === 'capsule'
+        ? checkpointContext(source, this.store.repos.projectContext)?.context
+        : undefined;
+    if (source && !queued && resume === 'capsule' && !transfer)
+      throw new OperationError(
+        'CHECKPOINT_UNAVAILABLE',
+        'The checkpoint cannot fit within the transfer budget.',
+      );
+    const previousPolicy =
+      source &&
+      this.store.db.db.prepare('SELECT policy_version FROM runs WHERE id=?').get(source.id)
+        ?.policy_version;
+    const policyUpdate =
+      !queued &&
+      resume === 'native' &&
+      typeof previousPolicy === 'number' &&
+      previousPolicy < route.policyVersion
+        ? `[Policy Update v${route.policyVersion}: Use the current route restrictions for this turn. Previous permissions do not carry forward.]`
+        : null;
+    const prompt =
+      continuation?.context ??
+      [redact(request.prompt), transfer, policyUpdate].filter(Boolean).join('\n\n');
     if (prompt.length > 4800) {
       throw new OperationError(
         'OPERATION_CONTEXT_TOO_LARGE',
@@ -442,6 +507,7 @@ export class OperationalService {
       access,
       resume,
       role,
+      ...(request.coordinator ? { coordinator: request.coordinator } : {}),
       authorization:
         approved && !waitingForReset ? 'requires_confirmation' : 'awaiting_native_evidence',
       expiresAt: new Date(Date.now() + proposalLifetime).toISOString(),
@@ -454,6 +520,8 @@ export class OperationalService {
       project,
       headSha,
       binding: approved && !waitingForReset ? admission.binding : null,
+      policyVersion: route.policyVersion,
+      ...(transfer ? { transferContext: transfer } : {}),
     });
     return proposal;
   }
@@ -480,6 +548,44 @@ export class OperationalService {
     return draft.proposal;
   }
 
+  async prepareDelegation(project: Project, id: string, guard: Guard) {
+    const ticket = this.delegations.get(project.id, id);
+    const parent = this.get(project.id, ticket.parentRunId);
+    const task = this.store.repos.tasks.getById(ticket.taskId);
+    const current = guard(ticket.taskId, ticket.target, 'read_only', ticket.role);
+    if (
+      !task ||
+      task.projectId !== project.id ||
+      parent.status !== 'done' ||
+      ticket.state !== 'pending' ||
+      current.policyVersion !== ticket.policyVersion
+    )
+      throw new OperationError(
+        'DELEGATION_UNAVAILABLE',
+        'Wait for the coordinator to finish in this policy.',
+      );
+    const proposal = await this.prepare(
+      {
+        projectId: project.id,
+        taskId: task.id,
+        target: ticket.target,
+        prompt: ticket.prompt,
+        role: ticket.role,
+      },
+      project,
+      task,
+      guard,
+    );
+    const draft = this.drafts.get(proposal.id);
+    if (draft)
+      draft.delegation = {
+        id,
+        parentSessionId: parent.sessionId,
+        policyVersion: ticket.policyVersion,
+      };
+    return proposal;
+  }
+
   async confirm(projectId: string, proposalId: string, guard: Guard) {
     const draft = this.drafts.get(proposalId);
     if (
@@ -494,18 +600,33 @@ export class OperationalService {
     }
     this.drafts.delete(proposalId);
     const { project, proposal, binding } = draft;
+    if (
+      draft.delegation &&
+      this.delegations.get(projectId, draft.delegation.id).state !== 'pending'
+    )
+      throw new OperationError('DELEGATION_UNAVAILABLE', 'The delegation was already resolved.');
     if (this.closed || process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS === '1' || !binding) {
       throw new OperationError(
         'OPERATION_EVIDENCE_UNAVAILABLE',
         'Authenticated coverage for this exact target is unavailable.',
       );
     }
-    const { policyVersion, quotaFloor } = guard(
+    const { policyVersion, quotaFloor, coordinator } = guard(
       proposal.taskId,
       proposal.target,
       proposal.access,
       proposal.role,
     );
+    if (policyVersion !== draft.policyVersion)
+      throw new OperationError('OPERATION_CONTEXT_CHANGED', 'Routing changed after the preview.');
+    if (
+      proposal.coordinator &&
+      (proposal.coordinator !== coordinator?.mode ||
+        coordinator.provider !== proposal.target.provider ||
+        coordinator.model !== proposal.target.model ||
+        coordinator.depth <= 1)
+    )
+      throw new OperationError('COORDINATOR_UNAVAILABLE', 'The coordinator policy changed.');
     const admission = evaluateReadOnlyAdmission(
       this.store.repos.providerContexts.current(proposal.target.provider),
       project,
@@ -610,6 +731,7 @@ export class OperationalService {
       if (
         this.closed ||
         current.policyVersion !== policyVersion ||
+        (draft.delegation && draft.delegation.policyVersion !== current.policyVersion) ||
         this.store.active(project.id, proposal.taskId)
       ) {
         throw new OperationError(
@@ -636,7 +758,13 @@ export class OperationalService {
         source,
         binding,
         role: proposal.role,
+        parentSessionId: draft.delegation?.parentSessionId,
       });
+      if (
+        draft.delegation &&
+        !this.delegations.update(projectId, draft.delegation.id, 'pending', 'started', id)
+      )
+        throw new OperationError('DELEGATION_UNAVAILABLE', 'The delegation was already resolved.');
     });
     const attempt = this.get(projectId, id);
     const worker = new AbortController();
@@ -661,6 +789,7 @@ export class OperationalService {
     const { project, proposal } = draft;
     const worktree = attempt.worktree ?? '';
     let transport: ProviderTransport | undefined;
+    let bridge: Awaited<ReturnType<typeof openMcpBridge>> | undefined;
     let sent = false;
     let progressCount = 0;
     let lastNotification = 0;
@@ -685,6 +814,39 @@ export class OperationalService {
       signal.throwIfAborted();
       transport = await this.adapters[attempt.provider].open(worktree);
       const provider = transport;
+      if (proposal.coordinator) {
+        const { coordinator } = guard(
+          proposal.taskId,
+          proposal.target,
+          proposal.access,
+          proposal.role,
+          attempt.id,
+        );
+        if (!coordinator || coordinator.mode !== proposal.coordinator)
+          throw new Error('Coordinator policy changed.');
+        bridge = await openMcpBridge(
+          this.delegations.tools({
+            parent: attempt,
+            mode: proposal.coordinator,
+            policyVersion,
+            budget: coordinator.budget,
+            providers: project.allowedProviders,
+            isCurrent: () =>
+              !signal.aborted &&
+              sent &&
+              guard(proposal.taskId, proposal.target, proposal.access, proposal.role, attempt.id)
+                .policyVersion === policyVersion,
+            check: (target, role) => {
+              if (role === 'review' && target.provider === attempt.provider)
+                throw new Error('Peer review requires a different provider.');
+              if (guard(proposal.taskId, target, 'read_only', role).policyVersion !== policyVersion)
+                throw new Error('Delegation policy changed.');
+            },
+            notify: (type, payload) => this.notify(this.store.append(attempt, type, payload)),
+          }),
+          signal,
+        );
+      }
       result = await provider.run({
         worktree,
         target: proposal.target,
@@ -741,6 +903,13 @@ export class OperationalService {
               proposal.prompt
           )
             throw new Error('Queued context changed before launch');
+          if (
+            source &&
+            draft.transferContext &&
+            checkpointContext(source, this.store.repos.projectContext)?.context !==
+              draft.transferContext
+          )
+            throw new Error('Transfer context changed before launch');
           queueReset = context?.evidence.quota
             .filter((item) => item.state === 'observed' && item.resetsAt)
             .map((item) => item.resetsAt as string)
@@ -752,6 +921,7 @@ export class OperationalService {
               policyVersion,
               mode: proposal.access,
               nativeResume: Boolean(native),
+              promptDigest: createHash('sha256').update(proposal.prompt).digest('hex'),
               role: proposal.role,
               checkpointId: source?.checkpointId ?? null,
             });
@@ -769,6 +939,45 @@ export class OperationalService {
             this.notify(recorded);
           }
         },
+        ...(bridge ? { bridgeUrl: bridge.url } : {}),
+        approveTool: (operation, paths) =>
+          this.approvals.ask({
+            projectId: project.id,
+            runId: attempt.id,
+            worktree,
+            operation,
+            paths,
+            signal,
+            check: () => {
+              if (
+                this.closed ||
+                !sent ||
+                (operation === 'isolated_patch' && proposal.access !== 'isolated_write')
+              )
+                return false;
+              const current = guard(
+                proposal.taskId,
+                proposal.target,
+                proposal.access,
+                proposal.role,
+                attempt.id,
+              );
+              return (
+                current.policyVersion === policyVersion &&
+                evaluateReadOnlyAdmission(
+                  this.store.repos.providerContexts.current(attempt.provider),
+                  project,
+                  proposal.target,
+                  current.quotaFloor,
+                  Date.now(),
+                  binding,
+                  actionFor(proposal.access),
+                ).allowed
+              );
+            },
+            notify: (card, state) =>
+              this.notify(this.store.append(attempt, 'operation.approval', { ...card, state })),
+          }),
       });
       failure = 'provider_reported_failure';
     } catch {
@@ -778,6 +987,7 @@ export class OperationalService {
           ? 'provider_connection_lost'
           : 'preflight_refused';
     } finally {
+      bridge?.close();
       await transport?.close().catch(() => undefined);
     }
     if (this.closed) return;

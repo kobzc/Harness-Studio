@@ -1,11 +1,16 @@
 import { type DispatchTarget, PROVIDER_IDS } from '@hs/protocol';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleDashed, Workflow } from 'lucide-react';
 import { useState } from 'react';
 import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { HARNESS_COLOR, QuotaOrb } from '../../indicators/QuotaOrb';
+import { coreCall, coreErrorInfo } from '../../lib/core';
+import { useUiStore } from '../../store/ui';
 import { ModelRecommendations } from '../runs/Intelligence';
 import { OperationalLaunch } from '../runs/OperationalRuns';
+import { openRunInDock, runKey } from '../runs/queries';
+import { runButton } from '../runs/RunDetails';
 
 /**
  * What the coordinator will see before delegating (ADR-0021 §7). Disabled structure: the chips
@@ -51,10 +56,25 @@ export function OrchestratorPanel({
   objective: string;
 }) {
   const { t } = useT();
-  const [role, setRole] = useState<'planning' | 'analysis' | 'research' | 'tests' | 'review'>(
-    'analysis',
-  );
+  const [role, setRole] = useState<
+    'planning' | 'analysis' | 'research' | 'tests' | 'review' | 'coordinator'
+  >('analysis');
   const [target, setTarget] = useState<DispatchTarget | null>(null);
+  const ready = useUiStore((s) => s.coreStatus.state === 'ready');
+  const config = useQuery({
+    queryKey: ['routing', 'bridge', projectId],
+    enabled: ready && role === 'coordinator',
+    queryFn: () => coreCall('routing.studio.get', { projectId }),
+  });
+  const coordinator = config.data?.policy.orchestrator;
+  const bridgeTarget =
+    role === 'coordinator' &&
+    target?.provider === coordinator?.provider &&
+    target?.model === coordinator?.model &&
+    coordinator?.provider === 'codex'
+      ? target
+      : null;
+  const delegatedRole = role === 'coordinator' ? 'implementation' : role;
   return (
     <section
       aria-label={t('dispatcher.orch.plan')}
@@ -81,22 +101,100 @@ export function OrchestratorPanel({
                 {t(`next.delegate.${item}`)}
               </option>
             ))}
+            <option value="coordinator">{t('bridge.coordinator')}</option>
           </select>
         </label>
-        <ModelRecommendations projectId={projectId} role={role} onSelect={setTarget} />
+        <ModelRecommendations projectId={projectId} role={delegatedRole} onSelect={setTarget} />
         {target && (
           <p className="text-muted">
             {formatProviderName(target.provider)} · {target.model} · {target.effort ?? '—'}
           </p>
         )}
+        {role === 'coordinator' && (
+          <p className="text-muted">
+            {coordinator ? t(`bridge.mode.${coordinator.mode}`) : t('bridge.selectPolicy')}
+          </p>
+        )}
         <OperationalLaunch
           key={role}
           projectId={projectId}
-          target={target}
-          role={role}
+          target={role === 'coordinator' ? bridgeTarget : target}
+          role={delegatedRole}
+          coordinator={role === 'coordinator' ? coordinator?.mode : undefined}
           prompt={objective}
         />
+        <DelegationPlan projectId={projectId} ready={ready} />
       </div>
     </section>
+  );
+}
+
+function DelegationPlan({ projectId, ready }: { projectId: string; ready: boolean }) {
+  const { t } = useT();
+  const client = useQueryClient();
+  const key = ['orchestrator', projectId];
+  const tickets = useQuery({
+    queryKey: key,
+    enabled: ready,
+    refetchInterval: ready ? 2500 : false,
+    queryFn: () => coreCall('orchestrator.requests', { projectId }),
+  });
+  const review = useMutation({
+    mutationFn: async ({ id, decline }: { id: string; decline: boolean }) => {
+      if (decline) {
+        await coreCall('orchestrator.decline', { projectId, id });
+        return;
+      }
+      const proposal = await coreCall('orchestrator.prepare', { projectId, id });
+      if (proposal.authorization !== 'requires_confirmation')
+        throw new Error(t('ops.admission.awaiting_native_evidence'));
+      const run = await coreCall('dispatch.operation.confirm', {
+        projectId,
+        proposalId: proposal.id,
+      });
+      openRunInDock(run);
+      void client.invalidateQueries({ queryKey: runKey(projectId) });
+    },
+    onSettled: () => void client.invalidateQueries({ queryKey: key }),
+  });
+  if (!tickets.data?.length) return null;
+  return (
+    <ul className="space-y-2">
+      {tickets.data.map((ticket) => (
+        <li key={ticket.id} className="space-y-2 rounded border border-line bg-ground p-2">
+          <p className="font-medium">
+            {t(`next.delegate.${ticket.role}`)} · {formatProviderName(ticket.target.provider)} ·{' '}
+            {ticket.target.model}
+          </p>
+          <p className="whitespace-pre-wrap break-words">{ticket.prompt}</p>
+          <p className="text-muted">{t(`bridge.state.${ticket.state}`)}</p>
+          {ticket.state === 'pending' && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={runButton}
+                disabled={review.isPending}
+                onClick={() => review.mutate({ id: ticket.id, decline: false })}
+              >
+                {t('ops.confirm')}
+              </button>
+              <button
+                type="button"
+                className={runButton}
+                disabled={review.isPending}
+                onClick={() => review.mutate({ id: ticket.id, decline: true })}
+              >
+                {t('bridge.decline')}
+              </button>
+            </div>
+          )}
+        </li>
+      ))}
+      {review.error && (
+        <li className="text-crit" role="alert">
+          {coreErrorInfo(review.error).message}
+        </li>
+      )}
+    </ul>
   );
 }

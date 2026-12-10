@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { listen } from '@tauri-apps/api/event';
 import { useEffect, useId, useState } from 'react';
 import { useT } from '../../i18n';
-import { coreCall, coreErrorInfo } from '../../lib/core';
+import { coreCall, coreErrorInfo, isTauriRuntime } from '../../lib/core';
+import { useUiStore } from '../../store/ui';
 import { runButton } from './RunDetails';
 
 export function DraftInbox({
@@ -37,13 +39,21 @@ export function DraftInbox({
     },
   });
   useEffect(() => {
+    const subscription = isTauriRuntime()
+      ? listen<string>('draft://captured', (event) => {
+          if (event.payload !== projectId) return;
+          setOpen(true);
+          void client.invalidateQueries({ queryKey: ['drafts', projectId] });
+        })
+      : null;
     const capture = (event: KeyboardEvent) => {
       if (
         !event.ctrlKey ||
         !event.altKey ||
         event.shiftKey ||
         event.repeat ||
-        event.key.toLowerCase() !== 'h'
+        event.key.toLowerCase() !== 'h' ||
+        useUiStore.getState().globalCapture
       )
         return;
       event.preventDefault();
@@ -55,8 +65,11 @@ export function DraftInbox({
         .catch(() => undefined);
     };
     window.addEventListener('keydown', capture);
-    return () => window.removeEventListener('keydown', capture);
-  }, []);
+    return () => {
+      window.removeEventListener('keydown', capture);
+      void subscription?.then((remove) => remove()).catch(() => undefined);
+    };
+  }, [client, projectId]);
   const error = inbox.error ?? save.error ?? adopt.error;
   return (
     <details

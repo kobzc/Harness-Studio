@@ -13,7 +13,12 @@ pub enum Access<'a> {
     ConfirmWorkspace { project_id: &'a str },
     ConfirmContinuation { project_id: &'a str },
     ConfirmProviderLogin,
+    ConfirmTool,
     OpenGemini,
+    DockGemini,
+    UndockGemini,
+    GeminiStatus,
+    CaptureShortcut,
 }
 
 pub fn denied() -> CoreCallError {
@@ -45,9 +50,8 @@ fn preference<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, CoreCal
         return Ok(Access::Selection);
     }
     let layout_project = match key {
-        "theme" | "theme_name" | "locale" | "gemini_dock" | "quota_orb_mode" | "layout:_none" => {
-            None
-        }
+        "theme" | "theme_name" | "locale" | "gemini_dock" | "capture_shortcut"
+        | "quota_orb_mode" | "layout:_none" => None,
         "allow_additional_billing" | "active_project_id" if !write => None,
         _ => match key.strip_prefix("layout:") {
             Some(id)
@@ -137,6 +141,10 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         ),
         "operations.autoRevoke" => (Access::Workspace, &["projectId", "runId"]),
         "catalog.status" => (Access::Read, &[]),
+        "cache.status" => (Access::Read, &["projectId"]),
+        "cache.calibrate" => (Access::Workspace, &["projectId"]),
+        "cache.affinity" => (Access::Workspace, &["projectId", "enabled"]),
+        "catalog.usePrices" => (Access::Workspace, &["version"]),
         "catalog.refresh" => (Access::Workspace, &["projectId"]),
         "catalog.preference" => (Access::Workspace, &["automatic"]),
         "feedback.get" => (Access::Read, &["projectId", "taskId"]),
@@ -154,6 +162,10 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "drafts.import" => (Access::Workspace, &["projectId", "text"]),
         "drafts.use" => (Access::Workspace, &["projectId", "id"]),
         "desktop.openGemini" => (Access::OpenGemini, &[]),
+        "desktop.dockGemini" => (Access::DockGemini, &[]),
+        "desktop.undockGemini" => (Access::UndockGemini, &[]),
+        "desktop.geminiStatus" => (Access::GeminiStatus, &[]),
+        "desktop.captureShortcut" => (Access::CaptureShortcut, &[]),
         "workspace.draft" => (Access::Workspace, &["projectId", "taskId"]),
         "workspace.adoptRun" => (Access::Workspace, &["projectId", "runId"]),
         "workspace.review" => (Access::Read, &["projectId", "draftId"]),
@@ -169,6 +181,15 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         ),
         "operations.get" => (Access::Read, &["projectId", "runId"]),
         "operations.stop" => (Access::Workspace, &["projectId", "runId"]),
+        "orchestrator.requests" => (Access::Read, &["projectId"]),
+        "orchestrator.prepare" | "orchestrator.decline" => {
+            (Access::Workspace, &["projectId", "id"])
+        }
+        "approvals.list" => (Access::Read, &["projectId", "runId"]),
+        "approvals.resolve" => (
+            Access::ConfirmTool,
+            &["projectId", "runId", "id", "approve"],
+        ),
         "dispatch.operation.prepare" => (
             Access::Workspace,
             &[
@@ -180,6 +201,7 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
                 "access",
                 "resume",
                 "role",
+                "coordinator",
             ],
         ),
         "dispatch.operation.confirm" => (

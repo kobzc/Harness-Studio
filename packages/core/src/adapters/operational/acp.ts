@@ -41,12 +41,44 @@ export async function runAcp(
   )
     throw new Error('ACP requires an explicit, standard target.');
   signal.throwIfAborted();
-  // The client exposes neither filesystem nor terminal RPCs. Every permission request is cancelled.
-  const removePermission = peer.onServerRequest((method) => {
-    if (method === 'session/request_permission') return { outcome: { outcome: 'cancelled' } };
-    throw new Error('ACP server request is outside the client capability set.');
-  });
   let sessionId: string | undefined;
+  const removePermission = peer.onServerRequest(async (method, raw) => {
+    if (method !== 'session/request_permission')
+      throw new Error('ACP server request is outside the client capability set.');
+    const refused = { outcome: { outcome: 'cancelled' } };
+    const parsed = z
+      .object({
+        sessionId: id,
+        toolCall: z.object({
+          kind: z.literal('read'),
+          locations: z
+            .array(z.object({ path: id }))
+            .min(1)
+            .max(12),
+        }),
+        options: z.array(z.object({ kind: id, optionId: id })).max(12),
+      })
+      .safeParse(raw);
+    if (
+      !parsed.success ||
+      !sessionId ||
+      parsed.data.sessionId !== sessionId ||
+      !request.approveTool
+    )
+      return refused;
+    const choices = parsed.data.options.filter((option) => option.kind === 'allow_once');
+    const [choice] = choices;
+    if (
+      choices.length !== 1 ||
+      !choice ||
+      !(await request.approveTool(
+        'read_file',
+        parsed.data.toolCall.locations.map(({ path }) => path),
+      ))
+    )
+      return refused;
+    return { outcome: { outcome: 'selected', optionId: choice.optionId } };
+  });
   let resultText = '';
   const pending = new Set<string>();
   const removeEvents = peer.onNotification((method, raw) => {

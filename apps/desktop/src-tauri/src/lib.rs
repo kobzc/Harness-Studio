@@ -2,11 +2,13 @@ pub mod commands;
 pub mod core_supervisor;
 mod desktop_access;
 pub mod fs;
+mod gemini;
 mod ipc_endpoint;
 #[cfg(windows)]
 pub use ipc_endpoint::bridge as run_cli_transport;
 pub mod job_object;
 pub mod pipe_client;
+mod terminal;
 
 use commands::AppState;
 use core_supervisor::CoreSupervisor;
@@ -16,7 +18,21 @@ use std::sync::Arc;
 use tauri::{Emitter, Manager, RunEvent};
 
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(|app, _, event| {
+                if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                    let handle = app.clone();
+                    tauri::async_runtime::spawn(
+                        async move { commands::capture_draft(handle).await },
+                    );
+                }
+            })
+            .build(),
+    );
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -53,6 +69,8 @@ pub fn run() {
                 supervisor,
                 pipe_client,
                 selection: desktop_access::DesktopSelection::default(),
+                terminal: Arc::new(terminal::TerminalState::default()),
+                gemini: gemini::DockState::default(),
             });
             app.manage(fs_state);
             Ok(())
@@ -61,6 +79,8 @@ pub fn run() {
             commands::core_call,
             commands::core_status,
             commands::core_restart,
+            commands::terminal_open,
+            commands::terminal_control,
             commands::project_pick_and_register,
             commands::fs_list_files,
             commands::fs_search_files,
@@ -76,6 +96,7 @@ pub fn run() {
         if matches!(event, RunEvent::Exit) {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 state.supervisor.shutdown();
+                state.terminal.close();
             }
             if let Some(fs_state) = app_handle.try_state::<FsState>() {
                 fs_state.shutdown();

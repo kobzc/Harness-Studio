@@ -8,6 +8,8 @@ fn main() {
             "fs_list_files",
             "fs_search_files",
             "fs_read_file",
+            "terminal_open",
+            "terminal_control",
             "fs_write_file",
             "fs_watch_project",
             "open_project_file",

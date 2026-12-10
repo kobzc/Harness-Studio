@@ -11,6 +11,7 @@ import type { TurnEvent } from '../adapters/operational/contracts.js';
 import type { ReadOnlyAdmission } from '../billing/provider-context.js';
 import type { Repositories } from '../db/repos/index.js';
 import type { DatabaseHandle } from '../db/sqlite.js';
+import { activePriceVersion } from '../pricing/sync.js';
 import type { NormalizedTokenDelta } from '../telemetry/shared.js';
 
 const query = `SELECT a.*, r.provider, r.runtime_id, r.model_ref_json, r.started_at, r.ended_at, r.status, r.permission_profile,
@@ -122,6 +123,7 @@ export class OperationalStore {
     source: OperationalAttempt | null;
     binding?: ReadOnlyAdmission;
     role?: RoutingRole;
+    parentSessionId?: string;
   }) {
     const {
       id,
@@ -163,12 +165,12 @@ export class OperationalStore {
       effort: target.effort,
       role,
       worktree,
-      parentSessionId: source?.sessionId,
+      parentSessionId: source?.sessionId ?? input.parentSessionId,
     });
     this.db.db
       .prepare(`INSERT INTO operational_attempts (run_id, project_id, task_id, session_id, worktree,
-      base_sha, continues_checkpoint_id, account_ref, workspace_ref, context_generation)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      base_sha, continues_checkpoint_id, account_ref, workspace_ref, context_generation, price_version)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
         id,
         projectId,
@@ -180,6 +182,7 @@ export class OperationalStore {
         binding?.accountRef ?? null,
         binding?.workspaceRef ?? null,
         binding?.generation ?? null,
+        activePriceVersion(this.repos),
       );
     this.transition(projectId, session.id, 'queued', 0, 'starting');
     if (role === 'implementation')

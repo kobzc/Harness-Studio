@@ -18,6 +18,7 @@ import {
   Route,
   Search,
   Settings,
+  Terminal,
   X,
 } from 'lucide-react';
 import { type ComponentType, useEffect, useMemo, useState } from 'react';
@@ -123,6 +124,12 @@ function workspaceCommands(
             icon: FlaskConical,
             run: (l: ReturnType<typeof useLayoutStore.getState>) =>
               l.openTab(singletonTab('prompt-lab')),
+          },
+          {
+            id: 'terminal',
+            label: 'terminal.title' as const,
+            icon: Terminal,
+            run: () => useUiStore.getState().setTerminalOpen(true),
           },
         ]
       : []),

@@ -65,6 +65,9 @@ export interface UiState {
   locale: Locale;
   coreStatus: CoreStatus;
   activeProjectId: string | null;
+  terminalOpen: boolean;
+  geminiDocked: boolean;
+  globalCapture: boolean;
   geminiDock: GeminiDockSettings;
   quotaOrbMode: QuotaOrbMode;
   layoutControlsInTopBar: boolean;
@@ -78,6 +81,9 @@ export interface UiState {
   setLocale: (locale: Locale) => void;
   setCoreStatus: (status: CoreStatus) => void;
   setActiveProjectId: (projectId: string | null) => void;
+  setTerminalOpen: (open: boolean) => void;
+  setGeminiDocked: (docked: boolean) => void;
+  setGlobalCapture: (enabled: boolean) => void;
   setGeminiDock: (settings: GeminiDockSettings) => void;
   setQuotaOrbMode: (mode: QuotaOrbMode) => void;
   setLayoutControlsInTopBar: (value: boolean) => void;
@@ -96,6 +102,9 @@ const initialState = {
   locale: 'pt-BR' as Locale,
   coreStatus: { state: 'starting' as const } as CoreStatus,
   activeProjectId: null as string | null,
+  terminalOpen: false,
+  geminiDocked: false,
+  globalCapture: false,
   geminiDock: { ...DEFAULT_GEMINI_DOCK },
   quotaOrbMode: 'compact' as QuotaOrbMode,
   layoutControlsInTopBar: false,
@@ -116,7 +125,14 @@ export const useUiStore = create<UiState>((set) => ({
     set({ locale });
   },
   setCoreStatus: (coreStatus) => set({ coreStatus }),
-  setActiveProjectId: (activeProjectId) => set({ activeProjectId }),
+  setActiveProjectId: (activeProjectId) =>
+    set((prev) => ({
+      activeProjectId,
+      terminalOpen: prev.activeProjectId === activeProjectId && prev.terminalOpen,
+    })),
+  setTerminalOpen: (terminalOpen) => set({ terminalOpen }),
+  setGeminiDocked: (geminiDocked) => set({ geminiDocked }),
+  setGlobalCapture: (globalCapture) => set({ globalCapture }),
   setGeminiDock: (geminiDock) => set({ geminiDock }),
   setQuotaOrbMode: (quotaOrbMode) => set({ quotaOrbMode }),
   setLayoutControlsInTopBar: (layoutControlsInTopBar) => {

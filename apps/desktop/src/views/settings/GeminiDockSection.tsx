@@ -5,9 +5,10 @@ import {
   type GeminiDockSettings,
   type GeminiDockSplitPreset,
 } from '@hs/protocol';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useT } from '../../i18n';
-import { coreCall, coreErrorInfo } from '../../lib/core';
+import { coreCall, coreErrorInfo, isTauriRuntime } from '../../lib/core';
+import { useUiStore } from '../../store/ui';
 import { runButton } from '../runs/RunDetails';
 import { selectClass } from './parts';
 
@@ -20,7 +21,28 @@ export function GeminiDockFields({
   onChange: (next: GeminiDockSettings) => void;
 }) {
   const { t } = useT();
+  const docked = useUiStore((s) => s.geminiDocked);
+  const ready = useUiStore((s) => s.coreStatus.state === 'ready');
+  const registered = useUiStore((s) => s.globalCapture);
   const open = useMutation({ mutationFn: () => coreCall('desktop.openGemini', {}) });
+  const dock = useMutation({
+    mutationFn: () => coreCall(docked ? 'desktop.undockGemini' : 'desktop.dockGemini', {}),
+    onSuccess: (result) => useUiStore.getState().setGeminiDocked(result.docked),
+  });
+  const capture = useQuery({
+    queryKey: ['settings', 'capture-shortcut'],
+    queryFn: () => coreCall('settings.get', { key: 'capture_shortcut' }),
+    enabled: ready && isTauriRuntime(),
+  });
+  const shortcut = useMutation({
+    mutationFn: async (enabled: boolean) => {
+      await coreCall('settings.set', { key: 'capture_shortcut', value: enabled });
+      await capture.refetch();
+      return coreCall('desktop.captureShortcut', {});
+    },
+    onSuccess: (result) => useUiStore.getState().setGlobalCapture(result.registered),
+  });
+  const error = dock.error ?? shortcut.error ?? open.error;
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -87,17 +109,41 @@ export function GeminiDockFields({
       <p className="rounded-md border border-line bg-surface-2 px-3 py-2 text-[11px] text-muted">
         {t('settings.geminiDock.disclaimer')}
       </p>
-      <button
-        className={runButton}
-        type="button"
-        disabled={open.isPending}
-        onClick={() => open.mutate()}
-      >
-        {t('next.openGemini')}
-      </button>
-      {open.error && (
+      <label className="flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={capture.data === true}
+          disabled={!ready || !isTauriRuntime() || shortcut.isPending}
+          onChange={(event) => shortcut.mutate(event.currentTarget.checked)}
+        />
+        {t('gemini.capture')}
+      </label>
+      {capture.data === true && !registered && !shortcut.isPending && (
+        <button className={runButton} type="button" onClick={() => shortcut.mutate(true)}>
+          {t('gemini.retryShortcut')}
+        </button>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button
+          className={runButton}
+          type="button"
+          disabled={dock.isPending || !isTauriRuntime()}
+          onClick={() => dock.mutate()}
+        >
+          {t(docked ? 'gemini.restore' : 'gemini.dock')}
+        </button>
+        <button
+          className={runButton}
+          type="button"
+          disabled={open.isPending}
+          onClick={() => open.mutate()}
+        >
+          {t('next.openGemini')}
+        </button>
+      </div>
+      {error && (
         <p role="alert" className="text-crit">
-          {coreErrorInfo(open.error).message}
+          {coreErrorInfo(error).message}
         </p>
       )}
     </div>

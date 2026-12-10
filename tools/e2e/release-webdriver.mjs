@@ -302,6 +302,9 @@ async function clickText(label, selector = 'button') {
     const match = [...document.querySelectorAll(arguments[1])].find((el) =>
       el.getClientRects().length && (el.getAttribute('aria-label') || el.textContent).trim() === arguments[0]);
     if (!match) return false;
+    for (const previous of document.querySelectorAll('[data-hs-driver]')) {
+      if (previous.dataset.hsDriver === arguments[0]) delete previous.dataset.hsDriver;
+    }
     match.dataset.hsDriver = arguments[0];
     return true;`,
       label,
@@ -1104,6 +1107,26 @@ try {
       desktopRpc('providers.login', { provider: 'codex', nativeApproved: true }),
     );
     await assert.rejects(
+      desktopRpc('approvals.resolve', {
+        ...taskRunParams,
+        runId: randomUUID(),
+        id: randomUUID(),
+        approve: true,
+        nativeApproved: true,
+      }),
+    );
+    assert.deepEqual(await desktopRpc('orchestrator.requests', taskRunParams), []);
+    assert.deepEqual(await desktopRpc('cache.calibrate', taskRunParams), {
+      enabled: false,
+      profiles: [],
+    });
+    await assert.rejects(desktopRpc('cache.affinity', { ...taskRunParams, enabled: true }));
+    assert.equal((await desktopRpc('desktop.geminiStatus', {})).docked, false);
+    await desktopRpc('settings.set', { key: 'capture_shortcut', value: true });
+    assert.equal((await desktopRpc('desktop.captureShortcut', {})).registered, true);
+    await desktopRpc('settings.set', { key: 'capture_shortcut', value: false });
+    assert.equal((await desktopRpc('desktop.captureShortcut', {})).registered, false);
+    await assert.rejects(
       desktopRpc('operations.autoGrant', {
         ...taskRunParams,
         runId: randomUUID(),
@@ -1125,6 +1148,8 @@ try {
     assert.equal(optIn.automatic, true);
     const catalog = await desktopRpc('catalog.refresh', taskRunParams);
     assert.deepEqual(catalog.snapshots, []);
+    assert.equal(catalog.prices.activeVersion, '2026-12-01');
+    assert.equal(catalog.prices.lastCheck.status, 'offline');
     await desktopRpc('catalog.preference', { automatic: false });
     const captured = await desktopRpc('drafts.import', {
       ...taskRunParams,
@@ -1149,10 +1174,17 @@ try {
     await command(`/element/${await findElement('textarea[maxlength="10000"]')}/value`, 'POST', {
       text: 'Verificar o estado atual e omitir qa@example.invalid.',
     });
+    await clickText('Arquivos no contexto', 'summary');
+    await command(
+      `/element/${await findElement('input[aria-label="Buscar arquivo do projeto"]')}/value`,
+      'POST',
+      { text: 'amostra' },
+    );
+    await clickText('amostra.ts', 'details[open] ul button');
     await button('Verificar pré-voo');
     await eventually('redacted preflight in Prompt Lab', () =>
       execute(
-        'return [...document.querySelectorAll("pre")].some(el => el.innerText.includes("[REDACTED]"));',
+        'return [...document.querySelectorAll("pre")].some(el => el.innerText.includes("[REDACTED]") && el.innerText.includes("--- amostra.ts ---"));',
       ),
     );
     await button('Salvar');
@@ -1171,7 +1203,27 @@ try {
       ),
     );
     checks.push(
-      'Prompt Lab sanitized, previewed and saved a project-scoped prompt using the desktop tab',
+      'Prompt Lab assembled an explicitly chosen project file, sanitized the preview and saved the prompt',
+    );
+    await press('\uE009', 'k');
+    await clickText('Terminal', '[role=option]');
+    await button('Abrir terminal');
+    handleNativeDialog('confirm-terminal', gitFixture);
+    await command(`/element/${await findElement('.xterm-helper-textarea')}/value`, 'POST', {
+      text: 'echo HS_QA_%COMSPEC%\uE007',
+    });
+    await eventually('ConPTY returned the expanded command output', () =>
+      execute(
+        'return /HS_QA_[a-z]:.*cmd[.]exe/i.test(document.querySelector(".xterm-rows")?.textContent ?? "");',
+      ),
+    );
+    await screenshot('terminal-pty');
+    await clickText('Recolher painel (Ctrl+J)');
+    await eventually('terminal view unmounted after closing', () =>
+      execute('return !document.querySelector(".xterm");'),
+    );
+    checks.push(
+      'The lower panel started an approved manual ConPTY, displayed command output and closed',
     );
   }
   await button('Gerar relatório');

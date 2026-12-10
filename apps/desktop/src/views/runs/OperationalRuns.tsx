@@ -5,6 +5,7 @@ import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall, coreErrorInfo } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
+import { WarmthChip } from '../sessions/WarmthChip';
 import { ContextResources, IsolatedDraft } from './ContextResources';
 import { QuotaContinuation } from './Intelligence';
 import { DeliveryRating } from './NextControls';
@@ -25,16 +26,20 @@ export function OperationalLaunch({
   target,
   prompt,
   role = 'implementation',
+  coordinator,
+  resumeRun,
 }: {
   projectId: string;
   target: DispatchTarget | null;
   prompt: string;
   role?: RoutingRole;
+  coordinator?: 'copilot' | 'semi_autonomous';
+  resumeRun?: OperationalAttempt | null;
 }) {
   const { t } = useT();
   const id = useId();
-  const [open, setOpen] = useState(false);
-  const [taskId, setTaskId] = useState('');
+  const [open, setOpen] = useState(Boolean(resumeRun));
+  const [taskId, setTaskId] = useState(resumeRun?.taskId ?? '');
   const [access, setAccess] = useState<'read_only' | 'isolated_write'>('read_only');
   const [native, setNative] = useState(false);
   const [preparedPrompt, setPreparedPrompt] = useState('');
@@ -45,12 +50,8 @@ export function OperationalLaunch({
     enabled: ready && open,
     queryFn: () => coreCall('tasks.list', { projectId }),
   });
-  const latest = useOperations(projectId, taskId, open && taskId !== '');
   const checkpointId =
-    role === 'implementation' && Array.isArray(latest.data)
-      ? (latest.data.find((run) => run.checkpointId && !run.continuedByRunId)?.checkpointId ??
-        undefined)
-      : undefined;
+    resumeRun?.taskId === taskId ? (resumeRun?.checkpointId ?? undefined) : undefined;
   const prepare = useMutation({
     mutationFn: async () => {
       if (!target?.effort) throw new Error(t('ops.selectTarget'));
@@ -61,6 +62,7 @@ export function OperationalLaunch({
         checkpointId,
         access,
         role,
+        coordinator,
         resume: checkpointId && native ? 'native' : 'capsule',
         target: { ...target, serviceTier: 'standard' },
       });
@@ -86,12 +88,14 @@ export function OperationalLaunch({
     preparedPrompt === prompt.trim() &&
     proposal.access === access &&
     proposal.role === role &&
+    proposal.coordinator === coordinator &&
     proposal.resume === (checkpointId && native ? 'native' : 'capsule') &&
     (proposal.checkpointId ?? undefined) === checkpointId;
   const error = prepare.error ?? confirm.error;
 
   return (
     <details
+      open={open}
       className="space-y-2 border-t border-line px-3 py-2 text-xs"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
@@ -104,7 +108,11 @@ export function OperationalLaunch({
         <select
           id={id}
           value={taskId}
-          onChange={(e) => setTaskId(e.target.value)}
+          onChange={(e) => {
+            setTaskId(e.target.value);
+            setNative(false);
+          }}
+          disabled={Boolean(resumeRun)}
           className="max-w-full rounded border border-line bg-ground px-2 py-1.5"
         >
           <option value="">{t('runs.chooseTask')}</option>
@@ -115,7 +123,7 @@ export function OperationalLaunch({
               </option>
             ))}
         </select>
-        {role === 'implementation' && (
+        {role === 'implementation' && !coordinator && (
           <label className="flex items-center gap-1">
             <input
               type="checkbox"
@@ -127,7 +135,7 @@ export function OperationalLaunch({
             {t('next.isolatedWrite')}
           </label>
         )}
-        {checkpointId && (
+        {checkpointId && !coordinator && (
           <label className="flex items-center gap-1">
             <input
               type="checkbox"
@@ -212,6 +220,11 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
       coreCall('verify.run', { projectId, taskId, operationalRunId: runId }),
     onSuccess: () => void client.invalidateQueries({ queryKey: runKey(projectId) }),
   });
+  const sessions = useQuery({
+    queryKey: ['sessions', 'list', projectId],
+    enabled: ready && run.isSuccess,
+    queryFn: () => coreCall('sessions.list', { projectId }),
+  });
   if (run.isError)
     return (
       <p className="p-3 text-xs text-crit" role="alert">
@@ -220,6 +233,9 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
     );
   if (!run.data) return <p className="p-3 text-xs text-muted">{t('runs.loading')}</p>;
   const row = run.data;
+  const session = Array.isArray(sessions.data)
+    ? sessions.data.find((entry) => entry.id === row.sessionId)
+    : undefined;
   return (
     <div className="min-h-0 space-y-2 overflow-y-auto break-words p-3 text-xs">
       <p>
@@ -228,6 +244,7 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
       <p className="font-code text-muted">
         {row.runtime} · {row.worktree}
       </p>
+      {session && <WarmthChip warmth={session.warmth} />}
       {row.result && <p className="whitespace-pre-wrap">{row.result}</p>}
       {row.error && (
         <p className="text-crit" role="alert">
@@ -246,6 +263,7 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
         </p>
       )}
       <QuotaContinuation run={row} />
+      <ApprovalCards projectId={projectId} runId={runId} active={row.status === 'running'} />
       <DeliveryRating key={row.id} run={row} />
       {row.access === 'isolated_write' && row.status === 'done' && (
         <IsolatedDraft projectId={projectId} taskId={row.taskId} runId={row.id} />
@@ -298,6 +316,67 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
         </button>
       )}
     </div>
+  );
+}
+
+function ApprovalCards({
+  projectId,
+  runId,
+  active,
+}: {
+  projectId: string;
+  runId: string;
+  active: boolean;
+}) {
+  const { t } = useT();
+  const client = useQueryClient();
+  const key = [...runKey(projectId), 'approvals', runId];
+  const approvals = useQuery({
+    queryKey: key,
+    enabled: active,
+    refetchInterval: active ? 1500 : false,
+    queryFn: () => coreCall('approvals.list', { projectId, runId }),
+  });
+  const resolve = useMutation({
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) =>
+      coreCall('approvals.resolve', { projectId, runId, id, approve }),
+    onSettled: () => void client.invalidateQueries({ queryKey: key }),
+  });
+  if (!active || !approvals.data?.length) return null;
+  return (
+    <section aria-label={t('bridge.approvals')} className="space-y-2" aria-live="polite">
+      {approvals.data.map((card) => (
+        <div key={card.id} className="space-y-2 rounded border border-line bg-ground p-2">
+          <p className="font-medium">
+            {t(card.operation === 'read_file' ? 'bridge.readFile' : 'bridge.patch')}
+          </p>
+          <p className="whitespace-pre-line font-code">{card.paths.join('\n')}</p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className={runButton}
+              disabled={resolve.isPending}
+              onClick={() => resolve.mutate({ id: card.id, approve: true })}
+            >
+              {t('bridge.allow')}
+            </button>
+            <button
+              type="button"
+              className={runButton}
+              disabled={resolve.isPending}
+              onClick={() => resolve.mutate({ id: card.id, approve: false })}
+            >
+              {t('bridge.decline')}
+            </button>
+          </div>
+        </div>
+      ))}
+      {resolve.error && (
+        <p role="alert" className="text-crit">
+          {coreErrorInfo(resolve.error).message}
+        </p>
+      )}
+    </section>
   );
 }
 

@@ -113,6 +113,23 @@ describe('Workspace smoke: every activity and tab kind, 3 locales, 6 theme x mod
     );
   });
 
+  it('keeps the docked Dispatcher and its draft accessible in Gemini compact mode', async () => {
+    installFakeFs({ [PROJECT_A.rootPath]: FILES });
+    const core = installFakeCore({ settings: { active_project_id: PROJECT_A.id } });
+    renderWithQuery(<WorkspaceShell />);
+    await waitForLayoutLoad(core, `layout:${PROJECT_A.id}`);
+    act(() => layout().moveDispatcher('dock'));
+    const draft = await screen.findByRole('textbox', { name: 'Mensagem para o Dispatcher' });
+    await userEvent.type(draft, 'Rascunho local');
+    act(() => useUiStore.getState().setGeminiDocked(true));
+    const compact = screen.getByRole('region', { name: 'Dispatcher' });
+    expect(within(compact).getByRole('textbox')).toBe(draft);
+    expect(draft).toHaveValue('Rascunho local');
+    act(() => useUiStore.getState().setGeminiDocked(false));
+    expect(screen.getByRole('textbox', { name: 'Mensagem para o Dispatcher' })).toBe(draft);
+    expect(layout().dispatcherLocation).toBe('dock');
+  });
+
   it.each(LOCALES as readonly Locale[])(
     'opens everything in %s',
     async (locale) => {

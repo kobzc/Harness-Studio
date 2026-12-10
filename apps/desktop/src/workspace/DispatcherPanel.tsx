@@ -1,7 +1,16 @@
-import { ArrowRightToLine, ArrowUpToLine, ChevronDown, ChevronUp, X } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowRightToLine, ArrowUpToLine, ChevronDown, ChevronUp, Terminal, X } from 'lucide-react';
+import {
+  type CSSProperties,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useT } from '../i18n';
 import { DEFAULT_PANEL_HEIGHT, PANEL_HEIGHT_BOUNDS, useLayoutStore } from '../store/layout';
+import { useUiStore } from '../store/ui';
 import { DispatcherSlot } from './DispatcherHost';
 import { Splitter } from './Splitter';
 
@@ -10,6 +19,7 @@ export const PANEL_EDITOR_RESERVE_PX = 120;
 
 const ICON_BUTTON =
   'grid size-6 place-items-center rounded text-muted transition-colors hover:bg-hover hover:text-fg';
+const TerminalPanel = lazy(() => import('./TerminalPanel'));
 
 /**
  * Bottom panel under the editor (like the VS Code panel) hosting the Dispatcher while
@@ -24,7 +34,8 @@ export function DispatcherPanelRegion({ children }: { children: ReactNode }) {
   const setPanelHeight = useLayoutStore((s) => s.setPanelHeight);
   const containerRef = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState<number>(PANEL_HEIGHT_BOUNDS.max);
-  const shown = inPanel && panel.visible;
+  const terminalOpen = useUiStore((s) => s.terminalOpen);
+  const shown = terminalOpen || (inPanel && panel.visible);
 
   useLayoutEffect(() => {
     const element = containerRef.current;
@@ -73,7 +84,11 @@ export function DispatcherPanelRegion({ children }: { children: ReactNode }) {
               orientation="horizontal"
             />
           )}
-          <DispatcherPanel style={maximized ? undefined : { height }} maximized={maximized} />
+          <DispatcherPanel
+            style={maximized ? undefined : { height }}
+            maximized={maximized}
+            terminalOpen={terminalOpen}
+          />
         </>
       )}
     </div>
@@ -83,14 +98,18 @@ export function DispatcherPanelRegion({ children }: { children: ReactNode }) {
 function DispatcherPanel({
   style,
   maximized,
+  terminalOpen,
 }: {
   style: CSSProperties | undefined;
   maximized: boolean;
+  terminalOpen: boolean;
 }) {
   const { t } = useT();
   const moveDispatcher = useLayoutStore((s) => s.moveDispatcher);
   const togglePanelMaximized = useLayoutStore((s) => s.togglePanelMaximized);
   const setPanelVisible = useLayoutStore((s) => s.setPanelVisible);
+  const setTerminalOpen = useUiStore((s) => s.setTerminalOpen);
+  const projectId = useUiStore((s) => s.activeProjectId);
 
   const maximizeLabel = maximized ? t('workspace.panel.restore') : t('workspace.panel.maximize');
 
@@ -105,26 +124,41 @@ function DispatcherPanel({
     >
       <div className="flex h-8 shrink-0 items-center gap-1 border-b border-line pr-1.5 pl-3">
         <span className="flex-1 truncate font-head text-[11px] font-semibold tracking-wide text-muted uppercase">
-          {t('workspace.tab.dispatcher')}
+          {t(terminalOpen ? 'terminal.title' : 'workspace.tab.dispatcher')}
         </span>
-        <button
-          type="button"
-          onClick={() => moveDispatcher('tab')}
-          aria-label={t('workspace.panel.toTabs')}
-          title={t('workspace.panel.toTabs')}
-          className={ICON_BUTTON}
-        >
-          <ArrowUpToLine className="size-3.5" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={() => moveDispatcher('dock')}
-          aria-label={t('workspace.panel.toDock')}
-          title={t('workspace.panel.toDock')}
-          className={ICON_BUTTON}
-        >
-          <ArrowRightToLine className="size-3.5" aria-hidden="true" />
-        </button>
+        {!terminalOpen && projectId && (
+          <button
+            type="button"
+            onClick={() => setTerminalOpen(true)}
+            aria-label={t('terminal.title')}
+            title={t('terminal.title')}
+            className={ICON_BUTTON}
+          >
+            <Terminal className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
+        {!terminalOpen && (
+          <>
+            <button
+              type="button"
+              onClick={() => moveDispatcher('tab')}
+              aria-label={t('workspace.panel.toTabs')}
+              title={t('workspace.panel.toTabs')}
+              className={ICON_BUTTON}
+            >
+              <ArrowUpToLine className="size-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => moveDispatcher('dock')}
+              aria-label={t('workspace.panel.toDock')}
+              title={t('workspace.panel.toDock')}
+              className={ICON_BUTTON}
+            >
+              <ArrowRightToLine className="size-3.5" aria-hidden="true" />
+            </button>
+          </>
+        )}
         <button
           type="button"
           onClick={togglePanelMaximized}
@@ -141,7 +175,7 @@ function DispatcherPanel({
         </button>
         <button
           type="button"
-          onClick={() => setPanelVisible(false)}
+          onClick={() => (terminalOpen ? setTerminalOpen(false) : setPanelVisible(false))}
           aria-label={t('workspace.panel.collapse')}
           title={t('workspace.panel.collapse')}
           className={ICON_BUTTON}
@@ -149,9 +183,14 @@ function DispatcherPanel({
           <X className="size-3.5" aria-hidden="true" />
         </button>
       </div>
-      <div className="min-h-0 flex-1">
+      <div className={terminalOpen ? 'hidden' : 'min-h-0 flex-1'}>
         <DispatcherSlot location="panel" />
       </div>
+      {terminalOpen && projectId && (
+        <Suspense fallback={null}>
+          <TerminalPanel key={projectId} projectId={projectId} />
+        </Suspense>
+      )}
     </section>
   );
 }

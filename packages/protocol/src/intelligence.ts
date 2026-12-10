@@ -39,6 +39,7 @@ export interface RecommendedTarget {
   } | null;
   apiCost: { usd: number; sources: string[]; versions: string[] } | null;
   personal?: PersonalSignals;
+  cacheAffinity?: true;
 }
 
 export const ContextKindSchema = z.enum(['note', 'decision', 'dependency', 'evidence']);

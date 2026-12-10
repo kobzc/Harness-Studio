@@ -38,6 +38,7 @@ export const OperationalPrepareSchema = DispatchProjectSchema.extend({
   access: z.enum(['read_only', 'isolated_write']).optional(),
   resume: z.enum(['capsule', 'native']).optional(),
   role: RoutingRoleSchema.optional(),
+  coordinator: z.enum(['copilot', 'semi_autonomous']).optional(),
 });
 export const OperationalConfirmSchema = DispatchProjectSchema.extend({ proposalId: z.uuid() });
 export const OperationalRunSchema = DispatchProjectSchema.extend({
@@ -55,6 +56,7 @@ export interface OperationalProposal {
   access: 'read_only' | 'isolated_write';
   resume: 'capsule' | 'native';
   role: RoutingRole;
+  coordinator?: 'copilot' | 'semi_autonomous';
   authorization: 'awaiting_native_evidence' | 'requires_confirmation';
   expiresAt: string;
 }
@@ -116,3 +118,28 @@ export const OperationalCapsuleSchema = z.strictObject({
   capturedAt: z.iso.datetime(),
 });
 export type OperationalCapsule = z.infer<typeof OperationalCapsuleSchema>;
+
+export const DelegationRequestSchema = z.strictObject({
+  role: z.enum(['planning', 'analysis', 'research', 'tests', 'review']),
+  target: DispatchTargetSchema,
+  prompt: z.string().trim().min(1).max(2800),
+});
+export const DelegationKeySchema = DispatchProjectSchema.extend({ id: z.string().min(1).max(80) });
+export interface DelegationRequest extends z.infer<typeof DelegationRequestSchema> {
+  id: string;
+  parentRunId: string;
+  taskId: string;
+  mode: 'copilot' | 'semi_autonomous';
+  state: 'pending' | 'claimed' | 'started' | 'declined' | 'blocked';
+  childRunId: string | null;
+  createdAt: string;
+}
+
+export const ToolApprovalKeySchema = OperationalRunSchema.extend({ id: z.uuid() });
+export interface ToolApproval {
+  id: string;
+  runId: string;
+  operation: 'read_file' | 'isolated_patch';
+  paths: string[];
+  expiresAt: string;
+}

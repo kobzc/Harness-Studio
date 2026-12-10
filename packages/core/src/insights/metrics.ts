@@ -11,10 +11,14 @@ import {
   type PerfSnapshot,
   PROVIDER_IDS,
   type ProviderId,
+  ProviderIdSchema,
   type QuotaAvailability,
   type QuotaWindow,
+  TokenUsageSchema,
 } from '@hs/protocol';
 import type { Repositories } from '../db/repos/index.js';
+import { computeApiEquivalentUsd } from '../pricing/compute.js';
+import { pricingRates } from '../pricing/sync.js';
 
 /**
  * Insights read model (ADR-0023). Every metric either has a real local source or is
@@ -96,6 +100,57 @@ export function buildRoutingComparison(): InsightsRoutingComparison {
   return { comparison: needsSessions(), savingsBySource: needsSessions() };
 }
 
+function cacheEquivalent(repos?: Repositories): MetricState<number> {
+  if (!repos) return needsSessions();
+  const rows = repos.productRecords.handle.db
+    .prepare(`SELECT a.price_version, r.provider, e.payload_json, e.ts
+    FROM events e JOIN operational_attempts a ON a.run_id=e.run_id
+    JOIN runs r ON r.id=a.run_id JOIN sessions s ON s.id=a.session_id
+    WHERE e.type='usage.turn' AND e.origin='core' AND json_extract(e.payload_json,'$.isSubagent')=0
+    AND s.effective_model=json_extract(e.payload_json,'$.model') ORDER BY e.ts DESC`)
+    .all();
+  const prices = new Map<string, ReturnType<typeof pricingRates>>();
+  let amount = 0;
+  let latest: string | null = null;
+  for (const row of rows) {
+    const raw = JSON.parse(String(row.payload_json)) as { model: string };
+    const parsed = TokenUsageSchema.safeParse(raw);
+    const provider = ProviderIdSchema.parse(row.provider);
+    if (!parsed.success || (provider === 'claude' && parsed.data.cacheWrite > 0)) continue;
+    const usage = parsed.data;
+    if (!usage.cacheRead && !usage.cacheWrite) continue;
+    const version = String(row.price_version);
+    const rates = prices.get(version) ?? pricingRates(repos, version);
+    prices.set(version, rates);
+    const params = { provider, nativeModelId: raw.model, version };
+    const observed = computeApiEquivalentUsd({ ...params, usage }, rates);
+    const uncached = computeApiEquivalentUsd(
+      {
+        ...params,
+        usage: {
+          ...usage,
+          input: usage.input + usage.cacheRead + usage.cacheWrite,
+          cacheRead: 0,
+          cacheWrite: 0,
+        },
+      },
+      rates,
+    );
+    if (observed.usd !== null && uncached.usd !== null) {
+      latest ??= String(row.ts);
+      amount += uncached.usd - observed.usd;
+    }
+  }
+  return latest
+    ? {
+        state: 'available',
+        value: amount,
+        source: 'estimated_api_reference_cache_only',
+        at: latest,
+      }
+    : needsSessions();
+}
+
 export function buildCache(repos?: Repositories): InsightsCache {
   const counters = repos?.productRecords.cacheCounters();
   if (counters) {
@@ -111,7 +166,7 @@ export function buildCache(repos?: Repositories): InsightsCache {
       cacheReadTokens: measured(counters.cacheRead),
       cacheWriteTokens: measured(counters.cacheWrite),
       resumedDispatches: measured(counters.resumed),
-      cacheSavings: needsSessions(),
+      cacheSavings: cacheEquivalent(repos),
     };
   }
   return {

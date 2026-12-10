@@ -68,7 +68,7 @@ const Thread = z.object({
   modelProvider: z.literal('openai'),
   reasoningEffort: Id,
   serviceTier: z.literal('default'),
-  approvalPolicy: z.literal('never'),
+  approvalPolicy: z.enum(['never', 'on-request']),
   sandbox: z.discriminatedUnion('type', [
     z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
     z.object({
@@ -94,7 +94,18 @@ const Finished = z.object({
   }),
 });
 const Message = z.object({ threadId: Id, turnId: Id, delta: z.string().max(100_000) });
-const Item = z.object({ threadId: Id, turnId: Id, item: z.object({ id: Id, type: Id }) });
+const Item = z.object({
+  threadId: Id,
+  turnId: Id,
+  item: z.object({
+    id: Id,
+    type: Id,
+    changes: z
+      .array(z.object({ path: z.string().max(512) }))
+      .max(12)
+      .optional(),
+  }),
+});
 
 export async function initializeCodex(peer: CodexPeer) {
   await peer.request('initialize', {
@@ -176,7 +187,7 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
     'features.apps': false,
     'features.plugins': false,
     'features.memory_tool': false,
-    mcp_servers: {},
+    mcp_servers: request.bridgeUrl ? { harness_bridge: { url: request.bridgeUrl } } : {},
     'sandbox_workspace_write.network_access': false,
     'sandbox_workspace_write.writable_roots': request.access === 'isolated_write' ? [worktree] : [],
     'sandbox_workspace_write.exclude_tmpdir_env_var': true,
@@ -185,13 +196,14 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
     model_reasoning_effort: target.effort,
   };
   const writes = request.access === 'isolated_write';
+  const approvalPolicy = writes && request.approveTool ? 'on-request' : 'never';
   const common = {
     cwd: worktree,
     model: target.model,
     modelProvider: 'openai',
     serviceTier: 'default',
     sandbox: writes ? 'workspace-write' : 'read-only',
-    approvalPolicy: 'never',
+    approvalPolicy,
     config,
   };
   signal.throwIfAborted();
@@ -226,6 +238,7 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
     !sameFilesystemPath(thread.cwd, worktree) ||
     thread.model !== target.model ||
     thread.reasoningEffort !== target.effort ||
+    thread.approvalPolicy !== approvalPolicy ||
     (request.resumeSession && thread.thread.id !== request.resumeSession) ||
     (writes
       ? thread.sandbox.type !== 'workspaceWrite' ||
@@ -248,6 +261,30 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
   // Cancellation may happen while waiting for turn/start to return.
   void finished.catch(() => undefined);
   const active = new Set<string>();
+  const patches = new Map<string, string[]>();
+  const removeRequest = peer.onServerRequest(async (method, raw) => {
+    if (method === 'item/commandExecution/requestApproval') return { decision: 'decline' };
+    if (method !== 'item/fileChange/requestApproval')
+      throw new Error('Codex server request is outside the approved profile.');
+    const frame = z
+      .object({ threadId: Id, turnId: Id, itemId: Id, grantRoot: z.null().optional() })
+      .safeParse(raw);
+    if (
+      !frame.success ||
+      frame.data.threadId !== sessionRef ||
+      frame.data.turnId !== turnId ||
+      !writes ||
+      !request.approveTool ||
+      signal.aborted
+    )
+      return { decision: 'decline' };
+    const paths = patches.get(frame.data.itemId);
+    if (!paths) return { decision: 'decline' };
+    patches.delete(frame.data.itemId);
+    return {
+      decision: (await request.approveTool('isolated_patch', paths)) ? 'accept' : 'decline',
+    };
+  });
   const pending: Array<[string, unknown]> = [];
   const usage = new CodexTokenNormalizer({ defaultModel: target.model });
   function onMessage(method: string, params: unknown) {
@@ -284,8 +321,17 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
           'collabAgentToolCall',
         ].includes(item.type)
       ) {
-        if (method === 'item/started') active.add(item.id);
-        else active.delete(item.id);
+        if (method === 'item/started') {
+          active.add(item.id);
+          if (item.type === 'fileChange' && item.changes)
+            patches.set(
+              item.id,
+              item.changes.map(({ path }) => path),
+            );
+        } else {
+          active.delete(item.id);
+          patches.delete(item.id);
+        }
         request.onEvent({
           type: method === 'item/started' ? 'tool_started' : 'tool_finished',
           id: item.id,
@@ -328,7 +374,7 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
     const turn = {
       threadId: sessionRef,
       cwd: worktree,
-      approvalPolicy: 'never',
+      approvalPolicy,
       serviceTierForTurn: 'default',
       sandboxPolicy: thread.sandbox,
       model: target.model,
@@ -349,6 +395,7 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
     clearTimeout(interruptTimer);
     signal.removeEventListener('abort', abort);
     remove();
+    removeRequest();
   }
 }
 

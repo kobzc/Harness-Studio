@@ -311,6 +311,7 @@ describe('native provider control boundary', () => {
           notify = undefined;
         };
       },
+      onServerRequest: () => () => {},
     } as unknown as CodexPeer;
     const turn = {
       worktree: root,
@@ -330,6 +331,151 @@ describe('native provider control boundary', () => {
       text: 'verified response',
       effectsUnknown: false,
     });
+  });
+
+  it('uses the coordinator bridge to queue one scoped peer and admits it as a new session exactly once', async () => {
+    const project = store.repos.projects.add({
+      rootPath: root,
+      allowedProviders: ['codex', 'claude'],
+    });
+    const task = store.repos.tasks.create({
+      projectId: project.id,
+      title: 'Scoped peer review',
+      baseSha: '0'.repeat(40),
+    });
+    const call = async (bridge: string, method: string, params: object = {}, origin?: string) =>
+      fetch(bridge, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(origin ? { Origin: origin } : {}) },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      });
+    const proofs = async (provider: 'codex' | 'claude') => {
+      const proof = nativeEvidence(
+        project,
+        'workspace-A',
+        provider === 'codex' ? target : claudeTarget,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return proof;
+    };
+    let observedBridge = '';
+    const codex: OperationalAdapter = {
+      provider: 'codex',
+      runtime: 'codex-appserver',
+      supportsReadOnlyAdmission: () => true,
+      async open() {
+        return {
+          probe: async () => proofs('codex'),
+          async run(request) {
+            await request.beforeSend();
+            const bridge = request.bridgeUrl ?? '';
+            observedBridge = bridge;
+            expect((await call(bridge, 'initialize', {}, 'http://localhost')).status).toBe(404);
+            expect(
+              (await call(bridge, 'initialize', { protocolVersion: '2025-06-18' })).status,
+            ).toBe(200);
+            const list = await (await call(bridge, 'tools/list')).json();
+            expect(list.result.tools.map((tool: { name: string }) => tool.name)).toContain(
+              'hs_delegate_peer',
+            );
+            const args = { role: 'review', target: claudeTarget, prompt: 'Review scoped changes.' };
+            const requestPeer = async (arguments_: object) =>
+              (
+                await call(bridge, 'tools/call', {
+                  name: 'hs_delegate_peer',
+                  arguments: arguments_,
+                })
+              ).json();
+            expect((await requestPeer({ ...args, target })).result.isError).toBe(true);
+            expect((await requestPeer({ ...args, access: 'isolated_write' })).result.isError).toBe(
+              true,
+            );
+            expect((await requestPeer(args)).result.isError).toBeUndefined();
+            expect((await requestPeer(args)).result.isError).toBe(true);
+            return {
+              status: 'done',
+              effectsUnknown: false,
+              sessionRef: 'coordinator-native',
+              text: 'Queued a review.',
+            };
+          },
+          async close() {},
+        };
+      },
+    };
+    const claude: OperationalAdapter = {
+      provider: 'claude',
+      runtime: 'claude-streamjson',
+      supportsReadOnlyAdmission: () => true,
+      async open() {
+        return {
+          probe: async () => proofs('claude'),
+          async run(request) {
+            await request.beforeSend();
+            expect(request.bridgeUrl).toBeUndefined();
+            expect(request.resumeSession).toBeUndefined();
+            return {
+              status: 'done',
+              effectsUnknown: false,
+              sessionRef: 'peer-native',
+              text: 'Reviewed.',
+            };
+          },
+          async close() {},
+        };
+      },
+    };
+    const route = () => ({
+      ...guard(),
+      coordinator: {
+        provider: 'codex' as const,
+        model: target.model,
+        mode: 'semi_autonomous' as const,
+        budget: 1,
+        depth: 2,
+      },
+    });
+    service = new OperationalService(store, folder, () => undefined, {
+      codex,
+      claude,
+      antigravity: codex,
+    });
+    await service.probe('codex');
+    await service.probe('claude');
+    const proposal = await service.prepare(
+      {
+        projectId: project.id,
+        taskId: task.id,
+        target,
+        prompt: 'Coordinate the review.',
+        coordinator: 'semi_autonomous',
+      },
+      project,
+      task,
+      route,
+    );
+    const parent = await service.confirm(project.id, proposal.id, route);
+    await vi.waitFor(() => expect(store.get(project.id, parent.id)?.status).toBe('done'), {
+      timeout: 5000,
+    });
+    await expect(call(observedBridge, 'tools/list')).rejects.toThrow();
+    const next = service.delegations.findAutomatic(project.id);
+    expect(next).toBeDefined();
+    if (!next) throw new Error('Missing delegation');
+    const approved = await service.prepareDelegation(project, next.id, route);
+    const duplicate = await service.prepareDelegation(project, next.id, route);
+    const peer = await service.confirm(project.id, approved.id, route);
+    await vi.waitFor(() => expect(store.get(project.id, peer.id)?.status).toBe('done'), {
+      timeout: 5000,
+    });
+    await expect(service.confirm(project.id, duplicate.id, route)).rejects.toThrow(
+      /already resolved/i,
+    );
+    expect(
+      store.repos.sessions.list(project.id).find(({ id }) => id === peer.sessionId)
+        ?.parentSessionId,
+    ).toBe(parent.sessionId);
+    expect(service.delegations.get(project.id, next.id).childRunId).toBe(peer.id);
   });
 
   it('persists an isolated worktree, a quota checkpoint, and recovers ambiguous attempts without relaunching', async () => {

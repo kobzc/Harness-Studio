@@ -212,18 +212,13 @@ describe('Direto mode', () => {
     expect(composer()).toHaveValue('faça algo');
   });
 
-  it('shows "Nova sessão (padrão) ▸ Retomar…" disabled with the ADR-0021 explanation', async () => {
+  it('starts with a new session while there are no eligible checkpoints', async () => {
     const user = userEvent.setup();
     setup();
     await user.click(modeRadio('Direto'));
-    const resume = screen.getByRole('button', { name: /Nova sessão \(padrão\) ▸ Retomar…/ });
+    const resume = screen.getByRole('combobox', { name: /Nova sessão \(padrão\) ▸ Retomar…/ });
     expect(resume).toBeDisabled();
-    expect(
-      screen.getByText(/Retomar é sempre uma escolha explícita e chega junto com as sessões reais/),
-    ).toBeInTheDocument();
-    expect(resume).toHaveAccessibleDescription(
-      /Indisponível nesta fase · v0\.2.*Retomar é sempre uma escolha explícita/s,
-    );
+    expect(resume).toHaveValue('');
   });
 
   it('previews the exact model and effort selected, and never sends the draft', async () => {

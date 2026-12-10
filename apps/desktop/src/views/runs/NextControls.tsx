@@ -116,6 +116,13 @@ export function CatalogSettings({ projectId }: { projectId: string | null }) {
       void client.invalidateQueries({ queryKey: ['recommendation'] });
     },
   });
+  const prices = useMutation({
+    mutationFn: (version: string) => coreCall('catalog.usePrices', { version }),
+    onSuccess: (result) => {
+      client.setQueryData(['catalog-status'], result);
+      void client.invalidateQueries({ queryKey: ['recommendation'] });
+    },
+  });
   const resetVotes = useMutation({
     mutationFn: () => coreCall('feedback.reset', { projectId: projectId ?? '' }),
     onSuccess: () => {
@@ -129,6 +136,7 @@ export function CatalogSettings({ projectId }: { projectId: string | null }) {
     scope.error ??
     auto.error ??
     refresh.error ??
+    prices.error ??
     profile.error ??
     resetVotes.error;
   return (
@@ -164,6 +172,29 @@ export function CatalogSettings({ projectId }: { projectId: string | null }) {
               </li>
             ))}
           </ul>
+          {catalog.data?.prices && (
+            <div className="space-y-1">
+              <label className="flex flex-wrap items-center gap-2">
+                {t('prices.version')}
+                <select
+                  className="rounded border border-line bg-ground p-1"
+                  disabled={prices.isPending}
+                  value={catalog.data.prices.activeVersion}
+                  onChange={(event) => prices.mutate(event.currentTarget.value)}
+                >
+                  {catalog.data.prices.versions.map((version) => (
+                    <option key={version}>{version}</option>
+                  ))}
+                </select>
+              </label>
+              {catalog.data.prices.lastCheck && (
+                <p className="text-muted">
+                  {t(`prices.${catalog.data.prices.lastCheck.status}`)} ·{' '}
+                  {new Date(catalog.data.prices.lastCheck.at).toLocaleString()}
+                </p>
+              )}
+            </div>
+          )}
           {projectId && scope.data && (
             <>
               <label className="flex flex-wrap items-center gap-2">

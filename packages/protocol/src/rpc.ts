@@ -38,6 +38,8 @@ import type {
   WriteReviewSchema,
 } from './intelligence.js';
 import type {
+  CacheAffinitySchema,
+  CacheProfileStatus,
   CatalogPreferenceSchema,
   CatalogStatus,
   DeliveryFeedback,
@@ -48,6 +50,7 @@ import type {
   InboxDraft,
   NativeLoginState,
   PersonalPreferenceSchema,
+  PriceVersionSchema,
   PromptLabEntry,
   PromptLabSchema,
   PromptPreflight,
@@ -55,6 +58,8 @@ import type {
   QuotaConsentSchema,
 } from './next.js';
 import type {
+  DelegationKeySchema,
+  DelegationRequest,
   OperationalAttempt,
   OperationalConfirmSchema,
   OperationalPrepareSchema,
@@ -62,6 +67,8 @@ import type {
   OperationalRunSchema,
   ProviderConnection,
   ProviderProbeSchema,
+  ToolApproval,
+  ToolApprovalKeySchema,
 } from './operational.js';
 import type { QuotaWindow } from './quota.js';
 import type { RoutingPolicy } from './routing.js';
@@ -324,6 +331,14 @@ export interface RpcMethods {
   'drafts.import': { params: z.input<typeof DraftImportSchema>; result: InboxDraft };
   'drafts.use': { params: z.input<typeof DraftSelectSchema>; result: InboxDraft };
   'desktop.openGemini': { params: Record<string, never>; result: Record<string, never> };
+  'desktop.dockGemini': { params: Record<string, never>; result: { docked: boolean } };
+  'desktop.undockGemini': { params: Record<string, never>; result: { docked: boolean } };
+  'desktop.geminiStatus': { params: Record<string, never>; result: { docked: boolean } };
+  'desktop.captureShortcut': { params: Record<string, never>; result: { registered: boolean } };
+  'catalog.usePrices': { params: z.input<typeof PriceVersionSchema>; result: CatalogStatus };
+  'cache.status': { params: { projectId: string }; result: CacheProfileStatus };
+  'cache.calibrate': { params: { projectId: string }; result: CacheProfileStatus };
+  'cache.affinity': { params: z.input<typeof CacheAffinitySchema>; result: CacheProfileStatus };
   'operations.autoGrant': {
     params: z.input<typeof QuotaConsentSchema>;
     result: { expiresAt: string };
@@ -378,6 +393,20 @@ export interface RpcMethods {
     result: OperationalAttempt[];
   };
   'operations.get': { params: z.input<typeof OperationalRunSchema>; result: OperationalAttempt };
+  'orchestrator.requests': { params: { projectId: string }; result: DelegationRequest[] };
+  'orchestrator.prepare': {
+    params: z.input<typeof DelegationKeySchema>;
+    result: OperationalProposal;
+  };
+  'orchestrator.decline': {
+    params: z.input<typeof DelegationKeySchema>;
+    result: Record<string, never>;
+  };
+  'approvals.list': { params: z.input<typeof OperationalRunSchema>; result: ToolApproval[] };
+  'approvals.resolve': {
+    params: z.input<typeof ToolApprovalKeySchema> & { approve: boolean };
+    result: Record<string, never>;
+  };
   'operations.stop': { params: z.input<typeof OperationalRunSchema>; result: OperationalAttempt };
   'dispatch.runFixture': { params: z.input<typeof FixtureStartSchema>; result: FixtureRunSummary };
   'runs.list': { params: z.input<typeof FixtureListSchema>; result: FixtureRunSummary[] };

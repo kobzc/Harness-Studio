@@ -13,7 +13,11 @@ const HEAT: Record<WarmthState, { icon: LucideIcon; tone: string }> = {
  * Cache temperature chip: icon plus label, never color alone. A heuristic estimate carries "≈";
  * without telemetry the chip says "no data", not "cold" (ADR-0021 §6).
  */
-export function WarmthChip({ warmth }: { warmth: Pick<SessionWarmth, 'state' | 'source'> }) {
+export function WarmthChip({
+  warmth,
+}: {
+  warmth: Pick<SessionWarmth, 'state' | 'source'> & { ttlRemainingSec?: number | null };
+}) {
   const { t } = useT();
   const { icon: Icon, tone } = HEAT[warmth.state];
   const approximate = warmth.source === 'estimated_heuristic' && warmth.state !== 'unknown';
@@ -32,6 +36,7 @@ export function WarmthChip({ warmth }: { warmth: Pick<SessionWarmth, 'state' | '
       <span aria-hidden="true">
         {label}
         {approximate ? ' ≈' : ''}
+        {warmth.ttlRemainingSec != null ? ` ${warmth.ttlRemainingSec} s` : ''}
       </span>
     </span>
   );
