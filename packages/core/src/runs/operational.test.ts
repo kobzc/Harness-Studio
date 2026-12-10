@@ -13,8 +13,10 @@ import {
 } from '../adapters/operational/contracts.js';
 import { migrate } from '../db/migrate.js';
 import { createRepositories } from '../db/repos/index.js';
+import { ProjectContextRepo } from '../db/repos/project-context.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import type { NotificationHandler } from '../proc/jsonl-peer.js';
+import { continuationPlan } from './continuation.js';
 import { OperationalService } from './operational.js';
 import { OperationalStore } from './operational-store.js';
 
@@ -316,6 +318,36 @@ describe('native provider control boundary', () => {
     expect(launched).toHaveBeenCalledTimes(1);
 
     expect(waiting.capsule).toMatchObject({ specRef: 'AC-OPS', sourceRunId: admitted.id });
+    const memory = store.repos.projectContext;
+    const original = memory.add({
+      projectId: project.id,
+      taskId: task.id,
+      sessionId: waiting.sessionId,
+      kind: 'decision',
+      body: 'Original decision.',
+    });
+    memory.add({
+      projectId: project.id,
+      taskId: task.id,
+      sessionId: waiting.sessionId,
+      kind: 'decision',
+      body: 'Keep the API contract stable.',
+      supersedes: original.id,
+    });
+    const plan = continuationPlan(waiting, [], memory, Date.now());
+    expect(plan?.state).toBe('waiting_window');
+    expect(plan?.context).toContain('Keep the API contract stable.');
+    expect(plan?.context).not.toContain('Original decision.');
+    expect(
+      continuationPlan(waiting, [], memory, Date.parse(waiting.queue?.nextCheckAt ?? ''))?.state,
+    ).toBe('needs_observation');
+    const premature = await operations.prepare(
+      { ...input, checkpointId: waiting.checkpointId },
+      project,
+      task,
+      guard,
+    );
+    expect(premature.authorization).toBe('awaiting_native_evidence');
     next = 'done';
     await operations.probe('claude');
     const continuation = await operations.prepare(
@@ -333,6 +365,7 @@ describe('native provider control boundary', () => {
     expect(store.get(project.id, admitted.id)?.queue?.state).toBe('continued');
     expect(launched).toHaveBeenCalledTimes(2);
     expect(launched.mock.calls[1]?.[0]).toContain('Spec: AC-OPS');
+    expect(launched.mock.calls[1]?.[0]).toContain('Keep the API contract stable.');
 
     const unsafe = await operations.prepare(input, project, task, guard);
     workspace = 'workspace-B';
@@ -363,4 +396,76 @@ describe('native provider control boundary', () => {
     });
     expect(launched).toHaveBeenCalledTimes(2);
   }, 25_000);
+
+  it('archives only eligible notes and restores the exact stored text with scope and continuity intact', async () => {
+    const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
+    const task = store.repos.tasks.create({
+      projectId: project.id,
+      title: 'Archive review',
+      baseSha: 'UNBORN',
+    });
+    const text = 'Keep the test evidence accessible. '.repeat(20);
+    let now = Date.now();
+    const memory = new ProjectContextRepo(db, () => now);
+    const note = memory.add({ projectId: project.id, taskId: task.id, kind: 'note', body: text });
+    const evidence = memory.add({
+      projectId: project.id,
+      taskId: task.id,
+      kind: 'evidence',
+      body: 'Verify run 001',
+    });
+    memory.setRetention(project.id, 2);
+    now += 3 * 86_400_000;
+    expect(() => memory.archive(project.id, note.id, false)).toThrow('protected');
+    db.db.prepare("UPDATE tasks SET status = 'completed_verified' WHERE id = ?").run(task.id);
+    expect(() => memory.archive(project.id, evidence.id, false)).toThrow('protected');
+    expect(() => memory.archive('other-project', note.id, false)).toThrow('not found');
+    memory.archive(project.id, note.id, false);
+    expect(
+      memory.page({ projectId: project.id }).rows.find((row) => row.id === note.id),
+    ).toMatchObject({ id: note.id, body: null, archived: true });
+    expect((await memory.inventory(project.id)).projectArchiveBytes).toBeLessThan(note.bytes);
+    memory.archive(project.id, note.id, true);
+    expect(
+      memory.page({ projectId: project.id }).rows.find((row) => row.id === note.id),
+    ).toMatchObject({ body: text, archived: false });
+  });
+
+  it('creates an isolated draft and publishes only the reviewed immutable commit to its own ref', async () => {
+    const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
+    const task = store.repos.tasks.create({
+      projectId: project.id,
+      title: 'Review a draft',
+      baseSha: 'UNBORN',
+    });
+    const operations = new OperationalService(store, folder, () => {});
+    service = operations;
+    await writeFile(join(root, 'source.txt'), 'original working copy');
+    const draft = await operations.createWriteDraft(project, task.id, () => {});
+    expect(await operations.createWriteDraft(project, task.id, () => {})).toEqual(draft);
+    expect(await readFile(join(draft.worktree, 'source.txt'), 'utf8')).toBe('committed');
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', ...args], {
+        cwd,
+        windowsHide: true,
+        encoding: 'utf8',
+      }).trim();
+    await writeFile(join(draft.worktree, 'source.txt'), 'candidate result');
+    await expect(operations.reviewWriteDraft(project, draft.id)).rejects.toMatchObject({
+      code: 'REVIEW_UNAVAILABLE',
+    });
+    git(draft.worktree, 'add', '--', 'source.txt');
+    git(draft.worktree, 'commit', '--no-gpg-sign', '-m', 'Candidate');
+    const review = await operations.reviewWriteDraft(project, draft.id);
+    expect(review.diff).toContain('+candidate result');
+    await expect(
+      operations.publishWriteDraft(project, draft.id, '0'.repeat(64), () => {}),
+    ).rejects.toMatchObject({ code: 'REVIEW_CHANGED' });
+    await expect(
+      operations.publishWriteDraft(project, draft.id, review.digest, () => {}),
+    ).resolves.toMatchObject({ published: true });
+    expect(git(root, 'rev-parse', review.branch)).toBe(review.headSha);
+    expect(git(root, 'rev-parse', 'HEAD')).toBe(draft.baseSha);
+    expect(await readFile(join(root, 'source.txt'), 'utf8')).toBe('original working copy');
+  }, 20_000);
 });

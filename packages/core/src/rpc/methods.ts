@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AppLocaleSchema,
+  ContinuationSchema,
   DispatchPreviewSchema,
   DispatchProjectSchema,
   FixtureEventsSchema,
@@ -21,6 +22,12 @@ import {
   ProviderIdSchema,
   ProviderProbeSchema,
   type QuotaWindow,
+  RecommendationSchema,
+  ResourceAddSchema,
+  ResourceEntrySchema,
+  ResourceListSchema,
+  ResourceRetentionSchema,
+  ResumePrepareSchema,
   RoutingPolicySchema,
   RoutingPolicyV2Schema,
   RoutingSimulationSchema,
@@ -28,6 +35,9 @@ import {
   type RpcNotificationName,
   type RpcNotifications,
   TaskClassSchema,
+  WriteDraftSchema,
+  WritePublishSchema,
+  WriteReviewSchema,
 } from '@hs/protocol';
 import {
   loadVerifyConfig,
@@ -66,7 +76,9 @@ import {
 } from '../projects/service.js';
 import { buildProjectReport, ReportBuildError } from '../report/build.js';
 import { decideRoute, listDispatchOptions } from '../routing/decision.js';
+import { recommend } from '../routing/recommend.js';
 import { RoutingService, RoutingServiceError } from '../routing/service.js';
+import { continuationPlan } from '../runs/continuation.js';
 import { type OperationalService, OperationError } from '../runs/operational.js';
 import { FixtureRunError, type FixtureRunService, runSummary } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
@@ -1274,6 +1286,68 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     now: Date.now(),
   });
 
+  const recommendFor = (request: z.output<typeof RecommendationSchema>) =>
+    recommend(
+      dispatchContext(request.projectId),
+      request,
+      deps.repos.routingPolicies.getLatest(request.projectId)?.policyVersion ?? 0,
+      deps.repos.pricing,
+      deps.operations?.connections() ?? [],
+    );
+  registry.register('dispatch.recommend', {
+    paramsSchema: RecommendationSchema,
+    handler: (raw) => recommendFor(raw as z.output<typeof RecommendationSchema>),
+  });
+  const memory = deps.repos.projectContext;
+  const requireActiveDesktop = (projectId: string, ctx: RpcCallContext) => {
+    const project = requireProject(projectId);
+    if (!ctx.supervised || deps.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) !== project.id)
+      throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The active desktop project is required.');
+    return project;
+  };
+  registry.register('context.inventory', {
+    paramsSchema: DispatchProjectSchema,
+    handler: (raw, ctx) =>
+      memory.inventory(requireActiveDesktop((raw as { projectId: string }).projectId, ctx).id),
+  });
+  registry.register('context.list', {
+    paramsSchema: ResourceListSchema,
+    handler: (raw, ctx) => {
+      const input = raw as z.output<typeof ResourceListSchema>;
+      requireActiveDesktop(input.projectId, ctx);
+      return memory.page(input);
+    },
+  });
+  registry.register('context.add', {
+    paramsSchema: ResourceAddSchema,
+    handler: (raw, ctx) => {
+      const input = raw as z.output<typeof ResourceAddSchema>;
+      requireActiveDesktop(input.projectId, ctx);
+      return memory.add(input);
+    },
+  });
+  registry.register('context.retention', {
+    paramsSchema: ResourceRetentionSchema,
+    handler: (raw, ctx) => {
+      const { projectId, archiveAfterDays } = raw as z.output<typeof ResourceRetentionSchema>;
+      requireActiveDesktop(projectId, ctx);
+      memory.setRetention(projectId, archiveAfterDays);
+      return {};
+    },
+  });
+  for (const [method, restore] of [
+    ['context.archive', false],
+    ['context.restore', true],
+  ] as const) {
+    registry.register(method, {
+      paramsSchema: ResourceEntrySchema,
+      handler: (raw, ctx) => {
+        const { projectId, entryId } = raw as z.output<typeof ResourceEntrySchema>;
+        requireActiveDesktop(projectId, ctx);
+        return memory.archive(projectId, entryId, restore);
+      },
+    });
+  }
   const operations = deps.operations;
   if (operations) {
     const operationCall = async <T>(work: () => T | Promise<T>) => {
@@ -1323,6 +1397,94 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           quotaFloor: current.policy.budget.quota_floor_pct,
         };
       };
+    const continuationFor = (projectId: string, runId: string) => {
+      const attempt = operations.get(projectId, runId);
+      const task = deps.repos.tasks.getById(attempt.taskId);
+      if (!task || task.projectId !== projectId)
+        throw new OperationError('TASK_NOT_FOUND', 'Task unavailable in this project.');
+      const recommendations = recommendFor({
+        projectId,
+        taskClass: task.class ?? 'N1',
+        role: 'implementation',
+        access: 'read_only',
+        scope: 'localized',
+        nature: 'localized_change',
+      });
+      return {
+        task,
+        plan: continuationPlan(attempt, recommendations.candidates, memory, Date.now()),
+      };
+    };
+    registry.register('operations.continuation', {
+      paramsSchema: ContinuationSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId } = raw as z.output<typeof ContinuationSchema>;
+          requireActiveDesktop(projectId, ctx);
+          return continuationFor(projectId, runId).plan;
+        }),
+    });
+    registry.register('operations.prepareResume', {
+      paramsSchema: ResumePrepareSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId, provider } = raw as z.output<typeof ResumePrepareSchema>;
+          const project = requireActiveDesktop(projectId, ctx);
+          const { task, plan } = continuationFor(projectId, runId);
+          const target = plan?.alternatives.find(
+            (item) => item.option.target.provider === provider && item.option.availability === 'ok',
+          )?.option.target;
+          if (plan?.state !== 'ready_to_confirm' || !plan.context || !target)
+            throw new OperationError(
+              'OPERATION_EVIDENCE_UNAVAILABLE',
+              'No eligible successor has been observed.',
+            );
+          return operations.prepare(
+            {
+              projectId,
+              taskId: task.id,
+              checkpointId: plan.checkpointId,
+              prompt: plan.context,
+              target,
+            },
+            project,
+            task,
+            routeGuard(projectId, ctx, true),
+          );
+        }),
+    });
+    registry.register('workspace.draft', {
+      paramsSchema: WriteDraftSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, taskId } = raw as z.output<typeof WriteDraftSchema>;
+          const project = requireActiveDesktop(projectId, ctx);
+          if (deps.repos.tasks.getById(taskId)?.projectId !== project.id)
+            throw new OperationError('TASK_NOT_FOUND', 'Task unavailable in this project.');
+          return operations.createWriteDraft(project, taskId, () =>
+            requireActiveDesktop(projectId, ctx),
+          );
+        }),
+    });
+    registry.register('workspace.review', {
+      paramsSchema: WriteReviewSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, draftId } = raw as z.output<typeof WriteReviewSchema>;
+          return operations.reviewWriteDraft(requireActiveDesktop(projectId, ctx), draftId);
+        }),
+    });
+    registry.register('workspace.publish', {
+      paramsSchema: WritePublishSchema.extend({ nativeApproved: z.literal(true) }),
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, draftId, digest } = raw as z.output<typeof WritePublishSchema>;
+          const project = requireActiveDesktop(projectId, ctx);
+          return operations.publishWriteDraft(project, draftId, digest, () =>
+            requireActiveDesktop(projectId, ctx),
+          );
+        }),
+    });
     registry.register('providers.connections', {
       paramsSchema: EmptyParamsSchema,
       handler: () => operations.connections(),

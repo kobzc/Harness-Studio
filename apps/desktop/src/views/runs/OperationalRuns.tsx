@@ -5,6 +5,8 @@ import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall, coreErrorInfo } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
+import { ContextResources } from './ContextResources';
+import { QuotaContinuation } from './Intelligence';
 import { openRunInDock, runKey } from './queries';
 import { runButton } from './RunDetails';
 
@@ -207,6 +209,8 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
           {new Date(row.queue.nextCheckAt).toLocaleString(locale)}
         </p>
       )}
+      <QuotaContinuation run={row} />
+      <ContextResources projectId={projectId} taskId={row.taskId} sessionId={row.sessionId} />
       {(row.status === 'running' || row.status === 'starting') && (
         <button
           type="button"

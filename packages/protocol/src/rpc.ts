@@ -19,6 +19,25 @@ import type {
   PerfSnapshot,
 } from './insights.js';
 import type {
+  ContextEntry,
+  ContextPage,
+  ContinuationPlan,
+  ContinuationSchema,
+  Recommendation,
+  RecommendationSchema,
+  ResourceAddSchema,
+  ResourceEntrySchema,
+  ResourceInventory,
+  ResourceListSchema,
+  ResourceRetentionSchema,
+  ResumePrepareSchema,
+  WriteDraft,
+  WriteDraftSchema,
+  WritePublishSchema,
+  WriteReview,
+  WriteReviewSchema,
+} from './intelligence.js';
+import type {
   OperationalAttempt,
   OperationalConfirmSchema,
   OperationalPrepareSchema,
@@ -270,6 +289,27 @@ export interface RpcMethods {
     params: Record<string, never>;
     result: CapabilityRow[];
   };
+  'dispatch.recommend': { params: z.input<typeof RecommendationSchema>; result: Recommendation };
+  'context.inventory': { params: { projectId: string }; result: ResourceInventory };
+  'context.list': { params: z.input<typeof ResourceListSchema>; result: ContextPage };
+  'context.add': { params: z.input<typeof ResourceAddSchema>; result: ContextEntry };
+  'context.archive': { params: z.input<typeof ResourceEntrySchema>; result: Record<string, never> };
+  'context.restore': { params: z.input<typeof ResourceEntrySchema>; result: Record<string, never> };
+  'context.retention': {
+    params: z.input<typeof ResourceRetentionSchema>;
+    result: Record<string, never>;
+  };
+  'operations.continuation': {
+    params: z.input<typeof ContinuationSchema>;
+    result: ContinuationPlan | null;
+  };
+  'operations.prepareResume': {
+    params: z.input<typeof ResumePrepareSchema>;
+    result: OperationalProposal;
+  };
+  'workspace.draft': { params: z.input<typeof WriteDraftSchema>; result: WriteDraft };
+  'workspace.review': { params: z.input<typeof WriteReviewSchema>; result: WriteReview };
+  'workspace.publish': { params: z.input<typeof WritePublishSchema>; result: WriteReview };
   'providers.connections': { params: Record<string, never>; result: ProviderConnection[] };
   'providers.discover': { params: z.input<typeof ProviderProbeSchema>; result: ProviderConnection };
   'dispatch.operation.prepare': {

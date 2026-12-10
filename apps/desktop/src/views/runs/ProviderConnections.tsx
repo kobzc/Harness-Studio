@@ -6,6 +6,12 @@ import { coreCall } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
 import { runButton } from './RunDetails';
 
+const onboarding = {
+  codex: 'codex login',
+  claude: 'claude auth login',
+  antigravity: 'agy',
+};
+
 export function ProviderConnections({ compact = false }: { compact?: boolean }) {
   const { t, fmt } = useT();
   const ready = useUiStore((s) => s.coreStatus.state === 'ready');
@@ -21,6 +27,7 @@ export function ProviderConnections({ compact = false }: { compact?: boolean }) 
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['provider-connections'] });
       void client.invalidateQueries({ queryKey: ['dispatch'] });
+      void client.invalidateQueries({ queryKey: ['recommendation'] });
     },
   });
   const connections = Array.isArray(query.data) ? query.data : [];
@@ -64,7 +71,12 @@ export function ProviderConnections({ compact = false }: { compact?: boolean }) 
               )}
               {row?.accountObserved && <p className="text-muted">{t('ops.identityUnbound')}</p>}
               {row?.state === 'sign_in_required' && (
-                <p className="text-muted">{t('ops.signInHelp')}</p>
+                <p className="text-muted">
+                  {t('ops.signInHelp')} <code>{onboarding[provider]}</code>
+                </p>
+              )}
+              {!compact && row?.state === 'not_installed' && (
+                <p className="text-muted">{t('intel.installCli')}</p>
               )}
               {!!row?.models.length && !compact && (
                 <details>

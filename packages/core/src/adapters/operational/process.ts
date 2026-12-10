@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline';
 import { buildChildEnv } from '../../proc/env.js';
-import { CommandNotFoundError, resolveCommand } from '../../proc/resolve-command.js';
+import { resolveCommand } from '../../proc/resolve-command.js';
 import { spawnSafe } from '../../proc/run.js';
 
 const env = () => buildChildEnv(process.env);
@@ -8,7 +8,7 @@ export async function resolveProviderCommand(name: string) {
   const childEnv = env();
   const command = await resolveCommand(name, childEnv);
   // Direct executables and recognized Node shims can keep protocol inputs out of a shell.
-  if (command.via === 'cmd') throw new CommandNotFoundError(name);
+  if (command.via === 'cmd') throw new Error('Unsupported provider shell launcher');
   return { command, env: childEnv };
 }
 

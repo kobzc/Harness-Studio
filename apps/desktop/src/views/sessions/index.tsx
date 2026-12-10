@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useT } from '../../i18n';
 import { coreCall } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
+import { ContextResources } from '../runs/ContextResources';
 import { OperationalDetails } from '../runs/OperationalRuns';
 import { openRunInDock } from '../runs/queries';
 import { RunDetails, runButton } from '../runs/RunDetails';
@@ -60,7 +61,10 @@ export function SessionsView() {
                 runId={selected.runId}
               />
             ) : (
-              <RunDetails key={selected.runId} projectId={projectId} runId={selected.runId} />
+              <>
+                <RunDetails key={selected.runId} projectId={projectId} runId={selected.runId} />
+                <ContextResources key={selected.id} projectId={projectId} sessionId={selected.id} />
+              </>
             )}
           </div>
         )}

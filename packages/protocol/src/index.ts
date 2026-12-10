@@ -3,6 +3,7 @@ export * from './dispatch.js';
 export * from './events.js';
 export * from './ids.js';
 export * from './insights.js';
+export * from './intelligence.js';
 export * from './model.js';
 export * from './operational.js';
 export * from './quota.js';

@@ -3,6 +3,8 @@ import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { QuotaCard } from '../../indicators/QuotaCard';
 import { useQuota, useQuotaRefresh } from '../../indicators/useQuota';
+import { useUiStore } from '../../store/ui';
+import { ContextResources } from '../runs/ContextResources';
 import { ProviderConnections } from '../runs/ProviderConnections';
 import { RecentRuns } from '../runs/RecentRuns';
 import { MethodologyNote } from './MethodologyNote';
@@ -18,6 +20,7 @@ import { useInsight } from './useInsights';
  */
 export function InsightsView() {
   const { t, fmt } = useT();
+  const activeProjectId = useUiStore((s) => s.activeProjectId);
   const quota = useQuota();
   const { refresh, isRefreshing } = useQuotaRefresh();
   const summary = useInsight('insights.summary');
@@ -61,6 +64,9 @@ export function InsightsView() {
       </section>
 
       <ProviderConnections compact />
+      {activeProjectId && (
+        <ContextResources key={activeProjectId} projectId={activeProjectId} inventory />
+      )}
       <RecentRuns />
 
       <section aria-labelledby="hs-insights-indicators" className="space-y-3">

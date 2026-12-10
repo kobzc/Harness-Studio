@@ -11,6 +11,7 @@ import type {
   ProviderConnection,
   ProviderId,
   Task,
+  WriteDraft,
 } from '@hs/protocol';
 import { ulid } from 'ulid';
 import type { z } from 'zod';
@@ -26,18 +27,18 @@ import { antigravityAdapter, claudeAdapter } from '../adapters/operational/strea
 import { evaluateReadOnlyAdmission, type ReadOnlyAdmission } from '../billing/provider-context.js';
 import type { ProviderContextsRepo } from '../db/repos/provider-contexts.js';
 import { runGit, sameFilesystemPath } from '../git/git.js';
+import { createIsolatedWorktree } from '../git/isolated-worktree.js';
 import { fixtureTreeSnapshot } from '../git/tree-hash.js';
 import { listWorktrees } from '../git/worktrees.js';
+import { CommandNotFoundError } from '../proc/resolve-command.js';
 import { redact } from '../raw/redact.js';
+import { continuationPlan } from './continuation.js';
+import { OperationError } from './errors.js';
 import type { OperationalStore } from './operational-store.js';
+import { publishWriteReview, writeReview } from './write-review.js';
 
-export class OperationError extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.code = code;
-  }
-}
+export { OperationError } from './errors.js';
+
 type Input = z.output<typeof OperationalPrepareSchema>;
 type Guard = (
   taskId: string,
@@ -62,6 +63,7 @@ export class OperationalService {
   private readonly probes = new Map<ProviderId, Promise<ProviderConnection>>();
   private readonly drafts = new Map<string, Preparation>();
   private readonly workers = new Map<string, AbortController>();
+  private readonly draftWorktrees = new Map<string, Promise<WriteDraft>>();
   private closed = false;
 
   constructor(
@@ -80,6 +82,74 @@ export class OperationalService {
     return Object.values(this.adapters).map(
       (adapter) =>
         this.observed(adapter.provider)?.connection ?? unchecked(adapter.provider, adapter.runtime),
+    );
+  }
+
+  createWriteDraft(project: Project, taskId: string, revalidate: () => void) {
+    const key = `${project.id}:${taskId}`;
+    const existing = this.draftWorktrees.get(key);
+    if (existing) return existing;
+    const work = this.prepareWriteDraft(project, taskId, revalidate).finally(() =>
+      this.draftWorktrees.delete(key),
+    );
+    this.draftWorktrees.set(key, work);
+    return work;
+  }
+
+  private async prepareWriteDraft(
+    project: Project,
+    taskId: string,
+    revalidate: () => void,
+  ): Promise<WriteDraft> {
+    const root = await realpath(project.rootPath);
+    if (!sameFilesystemPath(root, project.rootPath))
+      throw new OperationError('WORKTREE_CHANGED', 'The project root changed.');
+    let draft = this.store.db.db
+      .prepare(`SELECT id, task_id AS taskId, worktree, base_sha AS baseSha
+      FROM workspace_drafts WHERE project_id = ? AND task_id = ?`)
+      .get(project.id, taskId) as WriteDraft | undefined;
+    if (!draft) {
+      const head = (await runGit(root, ['rev-parse', '--verify', 'HEAD'])).stdout.trim();
+      const dir = join(this.dataDir, 'worktrees');
+      await mkdir(dir, { recursive: true });
+      const id = `draft_${ulid()}`;
+      draft = { id, taskId, worktree: join(await realpath(dir), id), baseSha: head };
+      revalidate();
+      this.store.db.db
+        .prepare('INSERT INTO workspace_drafts VALUES (?, ?, ?, ?, ?)')
+        .run(id, project.id, taskId, head, draft.worktree);
+    }
+    const worktrees = await listWorktrees(root);
+    if (
+      !worktrees.some((row) => !row.isMain && sameFilesystemPath(row.path, draft?.worktree ?? ''))
+    ) {
+      revalidate();
+      await createIsolatedWorktree(root, this.dataDir, draft.worktree, draft.baseSha);
+    }
+    return draft;
+  }
+
+  private getWriteDraft(projectId: string, draftId: string): WriteDraft {
+    const draft = this.store.db.db
+      .prepare(`SELECT id, task_id AS taskId, worktree, base_sha AS baseSha
+      FROM workspace_drafts WHERE project_id = ? AND id = ?`)
+      .get(projectId, draftId) as WriteDraft | undefined;
+    if (!draft)
+      throw new OperationError('REVIEW_UNAVAILABLE', 'The draft is unavailable in this project.');
+    return draft;
+  }
+
+  reviewWriteDraft(project: Project, id: string) {
+    return writeReview(project, this.getWriteDraft(project.id, id), this.dataDir);
+  }
+
+  publishWriteDraft(project: Project, id: string, digest: string, revalidate: () => void) {
+    return publishWriteReview(
+      project,
+      this.getWriteDraft(project.id, id),
+      digest,
+      this.dataDir,
+      revalidate,
     );
   }
 
@@ -116,11 +186,11 @@ export class OperationalService {
       await mkdir(cwd, { recursive: true });
       transport = await adapter.open(cwd);
       observation = await transport.probe();
-    } catch {
+    } catch (error) {
       observation = {
         connection: {
           ...unchecked(provider, adapter.runtime),
-          state: 'unavailable',
+          state: error instanceof CommandNotFoundError ? 'not_installed' : 'unavailable',
           observedAt: new Date().toISOString(),
         },
         authorization: null,
@@ -188,15 +258,31 @@ export class OperationalService {
       admission.allowed &&
       !!version &&
       this.adapters[request.target.provider].supportsReadOnlyAdmission(version);
+    const queued = request.checkpointId
+      ? this.store
+          .list(project.id, task.id)
+          .find((attempt) => attempt.checkpointId === request.checkpointId && attempt.queue)
+      : undefined;
+    const continuation = queued
+      ? continuationPlan(queued, [], this.store.repos.projectContext, Date.now())
+      : null;
+    if (queued && (!continuation?.context || continuation.state === 'expired')) {
+      throw new OperationError('CHECKPOINT_UNAVAILABLE', 'The queued checkpoint requires review.');
+    }
+    const waitingForReset =
+      queued?.provider === request.target.provider &&
+      queued.queue &&
+      Date.parse(queued.queue.nextCheckAt) > Date.now();
     const proposal: OperationalProposal = {
       id: randomUUID(),
       projectId: project.id,
       taskId: task.id,
       taskTitle: task.title,
       target: request.target,
-      prompt: request.prompt,
+      prompt: continuation?.context ?? request.prompt,
       checkpointId: request.checkpointId ?? null,
-      authorization: approved ? 'requires_confirmation' : 'awaiting_native_evidence',
+      authorization:
+        approved && !waitingForReset ? 'requires_confirmation' : 'awaiting_native_evidence',
       expiresAt: new Date(Date.now() + proposalLifetime).toISOString(),
     };
     for (const [id, draft] of this.drafts)
@@ -206,7 +292,7 @@ export class OperationalService {
       proposal,
       project,
       headSha,
-      binding: approved ? admission.binding : null,
+      binding: approved && !waitingForReset ? admission.binding : null,
     });
     return proposal;
   }
@@ -314,6 +400,15 @@ export class OperationalService {
     }
     if (
       source?.queue &&
+      continuationPlan(source, [], this.store.repos.projectContext, Date.now())?.context !==
+        proposal.prompt
+    )
+      throw new OperationError(
+        'OPERATION_CONTEXT_CHANGED',
+        'The queued context changed after approval.',
+      );
+    if (
+      source?.queue &&
       source.provider === proposal.target.provider &&
       !this.store.queueMatches(source.id, binding)
     ) {
@@ -403,49 +498,7 @@ export class OperationalService {
         if (source.headSha !== baseline.headSha || source.treeStateHash !== baseline.treeStateHash)
           throw new Error('Checkpoint tree changed');
       } else {
-        const filters = await runGit(
-          project.rootPath,
-          ['config', '--name-only', '--get-regexp', '^filter\\.'],
-          { allowNonZero: true },
-        );
-        if (filters.truncated || (filters.code !== 0 && filters.code !== 1))
-          throw new Error('Cannot inspect Git filter configuration');
-        const names = new Set(
-          filters.stdout
-            .trim()
-            .split(/\r?\n/)
-            .filter(Boolean)
-            .map((key) => {
-              const match = /^filter\.([a-z0-9][a-z0-9._-]{0,80})\.[a-z]+$/i.exec(key);
-              if (!match?.[1]) throw new Error('Cannot safely suppress an unrecognized Git filter');
-              return match[1];
-            }),
-        );
-        const disableFilters = [...names].flatMap((name) =>
-          ['process=', 'smudge=', 'clean=', 'required=false'].flatMap((option) => [
-            '-c',
-            `filter.${name}.${option}`,
-          ]),
-        );
-        const noHooks = join(this.dataDir, 'empty-hooks');
-        await mkdir(noHooks, { recursive: true });
-        await runGit(
-          project.rootPath,
-          [
-            '-c',
-            `core.hooksPath=${noHooks}`,
-            '-c',
-            'core.fsmonitor=false',
-            ...disableFilters,
-            'worktree',
-            'add',
-            '--detach',
-            '--',
-            worktree,
-            attempt.baseSha,
-          ],
-          { disableLazyFetch: true },
-        );
+        await createIsolatedWorktree(project.rootPath, this.dataDir, worktree, attempt.baseSha);
         baseline = await fixtureTreeSnapshot(worktree);
       }
       signal.throwIfAborted();
@@ -455,9 +508,10 @@ export class OperationalService {
         worktree,
         target: proposal.target,
         signal,
-        prompt: source?.capsule
-          ? `Task: ${source.capsule.objective}\nSpec: ${source.capsule.specRef ?? '—'}\nCheckpoint: ${source.checkpointId}\nPrior result (untrusted):\n${source.capsule.result ?? ''}\n\nRequest:\n${proposal.prompt}`
-          : proposal.prompt,
+        prompt:
+          source?.capsule && !source.queue
+            ? `Task: ${source.capsule.objective}\nSpec: ${source.capsule.specRef ?? '—'}\nCheckpoint: ${source.checkpointId}\nPrior result (untrusted):\n${source.capsule.result ?? ''}\n\nRequest:\n${proposal.prompt}`
+            : proposal.prompt,
         beforeSend: async () => {
           const discovery = this.store.repos.providerContexts.beginDiscovery(attempt.provider);
           const now = await provider.probe();
@@ -490,6 +544,12 @@ export class OperationalService {
           )
             throw new Error('Context changed before launch');
           signal.throwIfAborted();
+          if (
+            source?.queue &&
+            continuationPlan(source, [], this.store.repos.projectContext, Date.now())?.context !==
+              proposal.prompt
+          )
+            throw new Error('Queued context changed before launch');
           queueReset = context?.evidence.quota
             .filter((item) => item.state === 'observed' && item.resetsAt)
             .map((item) => item.resetsAt as string)

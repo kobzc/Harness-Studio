@@ -10,6 +10,7 @@ pub enum Access<'a> {
     Workspace,
     ConfirmVerify { project_id: &'a str },
     ConfirmOperation { project_id: &'a str },
+    ConfirmWorkspace { project_id: &'a str },
 }
 
 pub fn denied() -> CoreCallError {
@@ -85,6 +86,51 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "providers.connections" => (Access::Read, &[]),
         "providers.discover" => (Access::Workspace, &["provider"]),
         "operations.list" => (Access::Read, &["projectId", "taskId"]),
+        "dispatch.recommend" => (
+            Access::Read,
+            &[
+                "projectId",
+                "taskClass",
+                "role",
+                "access",
+                "scope",
+                "nature",
+                "inputTokens",
+                "outputTokens",
+            ],
+        ),
+        "context.inventory" => (Access::Read, &["projectId"]),
+        "context.list" => (
+            Access::Read,
+            &["projectId", "taskId", "sessionId", "before"],
+        ),
+        "context.add" => (
+            Access::Workspace,
+            &[
+                "projectId",
+                "taskId",
+                "sessionId",
+                "kind",
+                "body",
+                "supersedes",
+            ],
+        ),
+        "context.archive" | "context.restore" => (Access::Workspace, &["projectId", "entryId"]),
+        "context.retention" => (Access::Workspace, &["projectId", "archiveAfterDays"]),
+        "operations.continuation" => (Access::Read, &["projectId", "runId"]),
+        "operations.prepareResume" => (Access::Workspace, &["projectId", "runId", "provider"]),
+        "workspace.draft" => (Access::Workspace, &["projectId", "taskId"]),
+        "workspace.review" => (Access::Read, &["projectId", "draftId"]),
+        "workspace.publish" => (
+            Access::ConfirmWorkspace {
+                project_id: params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(invalid_params)?,
+            },
+            &["projectId", "draftId", "digest"],
+        ),
         "operations.get" => (Access::Read, &["projectId", "runId"]),
         "operations.stop" => (Access::Workspace, &["projectId", "runId"]),
         "dispatch.operation.prepare" => (

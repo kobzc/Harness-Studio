@@ -19,8 +19,10 @@ const supportedFlags = new Set([
   '--radar',
   '--fixture-runs',
   '--operations',
+  '--intelligence',
 ]);
 const operationsEnabled = flags.includes('--operations');
+const intelligenceEnabled = flags.includes('--intelligence');
 const nativePicker = flags.includes('--native') || flags.includes('--native-picker');
 const fixtureRunsEnabled = flags.includes('--fixture-runs');
 const nativeVerify =
@@ -34,7 +36,7 @@ if (
   flags.some((flag) => !supportedFlags.has(flag))
 ) {
   throw Error(
-    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify] [--matrix] [--radar] [--fixture-runs] [--operations]',
+    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify] [--matrix] [--radar] [--fixture-runs] [--operations] [--intelligence]',
   );
 }
 const app = resolve(appArg);
@@ -977,6 +979,124 @@ try {
       'Native confirmation ran the deterministic Verify step on the isolated Git fixture',
     );
   }
+  if (intelligenceEnabled) {
+    const task = (await desktopRpc('tasks.list', taskRunParams)).find(
+      (item) => item.title === taskTitle,
+    );
+    assert.ok(task);
+    const recommendation = await desktopRpc('dispatch.recommend', {
+      ...taskRunParams,
+      taskClass: 'N1',
+      nature: 'localized_change',
+      inputTokens: 4000,
+      outputTokens: 1000,
+    });
+    assert.ok(recommendation.candidates.length > 0);
+    assert.ok(recommendation.candidates.every(({ option }) => option.availability !== 'ok'));
+    assert.ok(recommendation.candidates.every(({ benchmark }) => benchmark === null));
+    assert.ok(recommendation.candidates.some(({ apiCost }) => (apiCost?.usd ?? 0) > 0));
+    const research = await desktopRpc('dispatch.recommend', {
+      ...taskRunParams,
+      taskClass: 'N2+',
+      nature: 'cross_module',
+      scope: 'cross_module',
+    });
+    assert.ok(
+      research.candidates.some(({ benchmark }) => benchmark?.metric === 'Terminal-Bench 4.1'),
+    );
+    assert.ok(research.candidates.every(({ option }) => option.availability !== 'ok'));
+    checks.push(
+      'Recommendations used the active routing policy and kept unauthenticated candidates ineligible',
+    );
+    const memory = {
+      ...taskRunParams,
+      taskId: task.id,
+      kind: 'decision',
+      body: 'Preservar o contrato público.',
+    };
+    const decision = await desktopRpc('context.add', memory);
+    const revision = await desktopRpc('context.add', {
+      ...memory,
+      body: 'Preservar o contrato público v2.',
+      supersedes: decision.id,
+    });
+    const records = await desktopRpc('context.list', { ...taskRunParams, taskId: task.id });
+    assert.equal(records.rows.find((row) => row.id === decision.id)?.superseded, true);
+    assert.equal(
+      records.rows.find((row) => row.id === revision.id)?.body,
+      'Preservar o contrato público v2.',
+    );
+    await assert.rejects(desktopRpc('context.archive', { ...taskRunParams, entryId: revision.id }));
+    const inventory = await desktopRpc('context.inventory', taskRunParams);
+    assert.ok(inventory.coreRssBytes > 0 && inventory.projectContextBytes > 0);
+    assert.equal(inventory.providerCache, 'unknown');
+    checks.push(
+      'Project and task context retained revisions and protected decisions with scoped resource measurements',
+    );
+
+    await clickText('Rascunho em worktree isolada', '[data-testid=task-detail] summary');
+    await button('Preparar worktree do rascunho');
+    const draftPath = await eventually('isolated draft path', () =>
+      execute('return document.querySelector("[data-testid=isolated-draft-path]")?.textContent;'),
+    );
+    const original = await readFile(gitSample, 'utf8');
+    const commit = (...args) =>
+      execFileSync('git', args, {
+        cwd: draftPath,
+        env: gitEnv,
+        windowsHide: true,
+        encoding: 'utf8',
+      }).trim();
+    await writeFile(join(draftPath, 'amostra.ts'), '// alteração revisável em isolamento\n');
+    commit('add', '--', 'amostra.ts');
+    commit(
+      '-c',
+      'user.name=Harness Studio QA',
+      '-c',
+      'user.email=qa@example.invalid',
+      'commit',
+      '--no-gpg-sign',
+      '-m',
+      'Reviewed fixture',
+    );
+    await button('Revisar alterações');
+    await eventually('reviewed diff shown', () =>
+      execute(
+        'return [...document.querySelectorAll("pre")].some(el => el.innerText.includes("+// alteração revisável em isolamento"));',
+      ),
+    );
+    const draft = await desktopRpc('workspace.draft', { ...taskRunParams, taskId: task.id });
+    const review = await desktopRpc('workspace.review', { ...taskRunParams, draftId: draft.id });
+    await assert.rejects(
+      desktopRpc('workspace.publish', {
+        ...taskRunParams,
+        draftId: draft.id,
+        digest: review.digest,
+        nativeApproved: true,
+      }),
+    );
+    await button('Criar branch de revisão');
+    handleNativeDialog('confirm-review', gitFixture);
+    await eventually(
+      'approved review branch',
+      async () =>
+        (await desktopRpc('workspace.review', { ...taskRunParams, draftId: draft.id })).published,
+    );
+    const resolveRef = (ref) =>
+      execFileSync('git', ['rev-parse', '--verify', ref], {
+        cwd: gitFixture,
+        env: gitEnv,
+        windowsHide: true,
+        encoding: 'utf8',
+      }).trim();
+    assert.equal(resolveRef(review.branch), review.headSha);
+    assert.equal(resolveRef('HEAD'), draft.baseSha);
+    assert.equal(await readFile(gitSample, 'utf8'), original);
+    await screenshot('workspace-write-review');
+    checks.push(
+      'Reviewed an isolated commit and confirmed its local review ref without touching the original checkout',
+    );
+  }
   await button('Gerar relatório');
   await eventually('rendered report belongs to the new task', () =>
     execute(
@@ -1430,6 +1550,7 @@ try {
     syntheticQuota: radarEnabled,
     fixtureFlow,
     operationsEnabled,
+    intelligenceEnabled,
     providerReadsDisabled: true,
   };
   await writeFile(join(evidence, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);

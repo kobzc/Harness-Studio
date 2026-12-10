@@ -9,6 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useT } from '../../i18n';
+import { ContextResources, IsolatedDraft } from '../runs/ContextResources';
 import { FixtureControls } from '../runs/FixtureControls';
 import { OperationalHistory } from '../runs/OperationalRuns';
 import { ReportView } from './ReportView';
@@ -176,6 +177,8 @@ export function TaskDetail({
 
         <FixtureControls projectId={projectId} taskId={task.id} />
         <OperationalHistory projectId={projectId} taskId={task.id} />
+        <ContextResources key={task.id} projectId={projectId} taskId={task.id} />
+        <IsolatedDraft key={task.id} projectId={projectId} taskId={task.id} />
 
         <VerifyProgressPanel
           verifySteps={verifySteps}

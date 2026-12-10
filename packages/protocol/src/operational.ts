@@ -10,7 +10,13 @@ export interface ProviderConnection {
   provider: ProviderId;
   runtime: RuntimeId;
   version: string | null;
-  state: 'unchecked' | 'unavailable' | 'sign_in_required' | 'connected' | 'unsupported';
+  state:
+    | 'unchecked'
+    | 'not_installed'
+    | 'unavailable'
+    | 'sign_in_required'
+    | 'connected'
+    | 'unsupported';
   auth: 'subscription' | 'api_key' | 'unknown';
   accountObserved: boolean;
   workspaceName: string | null;

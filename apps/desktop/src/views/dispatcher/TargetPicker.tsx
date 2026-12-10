@@ -13,6 +13,7 @@ import { formatProviderName } from '../../indicators/formatQuota';
 import { HARNESS_COLOR } from '../../indicators/QuotaOrb';
 import { coreCall } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
+import { ModelRecommendations } from '../runs/Intelligence';
 
 const selectClass =
   'rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg disabled:opacity-60';
@@ -202,6 +203,16 @@ export function TargetPicker({
       ) : preview.data?.target ? (
         <OptionStatus option={preview.data.target} />
       ) : null}
+      <ModelRecommendations
+        projectId={projectId}
+        taskClass={taskClass}
+        selectedScope={scope}
+        onSelect={(selection, routeScope) => {
+          setScope(routeScope);
+          onProviderChange(selection.provider);
+          onTargetChange(selection);
+        }}
+      />
     </div>
   );
 }

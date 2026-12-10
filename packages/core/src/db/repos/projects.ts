@@ -155,6 +155,9 @@ const PROJECT_COLUMNS = 'id, root_path, name, allowed_providers_json, created_at
 
 /** Tables holding user data that reference `projects(id)`; removal is refused while any exist. */
 const PROJECT_REFERENCING_TABLES = [
+  'project_context',
+  'project_retention',
+  'workspace_drafts',
   'routing_policies',
   'tasks',
   'runs',

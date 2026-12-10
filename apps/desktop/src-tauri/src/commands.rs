@@ -48,6 +48,9 @@ pub async fn core_call(
         Access::ConfirmOperation { project_id } => {
             confirm_operation(&state, &window, project_id, &params).await
         }
+        Access::ConfirmWorkspace { project_id } => {
+            confirm_workspace(&state, &window, project_id, &params).await
+        }
         Access::Read
         | Access::Preferences {
             layout_project: None,
@@ -195,6 +198,64 @@ async fn confirm_operation(
     let call = state
         .pipe_client
         .begin_call("dispatch.operation.confirm", approved)
+        .await?;
+    drop(selection);
+    call.wait().await.map_err(CoreCallError::from)
+}
+
+async fn confirm_workspace(
+    state: &AppState,
+    window: &WebviewWindow,
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, CoreCallError> {
+    let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+    let revision = *state.selection.revision.lock().await;
+    let project = registered_project(state, project_id).await?;
+    let review = call_core(
+        state,
+        "workspace.review",
+        json!({"projectId":project_id, "draftId":params["draftId"]}),
+    )
+    .await?;
+    if review["digest"]
+        .as_str()
+        .zip(params["digest"].as_str())
+        .is_none_or(|(a, b)| a != b)
+    {
+        return Err(denied());
+    }
+    let branch = review["branch"].as_str().ok_or_else(denied)?;
+    let head = review["headSha"].as_str().ok_or_else(denied)?;
+    let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
+    let heading = match locale.as_str() {
+        Some("en") => "Create this local branch for the reviewed commit?",
+        Some("es") => "¿Crear esta rama local para el commit revisado?",
+        _ => "Criar esta branch local para o commit revisado?",
+    };
+    let (send, receive) = oneshot::channel();
+    window
+        .dialog()
+        .message(format!(
+            "{heading}\n\n{}\n{branch}\n{head}",
+            project.root_path
+        ))
+        .title("Harness Studio")
+        .parent(window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |accepted| {
+            let _ = send.send(accepted);
+        });
+    if !receive.await.unwrap_or(false) {
+        return Err(denied());
+    }
+    let selection = state.selection.current(revision).await.ok_or_else(denied)?;
+    let mut approved = params.clone();
+    approved["nativeApproved"] = Value::Bool(true);
+    let call = state
+        .pipe_client
+        .begin_call("workspace.publish", approved)
         .await?;
     drop(selection);
     call.wait().await.map_err(CoreCallError::from)

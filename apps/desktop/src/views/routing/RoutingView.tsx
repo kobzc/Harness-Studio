@@ -20,6 +20,7 @@ import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall, subscribeCoreNotification } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
 import { hsEditorTheme } from '../../theme/codemirror';
+import { ModelRecommendations } from '../runs/Intelligence';
 import { RecentRuns } from '../runs/RecentRuns';
 import { DEFAULT_ROUTING_POLICY, MAX_ACTIVE_ROUTING_CHARS } from './catalog';
 import { RoutingStudioEditor, routingFieldClass } from './RoutingStudioEditor';
@@ -458,6 +459,7 @@ function ProjectRouting({ projectId }: { projectId: string }) {
             />
           </fieldset>
           <Simulator projectId={projectId} policy={policy} role={role} taskClass={taskClass} />
+          <ModelRecommendations projectId={projectId} role={role} taskClass={taskClass} />
           <PolicyHistory projectId={projectId} version={version} />
           <RecentRuns routing />
         </>

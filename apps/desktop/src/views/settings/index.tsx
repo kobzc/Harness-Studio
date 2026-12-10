@@ -5,6 +5,7 @@ import { useQuotaOrbMode } from '../../indicators/useQuotaOrbMode';
 import { persistSetting } from '../../lib/settings';
 import { type QuotaOrbMode, useUiStore } from '../../store/ui';
 import type { ThemeMode, ThemeName } from '../../theme/theme';
+import { ContextResources } from '../runs/ContextResources';
 import { ProviderConnections } from '../runs/ProviderConnections';
 import { AttestationsSection } from './AttestationsSection';
 import { BillingGuard } from './BillingSection';
@@ -32,6 +33,7 @@ const FUTURE_ITEMS: ReadonlyArray<{ label: MessageKey; version: '0.2' | '0.3' }>
 export function SettingsView() {
   const { t } = useT();
   const { failed, track } = useSettingsFailure();
+  const activeProjectId = useUiStore((s) => s.activeProjectId);
   const locale = useUiStore((s) => s.locale);
   const geminiDock = useUiStore((s) => s.geminiDock);
   const [orbMode, setOrbMode] = useQuotaOrbMode();
@@ -182,6 +184,9 @@ export function SettingsView() {
       </Section>
 
       <ProviderConnections />
+      {activeProjectId && (
+        <ContextResources key={activeProjectId} projectId={activeProjectId} inventory />
+      )}
 
       <Section id="billing" title={t('settings.section.billing')}>
         <BillingGuard />
