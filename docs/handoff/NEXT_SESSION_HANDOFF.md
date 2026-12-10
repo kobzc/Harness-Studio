@@ -2,13 +2,27 @@
 
 **Atualizado:** 2026-12-10, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
-## Implementação funcional em andamento
+## Motor de execução por fixtures e continuidade
 
-O primeiro lote, `3b5e521`, inicia T2.3 do [plano v3](../plans/Harness-Studio-Plano-de-Implementacao-v3.md) pela persistência e consulta de sessões. A migração 004 mantém o vínculo com o projeto, a execução e a sessão-pai. O ciclo de vida valida as transições e compara uma revisão gravada na mesma operação. A atividade Sessões consulta o projeto selecionado e mantém o cache por projeto. A leitura segue o escopo de projetos cadastrados das demais RPCs de consulta.
+O lote funcional parte de `849d969` e completa o fluxo local da T2.3 do [plano v3](../plans/Harness-Studio-Plano-de-Implementacao-v3.md). A prioridade do PO é concluir o desenvolvimento funcional até 31/12/2026, com refinamentos preferencialmente em janeiro. A migração 005 preserva os dados da 004 e reutiliza `runs`, `sessions`, `events`, `task_transitions` e `handoffs`. O plano integrado do Neon em `8eff168` orientou o registro operacional, a continuidade e a vinculação contextual. As propostas 0025 e 0026 do Neon mantêm sua numeração na branch de planejamento. As ADRs com esses números na branch de trabalho tratam de IPC e autenticação da CLI.
 
-Passaram 97 testes direcionados de JavaScript/TypeScript em 12 arquivos, 3 testes Rust da allowlist do desktop, typecheck, lint, `cargo fmt --check` e `git diff --check`. A revisão independente do lote foi favorável após testes e correções para remoção de projeto com sessões, eventos atrasados após retorno ao mesmo estado e ordenação de horários UTC. Este lote foi verificado no código e em fixtures, sem gerar um novo pacote.
+- **Executar.** Em um projeto Git cadastrado, abra Tarefas e relatórios, crie uma tarefa e vincule uma Spec, se aplicável. Execute a fixture pela tarefa ou pelo modo Direto do Dispatcher. Cenários disponíveis: sucesso, falha simulada e estendido. O Agent Dock mostra executor, versão do runtime, modelos solicitado e efetivo, progresso, resultado e eventos paginados. O histórico está na atividade Sessões.
+- **Verificar.** A fixture concluída deixa a tarefa em `done_unverified`. Execute Verify pela própria tarefa e aprove os comandos no diálogo nativo. Um Verify que passa para a execução concluída mais recente move a tarefa para `completed_verified`. O relatório da tarefa inclui a execução, a política, os checkpoints e o evento Verify. O status da Spec continua vinculado às evidências Git do Verify e à marcação do checklist.
+- **Pausar e continuar.** Num cenário estendido, use **Pausar e salvar checkpoint** no Dock. Se o core parar durante a execução, a inicialização seguinte registra a interrupção e gera o checkpoint. Escolha outro adaptador na tarefa ou no modo Direto e use **Continuar do checkpoint**. O core compara HEAD, índice e conteúdo registrado da árvore, avança a partir da etapa registrada e consome a cápsula uma única vez. Uma árvore diferente exige restaurar o estado capturado. **Cancelar execução por fixture** encerra a tentativa sem criar checkpoint.
+- **Consultar.** O Routing Studio mostra as decisões e versões de política registradas. O Radar mostra execuções recentes junto das leituras de cota existentes. Zero-Cota consulta o mesmo histórico em **Última tarefa** e **Erros recentes**. As execuções locais ficam fora do ledger de consumo.
 
-O motor de execução ainda precisa criar sessões e vincular tarefas e execuções reais. Faltam a captura e paginação de eventos normalizados, o Agent Dock com execuções reais, recuperação após reinício, handoffs e retomada com contexto verificável. A listagem mantém retomada indisponível. Despacho, login e consumo de cota continuam condicionados à autorização contextual e à proteção contra cobrança, com integração restante de Routing Studio, Radar, Zero-Cota e relatórios. Os critérios do Gate encerrados sem homologação estão registrados abaixo.
+Há no máximo uma fixture ativa por tarefa. Início, transições e checkpoint compartilham transações SQLite. A posse do banco impede outro core de recuperar trabalho em execução mesmo com um token ou pipe diferente. A cápsula v2 mantém objetivo, referência de Spec, progresso, resultado parcial, evento de evidência, HEAD, hash da árvore e os vínculos de sessão. O hash cobre índice, arquivos rastreados e não rastreados fora de exclusões do Git. Submódulos contribuem com o gitlink do índice. A transferência usa a cápsula local entre adaptadores do mesmo core.
+
+Os adaptadores Antigravity, Codex e Claude normalizam cenários locais com os formatos de eventos das versões de fixture. O vínculo para futura autorização de leitura usa projeto, conta, workspace, geração, revisão e alvo exato, com reavaliação da evidência. O caminho de despacho real, login, leitura autenticada de conta/workspace, retomada nativa, fila automática por janela de cota e execução em worktree de escrita continuam pendentes. O próximo marco é validar, com autorização do PO, a descoberta nativa e a revalidação no lançamento para um único harness em leitura, com créditos adicionais bloqueados.
+
+### Evidência de `c613bf3`
+
+- Passaram 1004 testes JS/TS em 140 arquivos, 89 testes Rust, typecheck, lint, Clippy, formatação Rust e `git diff --check`.
+- O executável Windows de produção (`tauri build --no-bundle`) passou 32 verificações WebDriver no WebView2 158.0.4370.61. O teste criou uma tarefa vinculada à Spec `AC-1` com a política v1, completou Antigravity, registrou Verify com confirmação nativa, pausou outra tentativa, continuou no Codex, reiniciou o core durante a execução e continuou no Claude a partir do checkpoint recuperado. Após reabrir o aplicativo, Verify e o relatório ainda exibiam as evidências persistidas. O teste também verificou as projeções de Zero-Cota, Routing Studio e Radar.
+- A tarefa de QA foi `01M9GCQ84XWNR7BEHV3GYTJXT5`. O checkpoint manual foi `01M9GCQFQ88BN04J6GBW3RA9FY` e o checkpoint recuperado foi `01M9GCQHT76DKY9JV0FT3113Q4`. A execução final foi `01M9GCQJNCQ3D7TZY86SKCW8BR`. O relatório e as capturas ficam em `%TEMP%\hs-release-webdriver-WHAG3j`.
+- Reproduza com `node tools/e2e/release-webdriver.mjs <harness-studio.exe> <msedgedriver.exe> --fixture-runs --radar`. O runner cria um projeto Git, banco, pipe e perfil WebView2 temporários, desativa leitores de provedores e usa uma etapa Verify local e determinística. A instalação, atualização e desinstalação NSIS permanecem critérios separados do Gate.
+
+As evidências do primeiro lote de sessões (`3b5e521`) permanecem no histórico Git. Os critérios anteriores do Gate estão registrados abaixo.
 
 ## Checkpoint de encerramento da homologação
 
@@ -111,7 +125,7 @@ Incremento só de interface sobre `c4f2f32`, na mesma branch. Não toca IPC, fil
 - Na largura mínima com barra lateral e Agent Dock abertos, o editor some (comportamento anterior, fora deste incremento).
 - **Incidente de QA:** um `open_application` da automação abriu por engano uma segunda instância do build novo, sem as variáveis de isolamento. Ela rodou cerca de 10 s sobre `%LOCALAPPDATA%\HarnessStudio`, gerando as gravações normais de inicialização (rotação de `core.token` e WAL do banco), e foi fechada pelo botão Fechar sem nenhuma outra ação. Nenhum processo ficou órfão. Se o PO notar algo na instalação, a causa provável é essa.
 
-## Distribuição do próximo trabalho
+## Distribuição histórica do trabalho em 2026-12-09
 
 - **Sol:** continuar pendências de estabilização já aprovadas; não assumir o desenho da nova automação por quota nem remover critérios por ruling.
 - **Neon xhigh:** planejar continuidade entre harnesses, registro de plano/etapas e projeções para usuário/agente, gestão de armazenamento/memória/retenção, recomendação de modelos, custos/catálogo atualizáveis e onboarding de assinaturas. Usar os documentos consolidados em branch/worktree de documentação separada; entregar ADRs propostas, contratos, UX, testes e tarefas. Não implementar o runtime nesta sessão.
