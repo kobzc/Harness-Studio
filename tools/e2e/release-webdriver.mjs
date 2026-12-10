@@ -8,18 +8,28 @@ import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { captureWorkspaceMatrix } from './workspace-matrix.mjs';
 
-const [appArg, driverArg, mode] = process.argv.slice(2);
-const nativePicker = mode === '--native' || mode === '--native-picker';
-const nativeVerify = mode === '--native' || mode === '--native-verify';
+const [appArg, driverArg, ...flags] = process.argv.slice(2);
+const supportedFlags = new Set([
+  '--native',
+  '--native-picker',
+  '--native-verify',
+  '--matrix',
+  '--radar',
+]);
+const nativePicker = flags.includes('--native') || flags.includes('--native-picker');
+const nativeVerify = flags.includes('--native') || flags.includes('--native-verify');
+const matrixEnabled = flags.includes('--matrix');
+const radarEnabled = flags.includes('--radar');
 if (
   process.platform !== 'win32' ||
   !appArg ||
   !driverArg ||
-  (mode && !nativePicker && !nativeVerify)
+  flags.some((flag) => !supportedFlags.has(flag))
 ) {
   throw Error(
-    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify]',
+    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify] [--matrix] [--radar]',
   );
 }
 const app = resolve(appArg);
@@ -37,6 +47,9 @@ await mkdir(fixture);
 await mkdir(gitFixture);
 await writeFile(sample, initialText);
 await writeFile(gitSample, gitText);
+if (matrixEnabled) {
+  await writeFile(join(gitFixture, 'detalhe.ts'), '// Segunda aba da matriz QA-02\n');
+}
 if (nativeVerify) {
   const verifyDir = join(gitFixture, '.harness-studio');
   await mkdir(verifyDir);
@@ -85,6 +98,44 @@ const seed = await runCoreMain({
 let project;
 try {
   seed.repos.settings.set('locale', 'pt-BR');
+  if (radarEnabled) {
+    const now = Date.now();
+    const iso = (offset) => new Date(now + offset).toISOString();
+    const record = (providerId, plan, window, reading) =>
+      seed.repos.quota.insertSnapshot({
+        providerId,
+        plan,
+        window,
+        bucket: providerId,
+        source: 'qa-fixture',
+        ...reading,
+      });
+    record('codex', 'codex:plus', '5h', {
+      state: 'observed',
+      usedPct: 33,
+      remainingFraction: 0.67,
+      readAt: iso(-60_000),
+      resetsAt: iso(7_200_000),
+    });
+    record('codex', 'codex:plus', '7d', {
+      state: 'observed',
+      usedPct: 60,
+      remainingFraction: 0.4,
+      readAt: iso(-86_400_000),
+      resetsAt: iso(-3_600_000),
+    });
+    record('claude', 'claude:pro', '5h', {
+      state: 'observed',
+      usedPct: 40,
+      remainingFraction: 0.6,
+      readAt: iso(-3_600_000),
+    });
+    record('claude', 'claude:pro', '5h', {
+      state: 'unavailable',
+      readAt: iso(-60_000),
+      reason: 'timeout',
+    });
+  }
   seed.projects.open((await seed.projects.add(gitFixture)).id);
   project = seed.projects.open((await seed.projects.add(fixture)).id);
 } finally {
@@ -249,7 +300,7 @@ async function clickText(label, selector = 'button') {
 }
 const button = (label) => clickText(label);
 
-function handleNativeDialog(action) {
+function handleNativeDialog(action, expectedPath) {
   const script = fileURLToPath(new URL('./native-dialog.ps1', import.meta.url));
   execFileSync(
     'powershell.exe',
@@ -260,8 +311,11 @@ function handleNativeDialog(action) {
       script,
       '-AppPid',
       String(shell.pid),
+      '-AppPath',
+      app,
       '-Action',
       action,
+      ...(expectedPath ? ['-FixtureRoot', evidence, '-ExpectedPath', expectedPath] : []),
     ],
     { windowsHide: true, encoding: 'utf8', timeout: 15_000 },
   );
@@ -590,28 +644,89 @@ try {
   );
   checks.push('The packaged editor recreated an externally deleted file after confirmation');
 
-  const selectProject = async (name) => {
-    await button('Trocar de projeto');
-    await clickText(name, '[aria-label="Projetos recentes"] li button span.font-medium');
-    await eventually(`active project ${name}`, () =>
+  const projectMenu = '[role=dialog][aria-label="Trocar de projeto"]';
+  const showProjectMenu = async () => {
+    if (!(await execute('return Boolean(document.querySelector(arguments[0]));', projectMenu))) {
+      await button('Trocar de projeto');
+    }
+  };
+  const waitForProject = (name) =>
+    eventually(`active project ${name}`, () =>
       execute(
         'return document.querySelector(\'button[aria-label="Trocar de projeto"]\')?.textContent.includes(arguments[0]);',
         name,
       ),
     );
+  const selectProject = async (name) => {
+    await showProjectMenu();
+    await clickText(name, '[aria-label="Projetos recentes"] li button span.font-medium');
+    await waitForProject(name);
   };
   if (nativePicker) {
-    const before = await withCoreRpc((rpc) => rpc('projects.list', {}));
-    await button('Trocar de projeto');
-    await click('[role=dialog][aria-label="Trocar de projeto"] button');
+    const registry = () => withCoreRpc((rpc) => rpc('projects.list', {}));
+    const activeId = () => withCoreRpc((rpc) => rpc('settings.get', { key: 'active_project_id' }));
+    const openPicker = async () => {
+      await showProjectMenu();
+      await click(`${projectMenu} button`);
+    };
+    const before = await registry();
+    await openPicker();
     handleNativeDialog('cancel-folder');
-    assert.deepEqual(await withCoreRpc((rpc) => rpc('projects.list', {})), before);
-    assert.equal(
-      await withCoreRpc((rpc) => rpc('settings.get', { key: 'active_project_id' })),
-      project.id,
-    );
-    await press('\uE00C');
+    assert.deepEqual(await registry(), before);
+    assert.equal(await activeId(), project.id);
     checks.push('Cancelling the native folder picker preserved the registry and active project');
+
+    const newName = 'Seleção QA Árvore';
+    const newRoot = join(evidence, newName);
+    const distinctText = '// Pasta Unicode selecionada pelo diálogo';
+    await mkdir(newRoot);
+    await writeFile(join(newRoot, 'amostra.ts'), `${distinctText}\n`);
+    const rootKey = (path) => resolve(path);
+    const expectedRoots = [
+      ...before.map((entry) => rootKey(entry.rootPath)),
+      rootKey(newRoot),
+    ].sort();
+    await openPicker();
+    handleNativeDialog('select-folder', newRoot);
+    const after = await eventually('the native picker registered a root', async () => {
+      const projects = await registry();
+      return projects.length === before.length ? null : projects;
+    });
+    assert.deepEqual(after.map((entry) => rootKey(entry.rootPath)).sort(), expectedRoots);
+    const added = after.find((entry) => rootKey(entry.rootPath) === rootKey(newRoot));
+    await eventually(
+      'the selected fixture became active',
+      async () => (await activeId()) === added.id,
+    );
+    await openSample();
+    await eventually('the Explorer opened the new Unicode file', () =>
+      execute(
+        'return document.querySelector(arguments[0])?.textContent.includes(arguments[1]);',
+        activeEditor,
+        distinctText,
+      ),
+    );
+    checks.push(
+      'The picker registered only the exact Unicode fixture without Git and Explorer opened its file',
+    );
+
+    await selectProject(gitFixtureName);
+    await openPicker();
+    handleNativeDialog('select-folder', newRoot);
+    await eventually(
+      'selecting an existing root reactivates its existing ID',
+      async () => (await activeId()) === added.id,
+    );
+    await waitForProject(newName);
+    assert.deepEqual(
+      (await registry()).map((entry) => rootKey(entry.rootPath)).sort(),
+      expectedRoots,
+    );
+    await selectProject('Projeto Árvore sem Git');
+    await openSample();
+    checks.push(
+      'The picker reactivated an existing ID without adding a duplicate and the UI switched back',
+    );
   }
   await command(`/element/${await findElement(activeEditor)}/value`, 'POST', {
     text: '// rascunho apenas da raiz Unicode',
@@ -812,6 +927,63 @@ try {
   await eventually('F11 restores windowed mode', async () => !(await fullscreen()));
   checks.push('F11 entered and left native fullscreen');
 
+  let matrix = null;
+  if (matrixEnabled) {
+    matrix = await captureWorkspaceMatrix({
+      button,
+      clickText,
+      command,
+      evidence,
+      execute,
+      eventually,
+      openSample,
+      press,
+    });
+    assert.equal(matrix.length, 6);
+    checks.push(
+      'QA-02 covered all six logical viewport and theme combinations on the packaged WebView',
+    );
+  }
+
+  if (radarEnabled) {
+    await press('\uE009', 'k');
+    await clickText('Abrir Insights', '[role=option]');
+    const radar = await eventually('Radar rendered the four fixture conditions', () =>
+      execute(`
+      const card = (id) => document.querySelector('[data-testid="quota-card-' + id + '"]');
+      const codex = card('codex');
+      const claude = card('claude');
+      const agy = card('antigravity');
+      if (!codex?.innerText.includes('A janela de cota terminou') || !claude || !agy) return null;
+      const values = (node) => [...node.querySelectorAll('[role=progressbar]')].map(x => Number(x.getAttribute('aria-valuenow')));
+      return { codex: values(codex), claude: values(claude), agy: values(agy),
+        staleRetained: codex.innerText.includes('última leitura: 60%'),
+        unavailableRetained: claude.innerText.includes('última leitura: 40%'),
+        emptyHasZero: /\\b0\\s*%/.test(agy.innerText),
+        absentOrb: document.querySelector('[data-testid="quota-orb-antigravity"]')?.dataset.orbState,
+      };
+    `),
+    );
+    assert.deepEqual(radar, {
+      codex: [33],
+      claude: [],
+      agy: [],
+      staleRetained: true,
+      unavailableRetained: true,
+      emptyHasZero: false,
+      absentOrb: 'no_reading',
+    });
+    const marks = (await readFile(join(dataDir, 'logs/perf.ndjson'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.equal(marks.filter((entry) => entry.name === 'first-useful-data').length, 1);
+    await screenshot('radar-fixtures');
+    checks.push(
+      'The Radar separated current, absent, unavailable and expired quota, with one synthetic UI startup marker',
+    );
+  }
+
   await openSample();
   await command(`/element/${await findElement(activeEditor)}/value`, 'POST', {
     text: '// rascunho descartado no fechamento',
@@ -911,6 +1083,8 @@ try {
     },
     csp,
     nativeDialogs: { picker: nativePicker, verify: nativeVerify },
+    matrix,
+    syntheticQuota: radarEnabled,
     providerReadsDisabled: true,
   };
   await writeFile(join(evidence, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);

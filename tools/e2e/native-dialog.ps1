@@ -3,17 +3,38 @@ param(
   [Parameter(Mandatory)]
   [int]$AppPid,
   [Parameter(Mandatory)]
-  [ValidateSet('cancel-folder', 'confirm-verify')]
-  [string]$Action
+  [string]$AppPath,
+  [Parameter(Mandatory)]
+  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify')]
+  [string]$Action,
+  [string]$FixtureRoot,
+  [string]$ExpectedPath
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$appProcess = Get-Process -Id $AppPid
+$null = $appProcess.Handle
+if ($appProcess.HasExited -or
+  -not [string]::Equals($appProcess.MainModule.FileName, $AppPath, [StringComparison]::OrdinalIgnoreCase)) {
+  throw 'The requested process is outside the packaged run'
+}
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class HarnessQaDialogWindow {
+  [DllImport("user32.dll")]
+  public static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")]
+  public static extern bool IsWindowEnabled(IntPtr window);
+  [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode)]
+  public static extern IntPtr SetField(IntPtr window, uint message, IntPtr wParam,
+    string text, uint flags, uint timeout, out IntPtr result);
+  [DllImport("user32.dll", EntryPoint="SendMessageTimeoutW", CharSet=CharSet.Unicode)]
+  public static extern IntPtr ReadField(IntPtr window, uint message, IntPtr wParam,
+    StringBuilder text, uint flags, uint timeout, out IntPtr result);
   [DllImport("user32.dll")]
   public static extern IntPtr GetAncestor(IntPtr window, uint flags);
   [DllImport("user32.dll")]
@@ -66,10 +87,53 @@ if ($Action -eq 'confirm-verify') {
   # rfd uses TaskDialogIndirect. Simulate its standard OK button on this fixture dialog.
   $message = 0x0400 + 102 # TDM_CLICK_BUTTON
   $wParam = [IntPtr]1    # IDOK
+} elseif ($Action -eq 'select-folder') {
+  $root = Get-Item -LiteralPath $FixtureRoot
+  $expected = Get-Item -LiteralPath $ExpectedPath
+  if (-not $root.PSIsContainer -or -not $expected.PSIsContainer -or
+    -not [string]::Equals($expected.Parent.FullName, $root.FullName, [StringComparison]::Ordinal) -or
+    $expected.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+    @(Get-ChildItem -LiteralPath $expected.FullName -Directory -Force).Count -ne 0) {
+    throw 'The selected fixture must be an ordinary direct child of the isolated run'
+  }
+
+  # edt1 in the common item dialog is the native path field, distinct from the search edit.
+  $pathField = [System.Windows.Automation.AndCondition]::new(
+    $condition::new($element::AutomationIdProperty, '1152'),
+    $condition::new($element::ClassNameProperty, 'Edit')
+  )
+  $fields = @($dialog.FindAll($scope::Descendants, $pathField))
+  if ($fields.Count -ne 1 -or $fields[0].Current.ProcessId -ne $AppPid) {
+    throw 'The folder path field is unavailable in the isolated dialog'
+  }
+  $edit = [IntPtr]$fields[0].Current.NativeWindowHandle
+  if ($edit -eq [IntPtr]::Zero -or [HarnessQaDialogWindow]::GetAncestor($edit, 2) -ne $handle -or
+    -not [HarnessQaDialogWindow]::IsWindowVisible($edit) -or
+    -not [HarnessQaDialogWindow]::IsWindowEnabled($edit)) {
+    throw 'The native path field is hidden or unavailable. The dialog was not confirmed.'
+  }
+  $result = [IntPtr]::Zero
+  if ([HarnessQaDialogWindow]::SetField($edit, 0x000C, [IntPtr]::Zero, $expected.FullName, 2, 1000, [ref]$result) -eq [IntPtr]::Zero -or
+    $result -eq [IntPtr]::Zero) {
+    throw 'Could not enter the fixture path'
+  }
+  $actual = [Text.StringBuilder]::new(32768)
+  if ([HarnessQaDialogWindow]::ReadField($edit, 0x000D, [IntPtr]$actual.Capacity, $actual, 2, 1000, [ref]$result) -eq [IntPtr]::Zero -or
+    -not [string]::Equals($actual.ToString(), $expected.FullName, [StringComparison]::Ordinal)) {
+    throw 'The native field does not contain the exact fixture path. The dialog was not confirmed.'
+  }
+  $target = [HarnessQaDialogWindow]::GetDlgItem($handle, 1)
+  if ($target -eq [IntPtr]::Zero) { throw 'Native Select Folder button is missing' }
+  $message = 0x00F5      # BM_CLICK
 } else {
   $target = [HarnessQaDialogWindow]::GetDlgItem($handle, 2)
   if ($target -eq [IntPtr]::Zero) { throw 'Native Cancel button is missing' }
   $message = 0x00F5      # BM_CLICK
+}
+if ($appProcess.HasExited -or [HarnessQaDialogWindow]::GetAncestor($target, 2) -ne $handle -or
+  -not [HarnessQaDialogWindow]::IsWindowVisible($target) -or
+  -not [HarnessQaDialogWindow]::IsWindowEnabled($target)) {
+  throw 'The confirmation target is outside the current native dialog'
 }
 if (-not [HarnessQaDialogWindow]::PostMessage($target, $message, $wParam, [IntPtr]::Zero)) {
   throw "Could not click the native dialog button for $Action"
