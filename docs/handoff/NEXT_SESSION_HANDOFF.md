@@ -1,6 +1,6 @@
 # NEXT SESSION HANDOFF — Harness Studio
 
-**Atualizado:** 2026-12-09, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
+**Atualizado:** 2026-12-09 (noite, entrega de interface), America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
 ## Estado corrente
 
@@ -32,6 +32,54 @@ Pendências do Gate incluem instalação limpa isolada, ícones na janela/taskba
 Na rodada de empacotamento anterior, três amostras com 60 s de espera deram medianas de 225,41 MiB de memória privada e 497,89 MiB de working set. `first-useful-data` ficou sem amostra com leituras de provedores desativadas. Essas medições pertencem ao pacote anterior. Os detalhes estão no [relatório do Gate](../qa/gate-v0.1-r-estabilizacao-2026-12-08.md).
 
 O S-01 cobre a revalidação de novas operações, a revogação de watchers e a retomada após a recuperação do core. O limite para operações já admitidas está na [ADR-0017](../adr/0017-contrato-de-edicao-manual.md). O S-02 restringe a WebView e exige seleção nativa para cadastrar novas raízes. O incremento do IPC cobre ACLs Win32, identidade do core para o shell e autorização de ferramentas. Concorrência residual do filesystem, autenticação independente do servidor pela CLI e autorização contextual antes de despacho real permanecem fora do aceite desta rodada.
+
+## Entrega de interface (Opus, 2026-12-09)
+
+Incremento só de interface sobre `c4f2f32`, na mesma branch. Não toca IPC, filesystem, autorização nem Rust além da janela. O Gate continua aberto e isto não inicia a v0.2.
+
+**O que mudou**
+
+- **Barra de título integrada:** `decorations: false` no `tauri.conf.json`. O cabeçalho é região de arraste nativa (`data-tauri-drag-region="deep"`), com marca HS e círculos à esquerda, busca no centro geométrico e minimizar/maximizar-restaurar/fechar à direita. Arquivos: `TopBar.tsx`, `WindowControls.tsx` e `lib/windowControls.ts`.
+  - Durante o F11, o botão do meio sai da tela cheia.
+  - Fechar chama `window.close()`, então a proteção de edições não salvas (`useAppCloseGuard`) continua decidindo.
+  - Permissões novas, só de janela: `minimize`, `toggle-maximize`, `internal-toggle-maximize` (duplo clique na região de arraste), `is-maximized` e `start-dragging`.
+- **Controles de layout recolhíveis:** preferência “Mostrar na barra superior”, desligada por padrão. Fica em Configurações › Layout e no próprio menu.
+  - Recolhidos, os controles ficam num menu acima da engrenagem da Activity Bar (`LayoutFlyout.tsx`). O menu abre no hover, fixa com clique e funciona por teclado (Enter/Espaço/↑, setas, Home/End, Esc). “Abrir Configurações” é o último item.
+  - Com a preferência ligada, o grupo vai para a barra superior e a engrenagem volta a abrir as Configurações com um clique.
+  - **Ruling:** a preferência fica em `localStorage` (`hs.layoutControlsInTopBar`), não no core. Persistir no core exigiria incluir a chave na allowlist Rust de `desktop_access.rs`, e o brief limitou o Rust à janela. Custo se estiver errado: a escolha não acompanha um novo perfil de WebView2. Para mover ao core, basta adicionar a chave nas duas allowlists (Rust e `KNOWN_SETTING_SCHEMAS`).
+- **Dispatcher no painel inferior:** terceira posição `panel` no store de layout (`DispatcherPanel.tsx`), persistida por projeto com altura e estado maximizado.
+  - A mesma instância é re-parentada pelo `DispatcherHost`, preservando conversa, rascunho e modo.
+  - Redimensiona por arraste, ↑/↓ e duplo clique (300 px), maximiza, recolhe e volta ao centro ou vai ao Agent Dock pelo cabeçalho. A paleta oferece as duas posições ausentes.
+  - No painel, o ChatCentral usa cabeçalho compacto.
+  - **Ruling:** `Ctrl+J` alterna o painel só enquanto o Dispatcher está nele; nas outras posições continua alternando o Agent Dock. Os rótulos mostram o atalho correto em cada estado.
+- Textos novos em pt-BR, en e es. `DESIGN.md` foi atualizado.
+
+**Validação**
+
+- `pnpm test`: 992 testes em 137 arquivos. 14 testes novos em `IntegratedTitleBar.test.tsx`, `LayoutFlyout.test.tsx` e `DispatcherPanel.test.tsx`; dois testes do shell foram ajustados ao menu da engrenagem.
+- `pnpm typecheck` e `pnpm lint` limpos. `cargo test`: 87. Clippy limpo.
+- O build `pnpm tauri build` foi executado com dados, pipe e perfil WebView2 temporários e com as leituras de provedores desativadas. Verificado na tela:
+  - arrastar pela barra;
+  - duplo clique para maximizar e restaurar;
+  - botões minimizar/maximizar/restaurar;
+  - F11 entrando e saindo;
+  - Win+← (Snap e Snap Assist) e Win+Z;
+  - redimensionar pela borda até a largura mínima;
+  - busca centrada a 1456, 728 e 640 px, sem sobreposição;
+  - hover da marca sem deslocar a busca;
+  - menu da engrenagem por hover e clique;
+  - painel com rascunho, conversa e Ctrl+J, ida e volta ao centro;
+  - fechar com edição não salva abrindo Salvar/Descartar/Cancelar.
+- Capturas em [docs/qa/capturas/2026-12-09-barra-integrada](../qa/capturas/2026-12-09-barra-integrada/). O NSIS deste build não foi instalado nem extraído.
+
+**Pendências**
+
+- **Snap Layouts no hover do botão maximizar não aparece.** O Windows só mostra o menu para um botão nativo reconhecido como `HTMAXBUTTON`. Win+Z, Win+setas e arrastar às bordas funcionam. Solução proposta: janela nativa transparente sobre o botão com hit-test no Rust (abordagem do `tauri-plugin-decorum`), o que exige dependência ou código Win32 próprio e uma decisão do PO.
+- O teclado no menu foi validado em testes de componente. No pacote, a validação foi por mouse.
+- Validação visual só no tema Midnight escuro e só a 1456×819 (escala 105 %). Ainda faltam os temas claros e as resoluções 1280×720 e 1920×1080 da homologação.
+- O painel inferior, na altura padrão, ainda mostra alguns pixels de rolagem na seção quando a conversa está vazia; refinar o estado vazio compacto.
+- Na largura mínima com barra lateral e Agent Dock abertos, o editor some (comportamento anterior, fora deste incremento).
+- **Incidente de QA:** um `open_application` da automação abriu por engano uma segunda instância do build novo, sem as variáveis de isolamento. Ela rodou cerca de 10 s sobre `%LOCALAPPDATA%\HarnessStudio`, gerando as gravações normais de inicialização (rotação de `core.token` e WAL do banco), e foi fechada pelo botão Fechar sem nenhuma outra ação. Nenhum processo ficou órfão. Se o PO notar algo na instalação, a causa provável é essa.
 
 ## Distribuição do próximo trabalho
 
