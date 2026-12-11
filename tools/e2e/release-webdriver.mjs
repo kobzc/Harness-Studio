@@ -26,19 +26,15 @@ const supportedFlags = new Set([
   '--live-codex',
   '--live-claude',
   '--live-antigravity',
-  '--qa-codex-floor=10',
-  '--qa-claude-floor=5',
 ]);
 const pilots = {
-  codex: { model: 'gpt-6-luna', turns: 1, qaFloor: 10 },
-  claude: { model: 'claude-sonnet-5-5', turns: 2, qaFloor: 5, attestation: 'usage_credits_off' },
+  codex: { model: 'gpt-6-luna', turns: 1 },
+  claude: { model: 'claude-sonnet-5-5', turns: 2, attestation: 'usage_credits_off' },
   antigravity: { model: 'gemini-4-hydrogen', turns: 2, attestation: 'ai_credit_overages_never' },
 };
 const liveProviders = Object.keys(pilots).filter((id) => flags.includes(`--live-${id}`));
 const liveProvider = liveProviders[0];
 const livePilot = pilots[liveProvider];
-const quotaOverride = flags.find((flag) => flag.startsWith('--qa-'));
-const pilotFloor = quotaOverride ? livePilot?.qaFloor : 15;
 const continueFlag = flags.find((flag) =>
   /^--continue-pilot=hs-release-webdriver-[a-z0-9]{6}$/i.test(flag),
 );
@@ -60,14 +56,12 @@ if (
   !driverArg ||
   flags.some((flag) => flag !== continueFlag && !supportedFlags.has(flag)) ||
   liveProviders.length > 1 ||
-  (livePilot && flags.length !== 1 + Number(!!quotaOverride) + Number(!!continueFlag)) ||
+  (livePilot && flags.length !== 1 + Number(!!continueFlag)) ||
   (continueFlag && livePilot?.turns !== 2) ||
-  (setupUpgrade && (flags.length !== 1 || !upgradeFromApp)) ||
-  (quotaOverride &&
-    (!livePilot?.qaFloor || quotaOverride !== `--qa-${liveProvider}-floor=${pilotFloor}`))
+  (setupUpgrade && (flags.length !== 1 || !upgradeFromApp))
 ) {
   throw Error(
-    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [offline flags] OR --setup-upgrade with HARNESS_STUDIO_UPGRADE_FROM_EXECUTABLE OR one of --live-codex [--qa-codex-floor=10], --live-claude [--qa-claude-floor=5], --live-antigravity. The live flags spend authorized turns. Antigravity requires a current human confirmation in the native dialog.',
+    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [offline flags] OR --setup-upgrade with HARNESS_STUDIO_UPGRADE_FROM_EXECUTABLE OR one of --live-codex, --live-claude, --live-antigravity. The live flags spend authorized turns. Antigravity requires a current human confirmation in the native dialog.',
   );
 }
 const app = resolve(appArg);
@@ -532,144 +526,67 @@ const selectValue = async (selector, value) => {
   );
 };
 
+const directView = '[data-dispatcher-mode="direct"]';
+const permissionSelect = `${directView} form select`;
+async function directProviderFor(provider) {
+  await selectValue(permissionSelect, provider);
+  await eventually(
+    'authenticated provider offers the selected profile',
+    async () => {
+      const profiles = await desktopRpc('direct.providers', {});
+      return (
+        profiles.find((row) => row.connection.provider === provider && row.targets.length > 0) ??
+        false
+      );
+    },
+    30_000,
+  );
+}
+
 async function runLivePilot() {
   const liveScope = { projectId: gitProject.id };
-  const trackedStatus = () =>
-    execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {
-      cwd: gitFixture,
-      env: gitEnv,
-      windowsHide: true,
-      encoding: 'utf8',
-    });
-  const baseline = trackedStatus();
-  if (continuedEvidence) {
-    const saved = await desktopRpc('routing.studio.get', liveScope);
-    assert.equal(saved.policy.budget.quota_floor_pct, pilotFloor);
-  } else if (quotaOverride) {
-    const { policyVersion, policy } = await desktopRpc('routing.studio.get', liveScope);
-    assert.equal(policyVersion, 0);
-    assert.equal(policy.budget.quota_floor_pct, 15);
-    const applied = await desktopRpc('routing.studio.apply', {
-      ...liveScope,
-      baseVersion: policyVersion,
-      policy: { ...policy, budget: { ...policy.budget, quota_floor_pct: pilotFloor } },
-    });
-    assert.equal(applied.policyVersion, 1);
-  }
-  await button('Routing');
-  if (!quotaOverride && !continuedEvidence) await button('Aplicar (0 tokens)');
-  await eventually('the QA routing policy is active', () =>
-    execute(
-      'return document.querySelector("[data-testid=routing-version-badge]")?.textContent === "v1";',
-    ),
-  );
-  if (livePilot.attestation) {
-    const observed = await desktopRpc('providers.discover', { provider: liveProvider });
-    assert.equal(observed.auth, 'subscription');
-    await execute(
-      `const params = arguments[0];
-          window.__hsPilotAttestation = "pending";
-          void window.__TAURI_INTERNALS__.invoke("core_call", {
-            method: "attestations.set", params,
-          }).then(() => { window.__hsPilotAttestation = "ok"; },
-            () => { window.__hsPilotAttestation = "failed"; });`,
-      { provider: liveProvider, name: livePilot.attestation, value: true },
-    );
-    handleNativeDialog(`confirm-${liveProvider}-attestation`, gitFixture);
-    await eventually('native billing attestation', () =>
-      execute('return window.__hsPilotAttestation === "ok";'),
-    );
-  }
   await button('Harness Studio · abrir o Dispatcher');
   await clickText('Direto', 'label');
-  const direct = '[data-dispatcher-mode="direct"]';
-  await clickText(
-    { codex: 'Codex CLI', claude: 'Claude Code', antigravity: 'Antigravity' }[liveProvider],
-    `${direct} [role=radiogroup] label`,
-  );
-  await selectValue(`${direct} label:nth-of-type(1) > select`, livePilot.model);
-  const options = await desktopRpc('dispatch.options', liveScope);
-  const target = options.find(
-    ({ target }) =>
-      target.provider === liveProvider &&
-      target.model === livePilot.model &&
-      target.effort === 'low',
-  )?.target;
-  assert.ok(target);
-  await selectValue(`${direct} label:nth-of-type(2) select`, JSON.stringify(target));
+  await directProviderFor(liveProvider);
   const prefix = `HS_${liveProvider.toUpperCase()}_PILOT`;
-  const history = continuedEvidence ? await desktopRpc('operations.list', liveScope) : [];
-  if (continuedEvidence) assert.equal(history.length, 1);
-  const [previous] = history;
-  if (previous) {
-    assert.equal(previous.status, 'done');
-    assert.equal(previous.provider, liveProvider);
-    assert.equal(previous.effectiveModel, livePilot.model);
-    assert.ok(previous.prompt?.includes(prefix));
-    await selectValue(`${direct} select[aria-label^="Nova sessão"]`, previous.id);
+  const history = await desktopRpc('direct.history', liveScope);
+  const previous = history.turns.find((turn) => turn.prompt.startsWith(prefix));
+  if (continuedEvidence) {
+    assert.equal(history.turns.length, 1);
+    assert.equal(previous?.status, 'done');
+    const chat = history.conversations.find((item) => item.id === previous.conversationId);
+    assert.equal(chat.target.provider, liveProvider);
+    assert.equal(chat.target.model, livePilot.model);
+    assert.equal(chat.files, 'none');
+    await selectValue(`${directView} select[aria-label="Conversas operacionais"]`, chat.id);
+  } else {
+    assert.equal(history.turns.length, 0);
   }
   const marker = previous
-    ? previous.result?.match(/PILOT-[a-f0-9]{8}/)?.[0]
+    ? previous.response.match(/PILOT-[a-f0-9]{8}/)?.[0]
     : `PILOT-${randomUUID().slice(0, 8)}`;
   assert.ok(marker);
 
-  const sendTurn = async (prompt, previous) => {
-    const field = await findElement(`${direct} textarea`);
+  async function sendTurn(prompt) {
+    const field = await findElement(`${directView} textarea`);
     await command(`/element/${field}/clear`, 'POST', {});
     await command(`/element/${field}/value`, 'POST', { text: prompt });
-    assert.equal(
-      await execute('return document.querySelector(arguments[0]).value;', `${direct} textarea`),
-      prompt,
-    );
-    await button('Enviar ao provedor');
-    await clickText('Revisar e confirmar turno', `${direct} button`);
-    handleNativeDialog(`confirm-${liveProvider}-pilot`, gitFixture);
-    if (liveProvider === 'antigravity') {
+    await button('Enviar');
+    if (liveProvider !== 'codex') {
       process.stderr.write(
-        'Waiting for current same-account and Google One zero balance confirmation in Harness Studio.\n',
+        'Confirm the native billing dialog if required. Antigravity requires a current Google One zero balance for the same account.\n',
       );
     }
-    const run = await eventually(
-      'real gated pilot turn',
+    return eventually(
+      'native chat response',
       async () => {
-        const runs = await desktopRpc('operations.list', liveScope);
-        return runs.find((item) => item.prompt === prompt && item.id !== previous?.id) ?? false;
+        const state = await desktopRpc('direct.history', liveScope);
+        const turn = state.turns.find((row) => row.prompt === prompt);
+        return turn?.status === 'done' && turn.response.includes(marker) ? turn : false;
       },
-      liveProvider === 'antigravity' ? 180_000 : 30_000,
+      180_000,
     );
-    process.stderr.write(`Pilot approved for ${liveProvider}: ${run.id}\n`);
-    const runScope = { ...liveScope, runId: run.id };
-    const finished = await eventually(
-      'pilot response and durable session',
-      async () => {
-        const attempt = await desktopRpc('operations.get', runScope);
-        if (
-          ['failed', 'interrupted', 'waiting_quota', 'reconciliation_required'].includes(
-            attempt.status,
-          )
-        )
-          throw Error(`Pilot turn stopped: ${attempt.status}/${attempt.error}`);
-        return attempt.status === 'done' && attempt.result?.includes(marker) ? attempt : false;
-      },
-      120_000,
-    );
-    const { events } = await desktopRpc('runs.events', { ...runScope, limit: 100 });
-    assert.ok(events.some((event) => event.type === 'operation.message'));
-    assert.ok(
-      events.some(
-        (event) =>
-          event.type === 'operation.started' && event.payload.nativeResume === Boolean(previous),
-      ),
-    );
-    await eventually('the pilot response is displayed', () =>
-      execute(
-        'return [...document.querySelectorAll("article p:not(.font-medium)")].some(el => el.textContent.includes(arguments[0]));',
-        marker,
-      ),
-    );
-    assert.equal(trackedStatus(), baseline);
-    return finished;
-  };
+  }
   const first =
     previous ??
     (await sendTurn(
@@ -679,41 +596,20 @@ async function runLivePilot() {
     livePilot.turns === 2
       ? await sendTurn(
           `${prefix}. Reply only with the marker I asked you to remember in my first message. Do not use tools.`,
-          first,
         )
       : first;
-  if (livePilot.turns === 2) {
-    assert.equal(last.previousRunId, first.id);
-    assert.equal(last.conversationId, first.conversationId);
-    const db = new DatabaseSync(join(dataDir, 'harness.db'), { readOnly: true });
-    try {
-      const count = db
-        .prepare(`SELECT count(*) AS turns, count(DISTINCT native_session_ref) AS sessions
-        FROM runs WHERE id IN (?, ?) AND native_session_ref IS NOT NULL`)
-        .get(first.id, last.id);
-      assert.equal(count.turns, 2);
-      assert.equal(count.sessions, 1);
-    } finally {
-      db.close();
-    }
-  }
-  const sessions = await desktopRpc('sessions.list', liveScope);
-  assert.ok(
-    sessions.some(
-      (entry) =>
-        entry.id === last.sessionId &&
-        entry.provider === liveProvider &&
-        entry.effectiveModel === livePilot.model,
-    ),
-  );
+  assert.equal(last.conversationId, first.conversationId);
+  const sessions = await desktopRpc('direct.history', liveScope);
+  const chat = sessions.conversations.find(({ id }) => id === last.conversationId);
+  assert.equal(chat.target.model, livePilot.model);
+  assert.equal(chat.target.effort, 'low');
+  assert.deepEqual(await desktopRpc('operations.list', liveScope), []);
   const livePilotEvidence = {
     provider: liveProvider,
     projectId: gitProject.id,
     runIds: [...new Set([first.id, last.id])],
-    conversationId: last.conversationId,
-    sessionIds: [...new Set([first.sessionId, last.sessionId])],
-    effectiveModel: last.effectiveModel,
-    quotaFloor: pilotFloor,
+    conversationId: chat.id,
+    model: chat.target.model,
   };
   await writeFile(
     join(evidence, 'live-pilot.json'),
@@ -727,158 +623,88 @@ async function runLivePilot() {
 
 async function verifySetupUpgrade(webviewVersion) {
   const scope = { projectId: project.id };
-  const setupFor = () => desktopRpc('dispatch.setup', scope);
-  const ready = await eventually('older registered project restored', async () => {
-    const state = await setupFor();
-    return state.baseline === 'missing' && state.source === 'none' ? state : false;
-  });
-  assert.equal(ready.policyVersion, 0);
-  const oldTask = (await desktopRpc('tasks.list', scope)).find(
-    (task) => task.title === 'Existing upgrade task',
+  await eventually('old project ready', async () =>
+    (await desktopRpc('tasks.list', scope)).some((task) => task.title === 'Existing upgrade task'),
   );
-  assert.ok(oldTask);
+  assert.deepEqual(await desktopRpc('routing.history', scope), []);
   assert.deepEqual(await desktopRpc('dispatch.options', scope), []);
-  assert.equal(
-    (await desktopRpc('projects.list', {})).find(({ id }) => id === project.id).allowedProviders
-      .length,
-    0,
-  );
-
   await button('Harness Studio · abrir o Dispatcher');
   await clickText('Direto', 'label');
-  const setupPanel = '[data-testid=dispatch-setup]';
-  await findElement(setupPanel);
-  await screenshot('upgrade-initial-blockers');
+  await directProviderFor('codex');
+  const input = await findElement(`${directView} textarea`);
+  await command(`/element/${input}/value`, 'POST', { text: 'Unsent project message' });
+  await eventually('non-Git project can send after discovery', () =>
+    execute(
+      'return !document.querySelector(arguments[0] + " button[type=submit]").disabled;',
+      directView,
+    ),
+  );
+  assert.deepEqual(await desktopRpc('direct.history', scope), { conversations: [], turns: [] });
   assert.deepEqual(await desktopRpc('routing.history', scope), []);
-  await assert.rejects(
-    desktopRpc('dispatch.setup.initializeGit', { ...scope, nativeApproved: true }),
-  );
-  await button('Criar base Git vazia');
-  handleNativeDialog('confirm-git-baseline', fixture);
-  await eventually(
-    'confirmed baseline is visible',
-    async () => (await setupFor()).baseline === 'ready',
-  );
-  const files = execFileSync('git', ['ls-tree', '-r', 'HEAD'], {
-    cwd: fixture,
-    env: gitEnv,
-    windowsHide: true,
-    encoding: 'utf8',
-  });
-  assert.equal(files, '');
+  await assert.rejects(readFile(join(fixture, '.git', 'HEAD')), { code: 'ENOENT' });
   assert.equal(await readFile(sample, 'utf8'), initialText);
+  await screenshot('direct-without-git');
   checks.push(
-    'The prior registered project received an explicitly approved empty commit with its files untouched',
-  );
-
-  for (const name of ['Codex CLI', 'Claude Code', 'Antigravity']) {
-    const label = `Consultar ${name}`;
-    await clickText(label, `${setupPanel} button`);
-    await eventually(
-      `completed ${name} discovery`,
-      () =>
-        execute(
-          `
-      return [...document.querySelectorAll(arguments[0] + ' button')].some(button =>
-        button.textContent.trim() === arguments[1] && !button.disabled);
-    `,
-          setupPanel,
-          label,
-        ),
-      45_000,
-    );
-  }
-  const observed = await setupFor();
-  const eligible =
-    observed.profiles.find(
-      ({ target, canConfigure }) => target.provider === 'codex' && canConfigure,
-    ) ?? observed.profiles.find(({ canConfigure }) => canConfigure);
-  assert.ok(
-    eligible,
-    'An authenticated CLI with the approved profile must be available for this no-turn test',
-  );
-  const { target, plan } = eligible;
-  const chosen =
-    observed.profiles
-      .map(({ target }) => target.provider)
-      .sort(
-        (a, b) =>
-          ['codex', 'claude', 'antigravity'].indexOf(a) -
-          ['codex', 'claude', 'antigravity'].indexOf(b),
-      )
-      .indexOf(target.provider) + 1;
-  await click(`${setupPanel} li:nth-of-type(${chosen}) input[type=checkbox]`);
-  await button('Salvar perfis no projeto');
-  await eventually('guided policy saved', async () => (await setupFor()).policyVersion === 1);
-  assert.deepEqual(
-    (await desktopRpc('projects.list', {})).find(({ id }) => id === project.id).allowedProviders,
-    [target.provider],
-  );
-  assert.equal((await desktopRpc('routing.studio.get', scope)).policy.budget.quota_floor_pct, 15);
-  assert.equal(
-    (await desktopRpc('tasks.list', scope)).find(({ id }) => id === oldTask.id).title,
-    oldTask.title,
-  );
-  await button('Verificar assinatura e cota');
-  const reason = await eventually(
-    'native check displayed a result',
-    () =>
-      execute(`
-    return document.querySelector('[data-dispatch-check-reason]')?.dataset.dispatchCheckReason;
-  `),
-    45_000,
-  );
-  await screenshot('upgrade-profile-selected');
-  const input = await findElement('[data-dispatcher-mode=direct] textarea');
-  await command(`/element/${input}/value`, 'POST', {
-    text: 'Prepare the read-only setup verification.',
-  });
-  await button('Enviar ao provedor');
-  await eventually(
-    'prepared native confirmation or actionable blocker',
-    () =>
-      execute(`
-    const area = document.querySelector('[data-dispatcher-mode=direct]');
-    return area.textContent.includes('Pronto para revisão nativa.') ||
-      [...area.querySelectorAll('[aria-live=polite]')].some(node => !!node.textContent.trim());
-  `),
-    45_000,
-  );
-  assert.deepEqual(await desktopRpc('operations.list', scope), []);
-  checks.push(
-    'Official CLI discovery and the guided policy enabled the selected profile without launching a turn',
+    'The prior project can chat directly with its files unchanged and no Git baseline or routing policy',
   );
 
   await clickText('Fechar', '[data-testid=window-controls] button');
   await eventually('updated package closed', () => shell.exitCode !== null);
   await command('', 'DELETE').catch(() => undefined);
   session = undefined;
+  const db = new DatabaseSync(join(dataDir, 'harness.db'));
+  try {
+    db.prepare("UPDATE settings SET value_json='null' WHERE setting_key='active_project_id'").run();
+  } finally {
+    db.close();
+  }
   shell = startShell();
   assert.equal(await attachWebview(), webviewVersion);
-  await eventually('project setup and allowed profile persisted', async () => {
-    const state = await setupFor();
-    return (
-      state.source === 'saved' &&
-      state.policyVersion === 1 &&
-      state.baseline === 'ready' &&
-      state.profiles.find(({ target: profile }) => profile.provider === target.provider)?.configured
+  await button('Conversar');
+  const empty = await findElement(`${directView} textarea`);
+  await command(`/element/${empty}/value`, 'POST', { text: 'Unsent projectless message' });
+  for (const [provider, model] of [
+    ['claude', 'claude-sonnet-5-5'],
+    ['antigravity', 'gemini-4-hydrogen'],
+    ['codex', 'gpt-6-luna'],
+  ]) {
+    await directProviderFor(provider);
+    await eventually(`${provider} can send without a project`, () =>
+      execute(
+        `const form = document.querySelector(arguments[0] + ' form');
+         const [, model, effort] = form.querySelectorAll('select');
+         return model.value === arguments[1] && effort.value === 'low' &&
+           !form.querySelector('button[type=submit]').disabled;`,
+        directView,
+        model,
+      ),
     );
+  }
+  assert.deepEqual(await desktopRpc('direct.history', { projectId: null }), {
+    conversations: [],
+    turns: [],
   });
-  assert.equal(
-    (await desktopRpc('tasks.list', scope)).find(({ id }) => id === oldTask.id).title,
-    oldTask.title,
+  await assert.rejects(
+    desktopRpc('direct.send', {
+      projectId: null,
+      target: {
+        provider: 'codex',
+        model: 'gpt-6-luna',
+        effort: 'low',
+        speed: 'standard',
+        serviceTier: 'standard',
+      },
+      files: 'none',
+      prompt: 'Self-check rejected before entering core',
+      nativeTicket: randomUUID(),
+    }),
   );
-  assert.deepEqual(await desktopRpc('operations.list', scope), []);
-  checks.push('Restart preserved the old task, Git baseline, policy, and allowed provider');
-  const report = {
-    webviewVersion,
-    projectId: project.id,
-    profile: target,
-    plan,
-    reason,
-    checks,
-    evidence,
-  };
+  await screenshot('direct-without-project');
+  checks.push(
+    'Welcome opened chat without a project and offered all three signed-in profiles',
+    'The native bridge rejected forged approval',
+  );
+  const report = { webviewVersion, projectId: project.id, checks, evidence, turnsSent: 0 };
   await writeFile(join(evidence, 'upgrade-report.json'), `${JSON.stringify(report, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(report)}\n`);
 }
@@ -2066,7 +1892,7 @@ async function verifyDesktop(webviewVersion) {
       await clickText('Direto', 'label');
       await eventually('the operational composer shows a native send action', () =>
         execute(`const view = document.querySelector('[data-dispatcher-mode="direct"]');
-          return !!view?.querySelector('button[type=submit]')?.textContent.includes('Enviar ao provedor')
+          return view?.querySelector('button[type=submit]')?.textContent.trim() === 'Enviar'
             && ![...view.querySelectorAll('summary')].some(summary => summary.textContent.includes('Fixture'));`),
       );
       await screenshot('dispatcher-operational');

@@ -2,7 +2,19 @@
 
 **Atualizado:** 2026-12-11, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
-## Configuração inicial de projetos existentes
+## Conversas diretas
+
+**Conversar** abre o Dispatcher Direto a partir da tela inicial. A seleção de harness, modelo e esforço usa a conta autenticada na CLI oficial e os perfis homologados. O envio funciona sem projeto ativo e com pastas sem Git. O Direto tem histórico e retomada próprios. O histórico operacional anterior continua disponível em **Sessões**. O Orquestrador permanece regido pela política de roteamento.
+
+Uma conversa começa em **Sem arquivos**. Com uma pasta aberta, **Ler a pasta** e **Editar a pasta** pedem confirmação nativa uma vez para a conversa e usam ferramentas com escopo limitado à pasta. A edição grava no projeto real, confere a revisão lida e dispensa Git. O acesso é a arquivos de texto elegíveis. A conversa usa o sandbox do provedor e ferramentas da ponte MCP para os arquivos autorizados. [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Permissões do Claude Code](https://code.claude.com/docs/en/permissions) · [Antigravity via ACP](https://antigravity.google/docs/ide/extensions/acp/)
+
+O clique em **Enviar** autoriza um turno com o perfil escolhido. O core revalida cobertura, identidade, versão e cota antes do envio e aplica o piso de 15% no Direto. O atestado de cobrança é vinculado à conta no Direto. O Antigravity continua exigindo a declaração atual de mesma conta e saldo zero. Quando a pasta e a declaração precisam de confirmação no mesmo envio, o desktop usa um único diálogo. A migração 015 adiciona as conversas, os turnos e os atestados do Direto.
+
+O NSIS x64 tem SHA-256 `efde709bb4e0c29a7ecd7918f25dd4eba3c0f5f162eba4e6168ab9c55ff3f551`. Passaram 1.063 testes JS/TS, 93 Rust, typecheck e lint. O payload extraído passou 46 verificações WebDriver. O ensaio de atualização abriu um projeto existente sem Git e sem política usando um perfil criado pelo candidato anterior. Preservou os arquivos, abriu o Direto sem projeto após reiniciar, exibiu os três perfis autenticados e rejeitou uma aprovação forjada. As evidências estão em `%TEMP%\hs-release-webdriver-1IZ1wm\upgrade-report.json` e `%TEMP%\hs-release-webdriver-T55I3g\report.json`.
+
+O teste de integração retomou a mesma sessão após recriar o serviço e editou um arquivo real em pasta sem Git por meio da ponte MCP, com transporte de fixture. Codex, Claude Code e Antigravity chegaram à fronteira nativa de envio com as contas existentes. O Claude Code também confirmou a conexão MCP e listou uma ferramenta da ponte em `mcp_status`. Os ensaios consumiram zero turnos. O aceite do novo envio pelo desktop e das ferramentas de arquivo pelos agentes reais fica para a próxima sessão autorizada. A instalação e os dados do PO foram preservados.
+
+## Histórico · configuração inicial de projetos existentes
 
 O cadastro instalado do PORTFÓLIO foi consultado em modo somente leitura. O projeto tinha a lista de provedores vazia, nenhuma política salva ou arquivo de roteamento no projeto e nenhuma raiz Git. O Dispatcher agora oferece **Configurar harnesses neste projeto** no modo Direto. A consulta mostra a assinatura observada pela CLI e indica a combinação homologada. O usuário seleciona os perfis e salva a política ali. Uma política que já existe no disco pode ser importada. Acrescentar um perfil a uma política salva preserva as rotas anteriores, o orçamento e o piso de cota.
 
