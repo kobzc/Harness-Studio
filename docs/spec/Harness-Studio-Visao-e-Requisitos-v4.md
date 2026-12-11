@@ -68,7 +68,7 @@ Legenda de fase: **R** = correção e reformulação v0.1 (Gate v0.1-R) · **0.2
 | PJ-02 | Projetos recentes no seletor e na tela inicial | R | M | Ordem por último uso (migration `002` com `last_opened_at`) |
 | PJ-03 | Caminhos com espaços e acentos | R | M | Teste de integração com `C:\…\Portfólio Pessoal` |
 | PJ-04 | Erros claros: sem permissão, pasta inexistente, pasta já cadastrada | R | M | Mensagem diz o problema e a saída; nada é cadastrado parcialmente |
-| PJ-05 | Pasta sem Git abre normalmente, com recursos Git desativados e explicados | R | M | Aba "Mudanças" desativada com explicação; despacho avisa que não há worktree isolado |
+| PJ-05 | Pastas sem Git ou sem primeiro commit fornecem contexto e permitem execução | R | M | O agente lê arquivos locais. Execuções governadas usam base Git privada sem inicializar o projeto. |
 | PJ-06 | Trocar de projeto isola layout, abas, rascunhos, sessões e consultas | R | M | Nenhuma resposta de um projeto aparece no outro (regressão do fix `d11bdd1`) |
 
 ### 3.3 Explorer e editor (ED)
@@ -82,6 +82,7 @@ Legenda de fase: **R** = correção e reformulação v0.1 (Gate v0.1-R) · **0.2
 | ED-05 | Detecção de alteração externa e conflito: comparar, recarregar ou manter a minha | R | M | Salvar sobre versão alterada no disco nunca sobrescreve em silêncio |
 | ED-06 | A edição manual **não** autoriza escrita por agentes; permissões separadas | R | M | O comando só existe no shell Tauri, sem método RPC equivalente no core |
 | ED-07 | "Abrir no VS Code" funcional via `tauri-plugin-opener` | R | D | E2E confirma a abertura do URI |
+| ED-08 | Contexto de agentes acompanha a pasta local, incluindo arquivos não rastreados e modificações sem commit | R | M | Direto, Orquestrador, delegado e sucessor leem o arquivo salvo no disco quando necessário. **Sem arquivos** significa sem anexos. [ADR-0027](../adr/0027-contexto-local-e-worktrees.md) |
 
 ### 3.4 Dispatcher (DP)
 
@@ -89,12 +90,12 @@ Legenda de fase: **R** = correção e reformulação v0.1 (Gate v0.1-R) · **0.2
 |---|---|---|---|---|
 | DP-01 | Tela inicial; boas-vindas sem projeto com "Abrir pasta…" e recentes | R | M | Primeira abertura não mostra painéis vazios sem propósito |
 | DP-02 | Modos explícitos: Direto, Orquestrador e Zero-Cota; a troca nunca consome cota | R | M | Teste: trocar de modo não dispara RPC de despacho |
-| DP-03 | Escolha de harness, modelo e esforço na caixa de mensagem | R (UI + `dispatch.options`) / 0.2 (envio) | M | Opções vindas de `capabilities` + política + guard; cada opção mostra disponível, atenção, exige confirmação, bloqueado ou não verificado, com motivo |
+| DP-03 | Escolha de harness, modelo e esforço na caixa de mensagem | R | M | O Direto apresenta perfis homologados da CLI autenticada. O Orquestrador aplica a política de roteamento. Bloqueios indicam a condição e a ação possível. |
 | DP-04 | Nenhuma troca silenciosa de modelo ou provedor | R | M | O envio usa exatamente o modelo escolhido ou é recusado com motivo |
 | DP-05 | Prévia local (0 tokens) do guard, permissão, worktree e cota antes de enviar | R (prévia) / 0.2 | M | `dispatch.preview` p95 < 100 ms |
-| DP-06 | Modo Direto: cria sessão real acompanhada no Agent Dock | 0.2 | M | Sessão somente leitura na v0.2 |
+| DP-06 | O Direto conversa com ou sem projeto e mantém a sessão no Dispatcher | R | M | Uma pasta aberta habilita leitura. **Editar a pasta** pede permissão de escrita real por conversa. |
 | DP-07 | Modo Orquestrador: coordenador escolhido, plano de delegação com responsáveis, dependências, estados e motivos | 0.2 (copiloto, somente leitura) / 0.3 (escrita) | M | Cada delegação passa pelo core (ADR-0019) |
-| DP-08 | Modo Zero-Cota: Chat Camada 0 preservado integralmente | R | M | As 4 perguntas do Gate v0.1 respondem com dados reais depois das correções |
+| DP-08 | O Zero-Cota responde com dados locais e consulta os arquivos da pasta aberta | R | M | As quatro perguntas do Gate v0.1 continuam disponíveis. Listar e ler um arquivo local no desktop consomem zero turnos. |
 | DP-09 | Na v0.1-R, envio nos modos Direto e Orquestrador desativado com rótulo "Despacho chega na v0.2" | R | M | Nenhum botão de envio aparenta funcionar |
 
 ### 3.5 Agent Dock e sessões (AD)

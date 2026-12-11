@@ -2,7 +2,17 @@
 
 **Atualizado:** 2026-12-11, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
-## Conversas diretas
+## Contexto local dos agentes
+
+A [ADR-0027](../adr/0027-contexto-local-e-worktrees.md) torna a pasta aberta a fonte do contexto de arquivos. **Sem arquivos** indica ausência de anexos. Conversas existentes passam a consultar a pasta no próximo turno. O core compartilha ferramentas de listagem, leitura paginada e escrita autorizada entre Direto, Orquestrador, delegados e sucessores. Em execução governada, alterações existentes da worktree prevalecem no mesmo caminho. É possível consultar a versão local atual separadamente. Em pastas sem Git ou sem primeiro commit, as worktrees usam Git privado para a base de auditoria.
+
+O `PLANO_PORTFOLIO.md` real estava na raiz ativa, não rastreado e tinha 29.234 bytes. O teste de diagnóstico reconstituiu o documento integralmente em duas páginas pela mesma implementação de leitura, em modo somente leitura e com zero turnos consumidos.
+
+O NSIS x64 tem SHA-256 `d1a3ab4cc6599f3d73a037656a1a61fdd7959105021d2b74080727c496471b2c`. Passaram 1.066 testes JS/TS, 93 Rust, typecheck, lint, 46 verificações do payload extraído e quatro verificações de atualização. Os testes integrados cobriram retomada de uma conversa anterior em **Sem arquivos**, leitura atualizada por delegados e sucessores, edição aprovada de arquivo sem commit e isolamento em pasta sem Git ou sem histórico. A atualização preservou o perfil anterior e leu o plano não rastreado em Zero-Cota. Evidências em `%TEMP%\hs-release-webdriver-8QknSX\upgrade-report.json` e `%TEMP%\hs-release-webdriver-2xBkJT\report.json`.
+
+O [diagrama](../architecture/contexto-local-worktrees.html) fixa as referências ao código em `83add8d` e passou pela validação automatizada do Archify. O conteúdo usa pt-BR e os controles do visualizador usam inglês. A inspeção da pasta real e os ensaios do desktop consumiram zero turnos. A leitura em resposta de um provedor autenticado fica para o aceite real. A instalação atual foi preservada.
+
+## Histórico · conversas diretas
 
 **Conversar** abre o Dispatcher Direto a partir da tela inicial. A seleção de harness, modelo e esforço usa a conta autenticada na CLI oficial e os perfis homologados. O envio funciona sem projeto ativo e com pastas sem Git. O Direto tem histórico e retomada próprios. O histórico operacional anterior continua disponível em **Sessões**. O Orquestrador permanece regido pela política de roteamento.
 

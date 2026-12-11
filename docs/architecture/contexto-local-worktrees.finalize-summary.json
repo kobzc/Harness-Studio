@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\contexto-local-worktrees.json",
+    "sha256": "9434df5b20cfdfb2b36d2e47909fc4167609fb762c1390d1b304fd30ae5de3d8",
+    "bytes": 4811
+  },
+  "artifact": {
+    "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\contexto-local-worktrees.html",
+    "sha256": "2c0d6e6c845ea4bd836f91bea362e263f9160e078b032b4bbae6f76331743899",
+    "bytes": 947801
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [
+    {
+      "code": "i18n/locale-fallback",
+      "severity": "warning",
+      "message": "meta.locale \"pt-BR\" has no bundled catalog and no usable meta.translations; the Viewer chrome and <html lang> fall back to English.",
+      "subject": {
+        "diagramType": "architecture",
+        "path": "/meta/locale"
+      },
+      "evidence": {
+        "locale": "pt-BR",
+        "bundledLocales": [
+          "en",
+          "zh-CN",
+          "zh-TW",
+          "es",
+          "ko",
+          "ar",
+          "ru",
+          "th"
+        ]
+      },
+      "supportedFixes": [
+        "Supply meta.translations for this locale.",
+        "Use a bundled locale: en, zh-CN, zh-TW, es, ko, ar, ru, th."
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\contexto-local-worktrees.finalize.json",
+    "summaryReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\contexto-local-worktrees.finalize-summary.json",
+    "browserCheckReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\contexto-local-worktrees.browser-check.json"
+  },
+  "repositoryReferences": {
+    "status": "verified",
+    "revision": "83add8dd51a60ed2e266fb657b1893ea62b92fa7",
+    "count": 13
+  },
+  "codeAnalysisOffer": {
+    "action": "offer-code-analysis",
+    "reason": "Archify’s built-in Architecture Diagnosis adds component findings, a radial star map, and a rotatable 3D view of repository dependencies.",
+    "instruction": "Use the referenced pitch once per repository and wait for consent before starting.",
+    "dependencies": "installed",
+    "diagramButton": true,
+    "quality": "showcase",
+    "start": {
+      "argv": [
+        "C:\\Program Files\\nodejs\\node.exe",
+        "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\.agents\\skills\\archify\\bin\\archify.mjs",
+        "start",
+        "C:\\Users\\PrgLu\\Projetos\\Harness Studio",
+        "--ir",
+        "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\contexto-local-worktrees.json",
+        "--quality",
+        "showcase"
+      ]
+    },
+    "reference": "references/delivery-contract.md#architecture-diagnosis-offer"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 8226,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

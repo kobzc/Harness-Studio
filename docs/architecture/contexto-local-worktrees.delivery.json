@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "b2148328-9cec-4825-9d18-14cceb5f4db5",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\contexto-local-worktrees.json",
+  "output": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\contexto-local-worktrees.html",
+  "specification": {
+    "sha256": "9434df5b20cfdfb2b36d2e47909fc4167609fb762c1390d1b304fd30ae5de3d8",
+    "bytes": 4811
+  },
+  "artifact": {
+    "sha256": "2c0d6e6c845ea4bd836f91bea362e263f9160e078b032b4bbae6f76331743899",
+    "bytes": 947801
+  }
+}

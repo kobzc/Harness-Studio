@@ -6,6 +6,7 @@ Gerados localmente em 2026-12-07 com a skill Archify. A consulta automática de 
 |---|---|---|
 | [arquitetura-atual-v0.1.html](arquitetura-atual-v0.1.html) | Arquitetura | **Implementado** em `73b5154`, com os elos quebrados do diagnóstico (D-01 a D-04) |
 | [arquitetura-proposta-v4.html](arquitetura-proposta-v4.html) | Arquitetura | Proposta: verde = novo, laranja = modificado, neutro = mantido |
+| [contexto-local-worktrees.html](contexto-local-worktrees.html) | Arquitetura | Contexto local, autorização de escrita e worktrees conforme a [ADR-0027](../adr/0027-contexto-local-e-worktrees.md). Código em `83add8d` |
 | [despacho-dispatcher-core-adaptadores.html](despacho-dispatcher-core-adaptadores.html) | Sequência | Dispatcher ↔ core ↔ adaptadores no modo Direto (proposto) |
 | [orquestrador-delegacao.html](orquestrador-delegacao.html) | Workflow | Delegação governada pelo core (`hs_delegate_peer` → `decideRoute`) |
 | [routing-studio-integracao.html](routing-studio-integracao.html) | Fluxo de dados | Da política editada no Routing Studio à decisão usada pelo Dispatcher e pelo Orquestrador |

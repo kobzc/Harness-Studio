@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Harness Studio — contexto local e worktrees",
+    "output": "docs/architecture/contexto-local-worktrees.html",
+    "quality_profile": "showcase",
+    "locale": "pt-BR",
+    "repository": {
+      "url": "https://github.com/kobzc/Harness-Studio.git",
+      "revision": "83add8dd51a60ed2e266fb657b1893ea62b92fa7"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "harness",
+      "type": "external",
+      "label": "Sessão do harness",
+      "sublabel": "Codex, Claude Code, Antigravity",
+      "sources": [
+        {
+          "path": "packages/core/src/runs/operational.ts",
+          "line": 1242,
+          "end_line": 1259
+        },
+        {
+          "path": "packages/core/src/runs/direct-chat.ts",
+          "line": 438,
+          "end_line": 451
+        }
+      ]
+    },
+    {
+      "id": "turn",
+      "type": "security",
+      "label": "Core de execução",
+      "sublabel": "Direto, orquestração e continuidade",
+      "sources": [
+        {
+          "path": "packages/core/src/runs/operational.ts",
+          "line": 1094,
+          "end_line": 1110
+        },
+        {
+          "path": "packages/core/src/runs/operational.ts",
+          "line": 1154,
+          "end_line": 1190
+        },
+        {
+          "path": "packages/core/src/runs/direct-chat.ts",
+          "line": 425,
+          "end_line": 438
+        }
+      ]
+    },
+    {
+      "id": "mcp",
+      "type": "backend",
+      "label": "Ferramentas de projeto",
+      "sublabel": "Escopo de pasta e revisão",
+      "emphasis": true,
+      "sources": [
+        {
+          "path": "packages/core/src/bridge/project-files.ts",
+          "line": 116,
+          "end_line": 153
+        },
+        {
+          "path": "packages/core/src/bridge/project-files.ts",
+          "line": 308,
+          "end_line": 367
+        }
+      ]
+    },
+    {
+      "id": "local",
+      "type": "database",
+      "label": "Pasta local do projeto",
+      "sublabel": "Arquivos salvos, fora do índice ou sem commit",
+      "sources": [
+        {
+          "path": "packages/core/src/bridge/project-files.ts",
+          "line": 164,
+          "end_line": 206
+        },
+        {
+          "path": "packages/core/src/runs/direct-chat.ts",
+          "line": 145,
+          "end_line": 155
+        }
+      ]
+    },
+    {
+      "id": "worktree",
+      "type": "database",
+      "label": "Worktree",
+      "sublabel": "Propostas isoladas e checkpoint",
+      "sources": [
+        {
+          "path": "packages/core/src/runs/operational.ts",
+          "line": 1095,
+          "end_line": 1111
+        },
+        {
+          "path": "packages/core/src/bridge/project-files.ts",
+          "line": 322,
+          "end_line": 367
+        }
+      ]
+    },
+    {
+      "id": "git",
+      "type": "database",
+      "label": "Repositório Git",
+      "sublabel": "Histórico, versão e auditoria",
+      "sources": [
+        {
+          "path": "packages/core/src/git/project-workspace.ts",
+          "line": 45,
+          "end_line": 86
+        },
+        {
+          "path": "packages/core/src/git/tree-hash.ts",
+          "line": 123,
+          "end_line": 154
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "turn",
+      "to": "harness",
+      "label": "inicia turno admitido",
+      "variant": "security",
+      "id": "turn-harness-1"
+    },
+    {
+      "from": "harness",
+      "to": "mcp",
+      "label": "consulta e solicita edição",
+      "variant": "emphasis",
+      "id": "harness-mcp-2"
+    },
+    {
+      "from": "mcp",
+      "to": "local",
+      "label": "lê sob demanda",
+      "id": "mcp-local-3"
+    },
+    {
+      "from": "mcp",
+      "to": "worktree",
+      "label": "escreve com aprovação",
+      "variant": "security",
+      "id": "mcp-worktree-4"
+    },
+    {
+      "from": "turn",
+      "to": "git",
+      "label": "escolhe base de auditoria",
+      "id": "turn-git-5"
+    },
+    {
+      "from": "git",
+      "to": "worktree",
+      "label": "isola a árvore do turno",
+      "variant": "dashed",
+      "id": "git-worktree-6"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Direto",
+      "items": [
+        "Sem arquivos significa sem anexos.",
+        "Editar a pasta autoriza gravar na pasta aberta para essa conversa."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Execuções governadas",
+      "items": [
+        "A worktree guarda as alterações propostas.",
+        "Na transferência, a worktree do checkpoint e a pasta atual permanecem disponíveis."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Pastas sem histórico Git",
+      "items": [
+        "O core cria a base vazia no armazenamento privado do aplicativo."
+      ]
+    }
+  ]
+}

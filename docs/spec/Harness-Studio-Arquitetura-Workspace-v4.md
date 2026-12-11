@@ -110,6 +110,14 @@ O estado da conversa fica no store por projeto (mensagens, rascunho, modo e alvo
 
 Trocar de modo, harness, modelo ou esforço altera apenas o estado local. Nenhum desses eventos chama `dispatch.send`; o teste DP-02 garante isso.
 
+### Contexto local e worktrees
+
+A [ADR-0027](../adr/0027-contexto-local-e-worktrees.md) define a pasta aberta como fonte de contexto. `direct.send` expõe a pasta selecionada pelas mesmas ferramentas usadas por execuções governadas. A base da worktree serve ao registro Git. O MCP resolve o arquivo local atualizado ou a alteração isolada da execução, conforme o caminho consultado. O checkpoint autentica a árvore isolada. O sucessor recebe acesso à pasta local na admissão do novo turno.
+
+Abrir a pasta habilita leitura. O agente pode listar ou consultar arquivos salvos no disco com **Sem arquivos**, inclusive arquivos fora do índice Git. A escrita no Direto exige a permissão explícita da conversa. Na execução governada, o core confirma alterações na worktree e revalida o escopo a cada chamada. A base privada permite esse isolamento em pastas sem histórico Git.
+
+[Diagrama de contexto local e worktrees](../architecture/contexto-local-worktrees.html)
+
 ## 7. Sessões e Agent Dock
 
 ### 7.1 Sessão ≠ painel
