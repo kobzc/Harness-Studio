@@ -1,6 +1,11 @@
 import { z } from 'zod';
-import { DispatchProjectSchema, DispatchTargetSchema } from './dispatch.js';
-import type { ProviderId, RuntimeId } from './ids.js';
+import {
+  DispatchProjectSchema,
+  type DispatchReason,
+  type DispatchTarget,
+  DispatchTargetSchema,
+} from './dispatch.js';
+import type { PlanId, ProviderId, RuntimeId } from './ids.js';
 import { ProviderIdSchema } from './ids.js';
 import type { QuotaWindow } from './quota.js';
 import { type RoutingRole, RoutingRoleSchema } from './routing-v2.js';
@@ -29,6 +34,34 @@ export interface ProviderConnection {
   coverage: 'unverified';
   observedAt: string | null;
 }
+
+export type DispatchBaseline = 'ready' | 'missing' | 'unborn' | 'nested' | 'unavailable';
+
+export interface DispatchSetupProfile {
+  target: DispatchTarget;
+  connection: ProviderConnection;
+  plan: PlanId | null;
+  configured: boolean;
+  canConfigure: boolean;
+}
+
+export interface DispatchSetup {
+  source: 'none' | 'file' | 'saved';
+  policyVersion: number;
+  baseline: DispatchBaseline;
+  profiles: DispatchSetupProfile[];
+}
+
+export const DispatchSetupApplySchema = DispatchProjectSchema.extend({
+  baseVersion: z.number().int().nonnegative(),
+  providers: z.array(ProviderIdSchema).max(3),
+});
+
+export const DispatchCheckSchema = DispatchProjectSchema.extend({
+  target: DispatchTargetSchema,
+});
+
+export type DispatchCheck = { reason: DispatchReason | 'zero_credit_confirmation' };
 
 export const OperationalPrepareSchema = DispatchProjectSchema.extend({
   taskId: z.string().min(1).max(80).optional(),
@@ -60,6 +93,7 @@ export interface OperationalProposal {
   role: RoutingRole;
   coordinator?: 'copilot' | 'semi_autonomous';
   authorization: 'awaiting_native_evidence' | 'requires_confirmation';
+  blockReason?: DispatchReason;
   expiresAt: string;
   previousRunId?: string;
   stepId?: string;

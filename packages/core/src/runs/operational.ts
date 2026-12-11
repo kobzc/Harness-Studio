@@ -197,6 +197,11 @@ export class OperationalService {
     return !!current && this.adapters[provider].supportsReadOnlyAdmission(current);
   }
 
+  hasReadOnlyProfile(target: DispatchTarget) {
+    const version = this.observed(target.provider)?.connection.version;
+    return !!version && this.adapters[target.provider].supportsReadOnlyAdmission(version, target);
+  }
+
   needsAccountConfirmation(provider: ProviderId) {
     return provider === 'antigravity' && this.adapters[provider].composesCoverage === true;
   }
@@ -674,6 +679,13 @@ export class OperationalService {
       ...(request.coordinator ? { coordinator: request.coordinator } : {}),
       authorization:
         approved && !waitingForReset ? 'requires_confirmation' : 'awaiting_native_evidence',
+      ...(waitingForReset
+        ? { blockReason: 'quota_exhausted' as const }
+        : !admission.allowed
+          ? { blockReason: admission.reason }
+          : !approved
+            ? { blockReason: 'runtime_unavailable' as const }
+            : {}),
       expiresAt: new Date(Date.now() + proposalLifetime).toISOString(),
     };
     for (const [id, draft] of this.drafts)

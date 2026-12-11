@@ -48,6 +48,9 @@ pub async fn core_call(
         Access::ConfirmVerify { project_id } => {
             confirm_verify(&state, &window, project_id, &params).await
         }
+        Access::ConfirmGitBaseline { project_id } => {
+            confirm_git_baseline(&state, &window, project_id).await
+        }
         Access::ConfirmOperation { project_id } => {
             confirm_operation(&state, &window, project_id, &params).await
         }
@@ -756,6 +759,50 @@ async fn registered_project(
         })
         .and_then(|project| RegisteredProject::deserialize(project).ok())
         .ok_or_else(denied)
+}
+
+async fn confirm_git_baseline(
+    state: &AppState,
+    window: &WebviewWindow,
+    project_id: &str,
+) -> Result<Value, CoreCallError> {
+    let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+    let revision = *state.selection.revision.lock().await;
+    let active = call_core(state, "settings.get", json!({"key":"active_project_id"})).await?;
+    if active.as_str() != Some(project_id) {
+        return Err(denied());
+    }
+    let project = registered_project(state, project_id).await?;
+    let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
+    let message = match locale.as_str() {
+        Some("en") => "Create an empty Git baseline in this folder? This creates a local commit with no files. Existing files and staged changes stay as they are. Add and commit files yourself if you want agents to read them.",
+        Some("es") => "¿Crear una base Git vacía en esta carpeta? Se crea un commit local sin archivos. Los archivos y el índice se conservan. Añade y confirma los archivos que quieras compartir con los agentes.",
+        _ => "Criar uma base Git vazia nesta pasta? Isso cria um commit local sem arquivos. Os arquivos e o índice são preservados. Adicione a um commit os arquivos que quiser disponibilizar aos agentes.",
+    };
+    let (send, receive) = oneshot::channel();
+    window
+        .dialog()
+        .message(format!("{message}\n\n{}", project.root_path))
+        .title("Harness Studio")
+        .parent(window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |accepted| {
+            let _ = send.send(accepted);
+        });
+    if !receive.await.unwrap_or(false) {
+        return Err(denied());
+    }
+    let selection = state.selection.current(revision).await.ok_or_else(denied)?;
+    let result = state
+        .pipe_client
+        .begin_call(
+            "dispatch.setup.initializeGit",
+            json!({"projectId": project_id, "nativeApproved": true}),
+        )
+        .await?;
+    drop(selection);
+    result.wait().await.map_err(CoreCallError::from)
 }
 
 async fn confirm_verify(

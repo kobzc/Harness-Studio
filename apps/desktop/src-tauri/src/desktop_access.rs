@@ -9,6 +9,7 @@ pub enum Access<'a> {
     Selection,
     Workspace,
     ConfirmVerify { project_id: &'a str },
+    ConfirmGitBaseline { project_id: &'a str },
     ConfirmOperation { project_id: &'a str },
     ConfirmWorkspace { project_id: &'a str },
     ConfirmContinuation { project_id: &'a str },
@@ -91,6 +92,22 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         | "dispatch.options" | "sessions.list" => (Access::Read, &["projectId"]),
         // Loading Studio may persist a migration within the already registered project.
         "routing.studio.get" => (Access::Workspace, &["projectId"]),
+        "dispatch.setup" => (Access::Read, &["projectId"]),
+        "dispatch.setup.apply" => (
+            Access::Workspace,
+            &["projectId", "baseVersion", "providers"],
+        ),
+        "dispatch.setup.check" => (Access::Workspace, &["projectId", "target"]),
+        "dispatch.setup.initializeGit" => (
+            Access::ConfirmGitBaseline {
+                project_id: params
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(invalid_params)?,
+            },
+            &["projectId"],
+        ),
         "git.fileVersions" => (Access::Read, &["projectId", "path"]),
         "routing.version" => (Access::Read, &["projectId", "policyVersion"]),
         "runs.list" => (Access::Read, &["projectId", "taskId", "limit"]),

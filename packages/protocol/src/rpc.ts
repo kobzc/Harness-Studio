@@ -61,6 +61,10 @@ import type {
 import type {
   DelegationKeySchema,
   DelegationRequest,
+  DispatchCheck,
+  DispatchCheckSchema,
+  DispatchSetup,
+  DispatchSetupApplySchema,
   OperationalAttempt,
   OperationalConfirmSchema,
   OperationalPrepareSchema,
@@ -453,6 +457,13 @@ export interface RpcMethods {
   'runs.events': { params: z.input<typeof FixtureEventsSchema>; result: FixtureEventPage };
   'runs.stop': { params: z.input<typeof FixtureStopSchema>; result: FixtureRunSummary };
   'dispatch.options': { params: { projectId: string }; result: DispatchOption[] };
+  'dispatch.setup': { params: { projectId: string }; result: DispatchSetup };
+  'dispatch.setup.apply': {
+    params: z.input<typeof DispatchSetupApplySchema>;
+    result: { policyVersion: number };
+  };
+  'dispatch.setup.check': { params: z.input<typeof DispatchCheckSchema>; result: DispatchCheck };
+  'dispatch.setup.initializeGit': { params: { projectId: string }; result: { head: string } };
   'dispatch.preview': { params: z.input<typeof DispatchPreviewSchema>; result: DispatchPreview };
   'attestations.list': {
     params: Record<string, never>;

@@ -7,8 +7,12 @@ import {
   CatalogPreferenceSchema,
   ContinuationSchema,
   DelegationKeySchema,
+  type DispatchCheck,
+  DispatchCheckSchema,
   DispatchPreviewSchema,
   DispatchProjectSchema,
+  DispatchSetupApplySchema,
+  type DispatchSetupProfile,
   DraftImportSchema,
   DraftSelectSchema,
   FeedbackKeySchema,
@@ -75,6 +79,7 @@ import { createRepositories, type Repositories } from '../db/repos/index.js';
 import type { DatabaseHandle } from '../db/sqlite.js';
 import { getFileVersions } from '../git/diff.js';
 import { canonicalizeRepoPath, GitError, sameFilesystemPath } from '../git/git.js';
+import { dispatchBaseline, initializeDispatchBaseline } from '../git/initial-baseline.js';
 import { getGitStatus } from '../git/status.js';
 import { listWorktrees } from '../git/worktrees.js';
 import {
@@ -100,6 +105,11 @@ import { ProviderRegistry } from '../providers/registry.js';
 import { redact } from '../raw/redact.js';
 import { buildProjectReport, ReportBuildError } from '../report/build.js';
 import { decideRoute, listDispatchOptions } from '../routing/decision.js';
+import {
+  addChatProfiles,
+  configuredForChat,
+  readOnlySetupTargets,
+} from '../routing/dispatch-setup.js';
 import { recommend } from '../routing/recommend.js';
 import { RoutingService, RoutingServiceError } from '../routing/service.js';
 import { canPrepareContinuation, continuationPlan } from '../runs/continuation.js';
@@ -2343,6 +2353,124 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
             'Discovery requires the supervised desktop',
           );
         return operations.probe((raw as z.output<typeof ProviderProbeSchema>).provider);
+      },
+    });
+    const setupProfiles = (context: ReturnType<typeof dispatchContext>): DispatchSetupProfile[] => {
+      const connections = operations.connections();
+      return readOnlySetupTargets.flatMap((target) => {
+        const connection = connections.find((row) => row.provider === target.provider);
+        if (!connection) return [];
+        const observed = context.providerContexts[target.provider];
+        const plan =
+          observed?.mode === 'subscription' && observed.plan !== 'unknown' ? observed.plan : null;
+        return [
+          {
+            target,
+            connection,
+            plan,
+            configured: configuredForChat(context, target),
+            canConfigure:
+              !!plan &&
+              connection.auth === 'subscription' &&
+              connection.state === 'connected' &&
+              operations.hasReadOnlyProfile(target) &&
+              connection.models.some(
+                ({ id, efforts }) =>
+                  id === target.model && target.effort !== null && efforts.includes(target.effort),
+              ),
+          },
+        ];
+      });
+    };
+    registry.register('dispatch.setup', {
+      paramsSchema: DispatchProjectSchema,
+      handler: async (raw) => {
+        const { projectId } = raw as z.output<typeof DispatchProjectSchema>;
+        const context = dispatchContext(projectId);
+        const [state, baseline] = await Promise.all([
+          routingService.setupState(projectId),
+          dispatchBaseline(context.project.rootPath),
+        ]);
+        const profiles = setupProfiles(context).map((profile) => ({
+          ...profile,
+          configured: state.source === 'saved' && profile.configured,
+        }));
+        return { ...state, baseline, profiles };
+      },
+    });
+    registry.register('dispatch.setup.apply', {
+      paramsSchema: DispatchSetupApplySchema,
+      handler: async (raw, ctx) => {
+        const { projectId, providers, baseVersion } = raw as z.output<
+          typeof DispatchSetupApplySchema
+        >;
+        requireActiveDesktop(projectId, ctx);
+        deps.storage?.pressure.assertWritable();
+        try {
+          if (providers.length === 0) return await routingService.importStudio(projectId);
+          const context = dispatchContext(projectId);
+          const selection = new Set(providers);
+          const profiles = setupProfiles(context).filter(({ target }) =>
+            selection.has(target.provider),
+          );
+          if (
+            profiles.length !== selection.size ||
+            profiles.some((profile) => !profile.canConfigure)
+          ) {
+            throw new RoutingServiceError(
+              'INVALID_ROUTING_POLICY',
+              'Discover the signed-in subscription and an approved CLI profile first.',
+            );
+          }
+          return await routingService.applyStudio(
+            projectId,
+            addChatProfiles(
+              context.policy,
+              profiles,
+              baseVersion === 0,
+              context.project.allowedProviders,
+            ),
+            baseVersion,
+          );
+        } catch (error) {
+          return rethrowRoutingRpcError(error);
+        }
+      },
+    });
+    registry.register('dispatch.setup.initializeGit', {
+      paramsSchema: DispatchProjectSchema.extend({ nativeApproved: z.literal(true) }),
+      handler: async (raw, ctx) => {
+        const { projectId } = raw as z.output<typeof DispatchProjectSchema>;
+        const project = requireActiveDesktop(projectId, ctx);
+        deps.storage?.pressure.assertWritable();
+        try {
+          return await initializeDispatchBaseline(project.rootPath);
+        } catch (error) {
+          return rethrowGitRpcError(error);
+        }
+      },
+    });
+    registry.register('dispatch.setup.check', {
+      paramsSchema: DispatchCheckSchema,
+      handler: async (raw, ctx): Promise<DispatchCheck> => {
+        const { projectId, target } = raw as z.output<typeof DispatchCheckSchema>;
+        const project = requireActiveDesktop(projectId, ctx);
+        const request = DispatchPreviewSchema.parse({ projectId, taskClass: 'N1', target });
+        if (decideRoute(dispatchContext(projectId), request).reason === 'target_not_allowed') {
+          return { reason: 'target_not_allowed' };
+        }
+        await operations.probeTarget(project, target);
+        requireActiveDesktop(projectId, ctx);
+        const context = dispatchContext(projectId);
+        if (!operations.hasReadOnlyProfile(target)) return { reason: 'runtime_unavailable' };
+        const creditPreview = antigravityCreditPreview(
+          context.providerContexts[target.provider] ?? null,
+        );
+        if (creditPreview) context.providerContexts[target.provider] = creditPreview;
+        const result = decideRoute(context, request);
+        return {
+          reason: creditPreview && result.accepted ? 'zero_credit_confirmation' : result.reason,
+        };
       },
     });
     registry.register('dispatch.operation.prepare', {

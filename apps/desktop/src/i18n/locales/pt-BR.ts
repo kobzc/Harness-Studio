@@ -166,7 +166,7 @@ export const ptBR: Record<MessageKey, string> = {
   'workspace.dock.resize': 'Redimensionar Agent Dock',
   'workspace.dock.dockDispatcher': 'Encaixar o Dispatcher aqui',
   'workspace.dock.undockDispatcher': 'Devolver o Dispatcher às abas',
-  'workspace.dock.empty': 'As sessões dos agentes chegam na v0.2',
+  'workspace.dock.empty': 'As sessões iniciadas no Dispatcher aparecem aqui.',
   'workspace.status.projectNone': 'Nenhum projeto',
   'workspace.status.projectSwitch': 'Trocar de projeto',
   'workspace.status.gitBranch': 'Branch do Git',
@@ -643,6 +643,36 @@ export const ptBR: Record<MessageKey, string> = {
   'dispatcher.target.effort': 'Esforço',
   'dispatcher.target.default': 'Padrão do harness',
   'dispatcher.target.choose': 'Escolher…',
+  'dispatcher.setup.title': 'Configurar harnesses neste projeto',
+  'dispatcher.setup.firstUse':
+    'Consulte a assinatura da CLI, marque os perfis que quer usar e salve a política inicial de leitura.',
+  'dispatcher.setup.addProfiles': 'Adicione perfis de leitura à classe N1 da política atual.',
+  'dispatcher.setup.file':
+    'Este projeto já tem uma política na pasta. Importe-a para aplicar suas regras.',
+  'dispatcher.setup.import': 'Importar política existente',
+  'dispatcher.setup.apply': 'Salvar perfis no projeto',
+  'dispatcher.setup.saved': 'Política salva. Revise o alvo selecionado e escreva sua mensagem.',
+  'dispatcher.setup.select': 'Selecionar {provider}',
+  'dispatcher.setup.subscription':
+    'Use a CLI autenticada com a assinatura. O uso por chave de API fica bloqueado.',
+  'dispatcher.setup.profileUnsupported':
+    'A CLI ou o plano consultado não oferece o perfil de leitura homologado. Use uma versão compatível e consulte novamente.',
+  'dispatcher.setup.retry': 'Verifique se a CLI oficial funciona e faça uma nova consulta.',
+  'dispatcher.setup.agySignIn':
+    'Entre pela CLI oficial do Antigravity e depois consulte novamente.',
+  'dispatcher.setup.check': 'Verificar assinatura e cota',
+  'dispatcher.setup.confirmZero':
+    'Perfil apto. No envio, confirme a mesma conta e o saldo zero atual no Google One.',
+  'dispatcher.setup.loadError': 'Não foi possível consultar a configuração deste projeto.',
+  'dispatcher.setup.initializeGit': 'Criar base Git vazia',
+  'dispatcher.setup.git.missing':
+    'Esta pasta não tem um repositório Git. Crie uma base vazia para conversar sem arquivos ou abra um projeto com arquivos já commitados.',
+  'dispatcher.setup.git.unborn':
+    'Este repositório ainda não tem um commit. Crie uma base vazia para conversar sem arquivos ou faça seu primeiro commit.',
+  'dispatcher.setup.git.nested':
+    'Esta pasta faz parte de outro repositório. Abra a raiz desse repositório para usar os agentes.',
+  'dispatcher.setup.git.unavailable':
+    'O Git ou a pasta do projeto está indisponível. Verifique o acesso à pasta e a instalação do Git.',
   'dispatcher.availability.ok': 'Disponível',
   'dispatcher.availability.warn': 'Atenção',
   'dispatcher.availability.confirm': 'Exige confirmação',

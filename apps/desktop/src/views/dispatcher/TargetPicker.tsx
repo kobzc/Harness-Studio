@@ -1,22 +1,33 @@
 import {
   type DispatchOption,
+  type DispatchReason,
   type DispatchTarget,
   PROVIDER_IDS,
   type ProviderId,
   TASK_CLASSES,
   type TaskClass,
 } from '@hs/protocol';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { REQUIRED_ATTESTATION_DEFINITIONS } from '../../components/AttestationCard';
 import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { HARNESS_COLOR } from '../../indicators/QuotaOrb';
-import { coreCall } from '../../lib/core';
+import { coreCall, coreErrorInfo } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
 import { ModelRecommendations } from '../runs/Intelligence';
+import { runButton } from '../runs/RunDetails';
 
 const selectClass =
   'rounded-md border border-line-strong bg-panel px-2 py-1 text-xs text-fg disabled:opacity-60';
+
+const sameChoice = (a: DispatchTarget, b: DispatchTarget | null | undefined) =>
+  b &&
+  a.provider === b.provider &&
+  a.model === b.model &&
+  a.effort === b.effort &&
+  a.speed === b.speed &&
+  (a.serviceTier ?? 'standard') === (b.serviceTier ?? 'standard');
 
 function OptionStatus({ option }: { option: DispatchOption }) {
   const { t } = useT();
@@ -35,6 +46,7 @@ export interface TargetPickerProps {
   onProviderChange: (provider: ProviderId) => void;
   target: DispatchTarget | null;
   onTargetChange: (target: DispatchTarget | null) => void;
+  blockReason?: DispatchReason;
 }
 
 export function TargetPicker({
@@ -43,8 +55,10 @@ export function TargetPicker({
   onProviderChange,
   target,
   onTargetChange,
+  blockReason,
 }: TargetPickerProps) {
   const { t } = useT();
+  const client = useQueryClient();
   const coreReady = useUiStore((state) => state.coreStatus.state === 'ready');
   const options = useQuery({
     queryKey: ['dispatch', projectId, 'options'],
@@ -60,15 +74,40 @@ export function TargetPicker({
   const models = [...new Set(providerOptions.map((option) => option.target.model))];
   const model = target?.model ?? modelDraft;
   const viableModel = models.includes(model) ? model : '';
-  const selected = providerOptions.find(
-    (option) => JSON.stringify(option.target) === JSON.stringify(target),
-  );
+  const selected = providerOptions.find(({ target: choice }) => sameChoice(choice, target));
+  const readProfile = (choice: DispatchTarget) =>
+    coreCall('dispatch.setup.check', {
+      projectId,
+      target: { ...choice, serviceTier: choice.serviceTier ?? 'standard' },
+    });
+  const check = useMutation({
+    mutationFn: readProfile,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['dispatch', projectId] });
+    },
+  });
+  const attest = useMutation({
+    mutationFn: async ({ choice, name }: { choice: DispatchTarget; name: string }) => {
+      await coreCall('attestations.set', { provider: choice.provider, name, value: true });
+      await check.mutateAsync(choice);
+    },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['attestations'] });
+    },
+  });
   const preview = useQuery({
     queryKey: ['dispatch', projectId, 'preview', taskClass, scope, selected?.target],
     queryFn: () =>
       coreCall('dispatch.preview', { projectId, taskClass, scope, target: selected?.target }),
     enabled: coreReady && selected !== undefined,
   });
+  const verdict =
+    selected && sameChoice(selected.target, check.variables) ? check.data?.reason : undefined;
+  const assessment = verdict ?? blockReason;
+  const attestation =
+    assessment === 'attestation_required' &&
+    selected &&
+    REQUIRED_ATTESTATION_DEFINITIONS.find((item) => item.provider === selected.target.provider);
 
   return (
     <div className="flex w-full flex-col gap-1.5">
@@ -200,9 +239,43 @@ export function TargetPicker({
         <p className="text-[11px] text-muted">{t('dispatcher.preview.loading')}</p>
       ) : options.data?.length === 0 ? (
         <p className="text-[11px] text-muted">{t('dispatcher.preview.no_route')}</p>
-      ) : preview.data?.target ? (
+      ) : preview.data?.target && !assessment ? (
         <OptionStatus option={preview.data.target} />
       ) : null}
+      {selected && (
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+          {assessment && (
+            <span role="status" data-dispatch-check-reason={assessment}>
+              {assessment === 'zero_credit_confirmation'
+                ? t('dispatcher.setup.confirmZero')
+                : t(`dispatcher.preview.${assessment}`)}
+            </span>
+          )}
+          <button
+            type="button"
+            className={runButton}
+            disabled={check.isPending || attest.isPending}
+            onClick={() => check.mutate(selected.target)}
+          >
+            {t('dispatcher.setup.check')}
+          </button>
+          {attestation && (
+            <button
+              type="button"
+              className={runButton}
+              disabled={attest.isPending || check.isPending}
+              onClick={() => attest.mutate({ choice: selected.target, name: attestation.name })}
+            >
+              {t(attestation.titleKey)}
+            </button>
+          )}
+          {(check.error || attest.error) && (
+            <p role="alert" className="text-crit">
+              {coreErrorInfo(check.error ?? attest.error).message}
+            </p>
+          )}
+        </div>
+      )}
       <ModelRecommendations
         projectId={projectId}
         taskClass={taskClass}

@@ -163,7 +163,7 @@ export const en = {
   'workspace.dock.resize': 'Resize Agent Dock',
   'workspace.dock.dockDispatcher': 'Dock the Dispatcher here',
   'workspace.dock.undockDispatcher': 'Return the Dispatcher to the tabs',
-  'workspace.dock.empty': 'Agent sessions arrive in v0.2',
+  'workspace.dock.empty': 'Sessions started in the Dispatcher appear here.',
   'workspace.status.projectNone': 'No project',
   'workspace.status.projectSwitch': 'Switch project',
   'workspace.status.gitBranch': 'Git branch',
@@ -637,6 +637,35 @@ export const en = {
   'dispatcher.target.effort': 'Effort',
   'dispatcher.target.default': 'Harness default',
   'dispatcher.target.choose': 'Choose…',
+  'dispatcher.setup.title': 'Set up harnesses for this project',
+  'dispatcher.setup.firstUse':
+    'Check the CLI subscription, select the profiles you want, and save the initial read-only policy.',
+  'dispatcher.setup.addProfiles': 'Add read-only profiles to class N1 in the current policy.',
+  'dispatcher.setup.file':
+    'This folder already contains a routing policy. Import it to apply its rules.',
+  'dispatcher.setup.import': 'Import existing policy',
+  'dispatcher.setup.apply': 'Save profiles to project',
+  'dispatcher.setup.saved': 'Policy saved. Review the selected target and write your message.',
+  'dispatcher.setup.select': 'Select {provider}',
+  'dispatcher.setup.subscription':
+    'Sign in to the CLI using your subscription. API key usage is blocked.',
+  'dispatcher.setup.profileUnsupported':
+    'The current CLI or plan lacks the approved read-only profile. Use a compatible version and check again.',
+  'dispatcher.setup.retry': 'Check that the official CLI works, then try again.',
+  'dispatcher.setup.agySignIn': 'Sign in through the official Antigravity CLI, then check again.',
+  'dispatcher.setup.check': 'Check subscription and quota',
+  'dispatcher.setup.confirmZero':
+    'The profile is ready. At send time, confirm the same account and a current zero balance in Google One.',
+  'dispatcher.setup.loadError': 'Could not load this project setup.',
+  'dispatcher.setup.initializeGit': 'Create empty Git baseline',
+  'dispatcher.setup.git.missing':
+    'This folder has no Git repository. Create an empty baseline to chat without files, or open a project with committed files.',
+  'dispatcher.setup.git.unborn':
+    'This repository has no commit yet. Create an empty baseline to chat without files, or make your first commit.',
+  'dispatcher.setup.git.nested':
+    'This folder belongs to another repository. Open its root to use agents.',
+  'dispatcher.setup.git.unavailable':
+    'Git or the project folder is unavailable. Check folder access and your Git installation.',
   'dispatcher.availability.ok': 'Available',
   'dispatcher.availability.warn': 'Attention',
   'dispatcher.availability.confirm': 'Requires confirmation',

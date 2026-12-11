@@ -221,6 +221,11 @@ export interface RoutingStudioResult extends Omit<RoutingGetResult, 'policy'> {
   policy: RoutingPolicyV2;
 }
 
+export interface ProjectRoutingState {
+  source: 'none' | 'file' | 'saved';
+  policyVersion: number;
+}
+
 export interface RoutingServiceDeps {
   projectsRepo: ProjectsRepo;
   routingPoliciesRepo?: RoutingPoliciesRepo;
@@ -302,6 +307,45 @@ export class RoutingService {
   readPolicy(projectId: string): RoutingPolicyV2 {
     const latest = this.routingPoliciesRepo.getLatest(projectId);
     return migrateRoutingPolicy(parseStoredRoutingYaml(latest?.yaml ?? DEFAULT_POLICY_YAML));
+  }
+
+  async setupState(projectId: string): Promise<ProjectRoutingState> {
+    const project = this.requireProject(projectId);
+    const latest = this.routingPoliciesRepo.getLatest(projectId);
+    if (latest) return { source: 'saved', policyVersion: latest.policyVersion };
+    const file = join(project.rootPath, HARNESS_STUDIO_DIR_NAME, ROUTING_YAML_FILENAME);
+    try {
+      await lstat(file);
+      return { source: 'file', policyVersion: 0 };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return { source: 'none', policyVersion: 0 };
+    }
+  }
+
+  async importStudio(projectId: string): Promise<RoutingApplyResult> {
+    return this.withProjectLock(projectId, async () => {
+      const project = this.requireProject(projectId);
+      if (this.routingPoliciesRepo.getLatest(projectId)) {
+        throw new RoutingServiceError('ROUTING_VERSION_CHANGED', 'A policy is already active.');
+      }
+      const yaml = await readRoutingFileIfSafe(project.rootPath, ROUTING_YAML_FILENAME);
+      if (yaml === null) {
+        throw new RoutingServiceError(
+          'PATH_ESCAPES',
+          'The project policy file is unavailable or outside the project.',
+        );
+      }
+      try {
+        const policy = migrateRoutingPolicy(parseStoredRoutingYaml(yaml));
+        return await this.saveStudio(project, policy, 0, yaml);
+      } catch (error) {
+        if (error instanceof RoutingApplyError) {
+          throw new RoutingServiceError('INVALID_ROUTING_POLICY', error.message);
+        }
+        throw error;
+      }
+    });
   }
 
   history(projectId: string) {

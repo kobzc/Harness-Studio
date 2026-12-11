@@ -60,7 +60,9 @@ describe('WorkspaceShell', () => {
       'aria-selected',
       'true',
     );
-    expect(screen.getByText('As sessões dos agentes chegam na v0.2')).toBeInTheDocument();
+    expect(
+      screen.getByText('As sessões iniciadas no Dispatcher aparecem aqui.'),
+    ).toBeInTheDocument();
 
     const footer = screen.getByRole('contentinfo');
     expect(await within(footer).findByText(PROJECT_A.name)).toBeInTheDocument();

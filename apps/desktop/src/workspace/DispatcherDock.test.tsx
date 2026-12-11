@@ -43,7 +43,9 @@ describe('Dispatcher in the workspace shell (modes and dock)', () => {
     expect(within(dockSlot).getByText('Mudanças no repositório')).toBeInTheDocument();
     // The docked Dispatcher is the pane the layout slice now lists, next to the honest empty state.
     expect(screen.getByTestId('dock-pane-dispatcher')).toBeInTheDocument();
-    expect(screen.getByText('As sessões dos agentes chegam na v0.2')).toBeInTheDocument();
+    expect(
+      screen.getByText('As sessões iniciadas no Dispatcher aparecem aqui.'),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Devolver o Dispatcher às abas' }));
     expect(

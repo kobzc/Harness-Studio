@@ -169,7 +169,7 @@ export const es: Record<MessageKey, string> = {
   'workspace.dock.resize': 'Redimensionar Agent Dock',
   'workspace.dock.dockDispatcher': 'Acoplar el Dispatcher aquí',
   'workspace.dock.undockDispatcher': 'Devolver el Dispatcher a las pestañas',
-  'workspace.dock.empty': 'Las sesiones de los agentes llegan en la v0.2',
+  'workspace.dock.empty': 'Aquí aparecen las sesiones iniciadas en el Dispatcher.',
   'workspace.status.projectNone': 'Ningún proyecto',
   'workspace.status.projectSwitch': 'Cambiar de proyecto',
   'workspace.status.gitBranch': 'Rama de Git',
@@ -648,6 +648,38 @@ export const es: Record<MessageKey, string> = {
   'dispatcher.target.effort': 'Esfuerzo',
   'dispatcher.target.default': 'Predeterminado del harness',
   'dispatcher.target.choose': 'Elegir…',
+  'dispatcher.setup.title': 'Configurar harnesses en este proyecto',
+  'dispatcher.setup.firstUse':
+    'Consulta la suscripción de la CLI, selecciona los perfiles y guarda la política inicial de solo lectura.',
+  'dispatcher.setup.addProfiles':
+    'Añade perfiles de solo lectura a la clase N1 de la política actual.',
+  'dispatcher.setup.file':
+    'Esta carpeta ya contiene una política de enrutamiento. Impórtala para aplicar sus reglas.',
+  'dispatcher.setup.import': 'Importar política existente',
+  'dispatcher.setup.apply': 'Guardar perfiles en el proyecto',
+  'dispatcher.setup.saved':
+    'Política guardada. Revisa el destino seleccionado y escribe tu mensaje.',
+  'dispatcher.setup.select': 'Seleccionar {provider}',
+  'dispatcher.setup.subscription':
+    'Usa la CLI con tu suscripción. El uso con clave de API está bloqueado.',
+  'dispatcher.setup.profileUnsupported':
+    'La CLI o el plan actual no ofrece el perfil de solo lectura aprobado. Usa una versión compatible y vuelve a consultar.',
+  'dispatcher.setup.retry': 'Comprueba que la CLI oficial funcione y vuelve a consultar.',
+  'dispatcher.setup.agySignIn':
+    'Inicia sesión en la CLI oficial de Antigravity y vuelve a consultar.',
+  'dispatcher.setup.check': 'Verificar suscripción y cuota',
+  'dispatcher.setup.confirmZero':
+    'El perfil está listo. Al enviar, confirma la misma cuenta y el saldo actual de cero en Google One.',
+  'dispatcher.setup.loadError': 'No se pudo consultar la configuración del proyecto.',
+  'dispatcher.setup.initializeGit': 'Crear base Git vacía',
+  'dispatcher.setup.git.missing':
+    'Esta carpeta no tiene un repositorio Git. Crea una base vacía para conversar sin archivos o abre un proyecto con archivos confirmados.',
+  'dispatcher.setup.git.unborn':
+    'Este repositorio aún no tiene un commit. Crea una base vacía para conversar sin archivos o haz tu primer commit.',
+  'dispatcher.setup.git.nested':
+    'Esta carpeta pertenece a otro repositorio. Abre su raíz para usar agentes.',
+  'dispatcher.setup.git.unavailable':
+    'Git o la carpeta no están disponibles. Verifica el acceso y la instalación de Git.',
   'dispatcher.availability.ok': 'Disponible',
   'dispatcher.availability.warn': 'Atención',
   'dispatcher.availability.confirm': 'Requiere confirmación',

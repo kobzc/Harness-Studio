@@ -4,15 +4,17 @@ import type {
   OperationalProposal,
   ProviderId,
 } from '@hs/protocol';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Zap } from 'lucide-react';
 import { type FormEvent, type KeyboardEvent, useState } from 'react';
 import { type MessageKey, useT } from '../../i18n';
 import { coreCall, coreErrorInfo } from '../../lib/core';
 import type { DispatcherMode } from '../../store/layout';
+import { useUiStore } from '../../store/ui';
 import { OperationalLaunch } from '../runs/OperationalRuns';
 import { openRunInDock, runKey } from '../runs/queries';
 import { runButton } from '../runs/RunDetails';
+import { DispatchSetup } from './DispatchSetup';
 import { ModeSwitch } from './ModeSwitch';
 import { ResumePicker } from './ResumePicker';
 import { TargetPicker } from './TargetPicker';
@@ -45,11 +47,6 @@ const PLACEHOLDER: Record<DispatcherMode, MessageKey> = {
   orchestrator: 'dispatcher.composer.placeholder.orchestrator',
 };
 
-/**
- * Composer with the mode switch. Zero-Cota is the only mode that sends (button and Ctrl+Enter).
- * Direct and Orchestrator need real sessions: their send is disabled and says why. Switching
- * mode or target never sends and the draft survives the switch.
- */
 export function Composer({
   projectId,
   mode,
@@ -69,6 +66,20 @@ export function Composer({
   const [provider, setProvider] = useState<ProviderId>('codex');
   const [target, setTarget] = useState<DispatchTarget | null>(null);
   const [resume, setResume] = useState<OperationalAttempt | null>(null);
+  const ready = useUiStore((state) => state.coreStatus.state === 'ready');
+  const setup = useQuery({
+    queryKey: ['dispatch', projectId, 'setup'],
+    queryFn: () => coreCall('dispatch.setup', { projectId }),
+    enabled: ready && mode !== 'zero',
+    staleTime: 15_000,
+  });
+  const setupState = setup.data;
+  const setupPending = setupState?.baseline && setupState.baseline !== 'ready';
+  const chooseProvider = (choice: ProviderId) => {
+    setResume(null);
+    onResume?.(null);
+    setProvider(choice);
+  };
 
   const selected = mode === 'direct' ? target : orchestrator?.target;
   const coordinator = mode === 'orchestrator' ? orchestrator?.coordinator : undefined;
@@ -118,7 +129,7 @@ export function Composer({
     prepare.isPending ||
     confirm.isPending ||
     (mode !== 'zero' && (followup?.status === 'running' || followup?.status === 'starting'));
-  const sends = mode === 'zero' || Boolean(selected?.effort);
+  const sends = mode === 'zero' || (Boolean(selected?.effort) && !setupPending);
   const canSend = sends && !pending && draft.trim().length > 0;
   const send = () => {
     if (mode === 'zero') {
@@ -171,6 +182,28 @@ export function Composer({
         </span>
       </div>
 
+      {mode !== 'zero' && setupState && (
+        <DispatchSetup
+          projectId={projectId}
+          setup={setupState}
+          onTarget={(profile) => {
+            chooseProvider(profile.provider);
+            setTarget(profile);
+            if (mode !== 'direct') onModeChange('direct');
+          }}
+        />
+      )}
+      {mode !== 'zero' && setup.isLoading && (
+        <p role="status" className="px-3 py-2 text-xs text-muted">
+          {t('dispatcher.preview.loading')}
+        </p>
+      )}
+      {mode !== 'zero' && setup.isError && (
+        <p role="alert" className="px-3 py-2 text-xs text-crit">
+          {t('dispatcher.setup.loadError')}
+        </p>
+      )}
+
       <form onSubmit={handleSubmit}>
         <textarea
           value={draft}
@@ -188,13 +221,10 @@ export function Composer({
               <TargetPicker
                 projectId={projectId}
                 provider={provider}
-                onProviderChange={(choice) => {
-                  setResume(null);
-                  onResume?.(null);
-                  setProvider(choice);
-                }}
+                onProviderChange={chooseProvider}
                 target={target}
                 onTargetChange={setTarget}
+                blockReason={prepared ? proposal.blockReason : undefined}
               />
               <ResumePicker
                 projectId={projectId}
@@ -239,7 +269,11 @@ export function Composer({
           className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-xs"
           aria-live="polite"
         >
-          <span>{t(`ops.admission.${proposal.authorization}`)}</span>
+          <span>
+            {proposal.blockReason
+              ? t(`dispatcher.preview.${proposal.blockReason}`)
+              : t(`ops.admission.${proposal.authorization}`)}
+          </span>
           {proposal.authorization === 'requires_confirmation' && (
             <button
               className={runButton}

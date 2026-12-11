@@ -36,7 +36,9 @@ afterEach(() => setCoreTransport(null));
 describe('Agent Dock: honest empty state', () => {
   it('with no panes shows only the v0.2 empty state (no fake session)', () => {
     setup();
-    expect(screen.getByText('As sessões dos agentes chegam na v0.2')).toBeInTheDocument();
+    expect(
+      screen.getByText('As sessões iniciadas no Dispatcher aparecem aqui.'),
+    ).toBeInTheDocument();
     expect(paneIds()).toEqual([]);
     expect(screen.queryByRole('separator')).toBeNull();
   });
@@ -48,7 +50,9 @@ describe('Agent Dock: honest empty state', () => {
     expect(
       within(pane(DISPATCHER_PANE_ID)).getByTestId('dispatcher-slot-dock'),
     ).toBeInTheDocument();
-    expect(screen.getByText('As sessões dos agentes chegam na v0.2')).toBeInTheDocument();
+    expect(
+      screen.getByText('As sessões iniciadas no Dispatcher aparecem aqui.'),
+    ).toBeInTheDocument();
   });
 
   it('the Dispatcher pane cannot be closed from its menu', async () => {

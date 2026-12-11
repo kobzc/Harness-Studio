@@ -13,6 +13,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   DEFAULT_POLICY_YAML,
+  type DispatchSetupProfile,
+  migrateRoutingPolicy,
   type RoutingPolicy,
   RoutingPolicyV2Schema,
   type ScriptRunResult,
@@ -24,6 +26,7 @@ import { runGit } from '../git/git.js';
 import { initializeCoreDatabase, RPC_DOMAIN_ERROR_CODE } from '../rpc/methods.js';
 import { type RpcServerHandle, startServer } from '../rpc/server.js';
 import { decideRoute } from './decision.js';
+import { addChatProfiles } from './dispatch-setup.js';
 import { RoutingService, RoutingServiceError } from './service.js';
 
 async function initTempGitRepo(rootDir: string): Promise<string> {
@@ -279,6 +282,54 @@ describe('packages/core/routing/service', () => {
     expect(service.history(project.id)).toEqual([]);
     expect(existsSync(join(hsDir, 'routing.v1.bak.yaml'))).toBe(false);
     expect(readFileSync(join(hsDir, 'routing.yaml'), 'utf8')).toBe(original);
+  });
+
+  it('imports a prior policy explicitly and adds a chat profile while preserving its budget and routes', async () => {
+    const rootPath = makeTempDir('hs-dispatch-import-');
+    const db = openDatabase(':memory:');
+    dbs.push(db);
+    const { repos } = initializeCoreDatabase(db);
+    const project = repos.projects.add({ rootPath });
+    const service = new RoutingService({ projectsRepo: repos.projects });
+    const saved = migrateRoutingPolicy(parseRoutingYaml(DEFAULT_POLICY_YAML));
+    saved.budget.quota_floor_pct = 27;
+    saved.roles.implementation.N1 = {
+      prefer: { provider: 'codex', target: { model: 'gpt-6.1-terra', effort: 'low' } },
+      alternatives: [],
+    };
+    const configRoot = join(rootPath, '.harness-studio');
+    mkdirSync(configRoot);
+    const file = join(configRoot, 'routing.yaml');
+    const original = JSON.stringify(saved);
+    writeFileSync(file, original);
+    expect(await service.setupState(project.id)).toEqual({ source: 'file', policyVersion: 0 });
+    expect(readFileSync(file, 'utf8')).toBe(original);
+    expect(service.history(project.id)).toEqual([]);
+    await expect(service.applyStudio(project.id, saved, 0)).rejects.toThrow();
+    expect(readFileSync(file, 'utf8')).toBe(original);
+    await service.importStudio(project.id);
+    const previous = service.readPolicy(project.id);
+    const profile: Pick<DispatchSetupProfile, 'target' | 'plan'> = {
+      target: {
+        provider: 'codex',
+        model: 'gpt-6-luna',
+        effort: 'low',
+        speed: 'standard',
+        serviceTier: 'standard',
+      },
+      plan: 'codex:team',
+    };
+    await service.applyStudio(project.id, addChatProfiles(previous, [profile], false), 1);
+    const current = service.readPolicy(project.id);
+    expect(current.budget).toEqual(previous.budget);
+    expect(current.roles.review).toEqual(previous.roles.review);
+    expect(current.roles.implementation.N1?.prefer).toEqual(
+      previous.roles.implementation.N1?.prefer,
+    );
+    expect(current.roles.implementation.N1?.alternatives).toEqual([
+      { provider: 'codex', target: { model: 'gpt-6-luna', effort: 'low', speed: 'standard' } },
+    ]);
+    expect(service.history(project.id)).toHaveLength(2);
   });
 
   it('restores both routing files when a v2 metadata transaction fails', async () => {
