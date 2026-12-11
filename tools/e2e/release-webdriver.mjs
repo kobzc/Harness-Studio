@@ -22,6 +22,7 @@ const supportedFlags = new Set([
   '--operations',
   '--intelligence',
   '--planned',
+  '--setup-upgrade',
   '--live-codex',
   '--live-claude',
   '--live-antigravity',
@@ -45,6 +46,8 @@ const continuedEvidence = continueFlag?.split('=')[1];
 const operationsEnabled = flags.includes('--operations');
 const intelligenceEnabled = flags.includes('--intelligence');
 const plannedEnabled = flags.includes('--planned');
+const setupUpgrade = flags.includes('--setup-upgrade');
+const upgradeFromApp = process.env.HARNESS_STUDIO_UPGRADE_FROM_EXECUTABLE;
 const nativePicker = flags.includes('--native') || flags.includes('--native-picker');
 const fixtureRunsEnabled = flags.includes('--fixture-runs');
 const nativeVerify =
@@ -59,11 +62,12 @@ if (
   liveProviders.length > 1 ||
   (livePilot && flags.length !== 1 + Number(!!quotaOverride) + Number(!!continueFlag)) ||
   (continueFlag && livePilot?.turns !== 2) ||
+  (setupUpgrade && (flags.length !== 1 || !upgradeFromApp)) ||
   (quotaOverride &&
     (!livePilot?.qaFloor || quotaOverride !== `--qa-${liveProvider}-floor=${pilotFloor}`))
 ) {
   throw Error(
-    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [offline flags] OR one of --live-codex [--qa-codex-floor=10], --live-claude [--qa-claude-floor=5], --live-antigravity. The live flags spend authorized turns. Antigravity requires a current human confirmation in the native dialog.',
+    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [offline flags] OR --setup-upgrade with HARNESS_STUDIO_UPGRADE_FROM_EXECUTABLE OR one of --live-codex [--qa-codex-floor=10], --live-claude [--qa-claude-floor=5], --live-antigravity. The live flags spend authorized turns. Antigravity requires a current human confirmation in the native dialog.',
   );
 }
 const app = resolve(appArg);
@@ -127,7 +131,8 @@ if (!continuedEvidence) {
 const pipe = `\\\\.\\pipe\\hs-release-webdriver-${randomUUID()}`;
 
 // Seed the isolated database before the supervised package starts.
-const { runCoreMain } = await import(pathToFileURL(join(dirname(app), 'core/main.mjs')).href);
+const seedApp = setupUpgrade ? resolve(upgradeFromApp) : app;
+const { runCoreMain } = await import(pathToFileURL(join(dirname(seedApp), 'core/main.mjs')).href);
 const seed = await runCoreMain({
   dataDir,
   tokenPath,
@@ -217,6 +222,13 @@ async function seedProjects() {
     ).run(session.id, at);
   }
   project = seed.projects.open((await seed.projects.add(fixture)).id);
+  if (setupUpgrade) {
+    seed.repos.tasks.create({
+      projectId: project.id,
+      title: 'Existing upgrade task',
+      baseSha: 'UNBORN',
+    });
+  }
 }
 try {
   if (continuedEvidence) {
@@ -310,7 +322,7 @@ const startShell = () =>
     windowsHide: true,
     env: {
       ...process.env,
-      HARNESS_STUDIO_DISABLE_PROVIDER_READS: livePilot ? '0' : '1',
+      HARNESS_STUDIO_DISABLE_PROVIDER_READS: livePilot || setupUpgrade ? '0' : '1',
       HARNESS_STUDIO_DATA_DIR: dataDir,
       HARNESS_STUDIO_PIPE: pipe,
       HARNESS_STUDIO_TOKEN_FILE: tokenPath,
@@ -711,6 +723,164 @@ async function runLivePilot() {
     'The packaged Direct composer streamed and persisted the approved pilot conversation',
   );
   return livePilotEvidence;
+}
+
+async function verifySetupUpgrade(webviewVersion) {
+  const scope = { projectId: project.id };
+  const setupFor = () => desktopRpc('dispatch.setup', scope);
+  const ready = await eventually('older registered project restored', async () => {
+    const state = await setupFor();
+    return state.baseline === 'missing' && state.source === 'none' ? state : false;
+  });
+  assert.equal(ready.policyVersion, 0);
+  const oldTask = (await desktopRpc('tasks.list', scope)).find(
+    (task) => task.title === 'Existing upgrade task',
+  );
+  assert.ok(oldTask);
+  assert.deepEqual(await desktopRpc('dispatch.options', scope), []);
+  assert.equal(
+    (await desktopRpc('projects.list', {})).find(({ id }) => id === project.id).allowedProviders
+      .length,
+    0,
+  );
+
+  await button('Harness Studio · abrir o Dispatcher');
+  await clickText('Direto', 'label');
+  const setupPanel = '[data-testid=dispatch-setup]';
+  await findElement(setupPanel);
+  await screenshot('upgrade-initial-blockers');
+  assert.deepEqual(await desktopRpc('routing.history', scope), []);
+  await assert.rejects(
+    desktopRpc('dispatch.setup.initializeGit', { ...scope, nativeApproved: true }),
+  );
+  await button('Criar base Git vazia');
+  handleNativeDialog('confirm-git-baseline', fixture);
+  await eventually(
+    'confirmed baseline is visible',
+    async () => (await setupFor()).baseline === 'ready',
+  );
+  const files = execFileSync('git', ['ls-tree', '-r', 'HEAD'], {
+    cwd: fixture,
+    env: gitEnv,
+    windowsHide: true,
+    encoding: 'utf8',
+  });
+  assert.equal(files, '');
+  assert.equal(await readFile(sample, 'utf8'), initialText);
+  checks.push(
+    'The prior registered project received an explicitly approved empty commit with its files untouched',
+  );
+
+  for (const name of ['Codex CLI', 'Claude Code', 'Antigravity']) {
+    const label = `Consultar ${name}`;
+    await clickText(label, `${setupPanel} button`);
+    await eventually(
+      `completed ${name} discovery`,
+      () =>
+        execute(
+          `
+      return [...document.querySelectorAll(arguments[0] + ' button')].some(button =>
+        button.textContent.trim() === arguments[1] && !button.disabled);
+    `,
+          setupPanel,
+          label,
+        ),
+      45_000,
+    );
+  }
+  const observed = await setupFor();
+  const eligible =
+    observed.profiles.find(
+      ({ target, canConfigure }) => target.provider === 'codex' && canConfigure,
+    ) ?? observed.profiles.find(({ canConfigure }) => canConfigure);
+  assert.ok(
+    eligible,
+    'An authenticated CLI with the approved profile must be available for this no-turn test',
+  );
+  const { target, plan } = eligible;
+  const chosen =
+    observed.profiles
+      .map(({ target }) => target.provider)
+      .sort(
+        (a, b) =>
+          ['codex', 'claude', 'antigravity'].indexOf(a) -
+          ['codex', 'claude', 'antigravity'].indexOf(b),
+      )
+      .indexOf(target.provider) + 1;
+  await click(`${setupPanel} li:nth-of-type(${chosen}) input[type=checkbox]`);
+  await button('Salvar perfis no projeto');
+  await eventually('guided policy saved', async () => (await setupFor()).policyVersion === 1);
+  assert.deepEqual(
+    (await desktopRpc('projects.list', {})).find(({ id }) => id === project.id).allowedProviders,
+    [target.provider],
+  );
+  assert.equal((await desktopRpc('routing.studio.get', scope)).policy.budget.quota_floor_pct, 15);
+  assert.equal(
+    (await desktopRpc('tasks.list', scope)).find(({ id }) => id === oldTask.id).title,
+    oldTask.title,
+  );
+  await button('Verificar assinatura e cota');
+  const reason = await eventually(
+    'native check displayed a result',
+    () =>
+      execute(`
+    return document.querySelector('[data-dispatch-check-reason]')?.dataset.dispatchCheckReason;
+  `),
+    45_000,
+  );
+  await screenshot('upgrade-profile-selected');
+  const input = await findElement('[data-dispatcher-mode=direct] textarea');
+  await command(`/element/${input}/value`, 'POST', {
+    text: 'Prepare the read-only setup verification.',
+  });
+  await button('Enviar ao provedor');
+  await eventually(
+    'prepared native confirmation or actionable blocker',
+    () =>
+      execute(`
+    const area = document.querySelector('[data-dispatcher-mode=direct]');
+    return area.textContent.includes('Pronto para revisão nativa.') ||
+      [...area.querySelectorAll('[aria-live=polite]')].some(node => !!node.textContent.trim());
+  `),
+    45_000,
+  );
+  assert.deepEqual(await desktopRpc('operations.list', scope), []);
+  checks.push(
+    'Official CLI discovery and the guided policy enabled the selected profile without launching a turn',
+  );
+
+  await clickText('Fechar', '[data-testid=window-controls] button');
+  await eventually('updated package closed', () => shell.exitCode !== null);
+  await command('', 'DELETE').catch(() => undefined);
+  session = undefined;
+  shell = startShell();
+  assert.equal(await attachWebview(), webviewVersion);
+  await eventually('project setup and allowed profile persisted', async () => {
+    const state = await setupFor();
+    return (
+      state.source === 'saved' &&
+      state.policyVersion === 1 &&
+      state.baseline === 'ready' &&
+      state.profiles.find(({ target: profile }) => profile.provider === target.provider)?.configured
+    );
+  });
+  assert.equal(
+    (await desktopRpc('tasks.list', scope)).find(({ id }) => id === oldTask.id).title,
+    oldTask.title,
+  );
+  assert.deepEqual(await desktopRpc('operations.list', scope), []);
+  checks.push('Restart preserved the old task, Git baseline, policy, and allowed provider');
+  const report = {
+    webviewVersion,
+    projectId: project.id,
+    profile: target,
+    plan,
+    reason,
+    checks,
+    evidence,
+  };
+  await writeFile(join(evidence, 'upgrade-report.json'), `${JSON.stringify(report, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(report)}\n`);
 }
 
 async function verifyDesktop(webviewVersion) {
@@ -2171,6 +2341,8 @@ try {
       `${JSON.stringify(report, null, 2)}\n`,
     );
     process.stdout.write(`${JSON.stringify(report)}\n`);
+  } else if (setupUpgrade) {
+    await verifySetupUpgrade(webviewVersion);
   } else {
     await verifyDesktop(webviewVersion);
   }

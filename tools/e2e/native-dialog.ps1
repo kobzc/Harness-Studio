@@ -5,7 +5,7 @@ param(
   [Parameter(Mandatory)]
   [string]$AppPath,
   [Parameter(Mandatory)]
-  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage', 'confirm-codex-pilot', 'confirm-claude-pilot', 'confirm-antigravity-pilot', 'confirm-claude-attestation', 'confirm-antigravity-attestation')]
+  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage', 'confirm-codex-pilot', 'confirm-claude-pilot', 'confirm-antigravity-pilot', 'confirm-claude-attestation', 'confirm-antigravity-attestation', 'confirm-git-baseline')]
   [string]$Action,
   [string]$FixtureRoot,
   [string]$ExpectedPath
@@ -104,6 +104,13 @@ if ($Action.StartsWith('confirm-')) {
     -not $dialogText.Contains($ExpectedPath) -or $dialogText -notmatch 'Arquivar os arquivos|Restaurar os arquivos'
   )) {
     throw 'The storage confirmation does not describe the isolated fixture'
+  }
+  if ($Action -eq 'confirm-git-baseline' -and (
+    -not $ExpectedPath -or -not $FixtureRoot -or
+    -not [string]::Equals((Split-Path -Parent $ExpectedPath), $FixtureRoot, [StringComparison]::OrdinalIgnoreCase) -or
+    -not $dialogText.Contains($ExpectedPath) -or $dialogText -notmatch 'Criar uma base Git vazia'
+  )) {
+    throw 'The Git confirmation does not describe the isolated workspace'
   }
   $pilots = @{
     'confirm-codex-pilot' = 'codex\s*\u00B7\s*gpt-6-luna\s*\u00B7\s*low'

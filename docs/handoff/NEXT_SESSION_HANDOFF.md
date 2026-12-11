@@ -2,6 +2,20 @@
 
 **Atualizado:** 2026-12-11, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Configuração inicial de projetos existentes
+
+O cadastro instalado do PORTFÓLIO foi consultado em modo somente leitura. O projeto tinha a lista de provedores vazia, nenhuma política salva ou arquivo de roteamento no projeto e nenhuma raiz Git. O Dispatcher agora oferece **Configurar harnesses neste projeto** no modo Direto. A consulta mostra a assinatura observada pela CLI e indica a combinação homologada. O usuário seleciona os perfis e salva a política ali. Uma política que já existe no disco pode ser importada. Acrescentar um perfil a uma política salva preserva as rotas anteriores, o orçamento e o piso de cota.
+
+Para uma pasta sem Git ou um repositório ainda sem commit, **Criar base Git vazia** solicita confirmação nativa. A ação cria um commit local com árvore vazia e preserva os arquivos e o índice. A partir dessa base, o usuário pode conversar sem fornecer arquivos. Os agentes veem arquivos do projeto depois que o usuário os inclui na base commitada.
+
+**Verificar assinatura e cota** consulta o alvo com a CLI oficial e apresenta o resultado no compositor. Atestados continuam ligados à conta e ao projeto. O Antigravity ainda exige confirmação atual de saldo zero e mesma conta no envio. O despacho mantém a confirmação nativa e revalida a cobertura, o perfil e a cota antes de transmitir o prompt.
+
+O código em `0755dbe` foi validado no payload do NSIS. O ensaio `--setup-upgrade` abriu um banco criado pelo core anterior, com pasta sem Git, projeto cadastrado e uma tarefa preexistente. A UI confirmou a base vazia, consultou as três CLIs e salvou o Codex Team com `gpt-6-luna`/`low`. O compositor chegou à revisão nativa e o reinício preservou o projeto, a tarefa e a política. O ensaio consultou as contas existentes e não enviou turnos. O relatório está em `%TEMP%\hs-release-webdriver-g0ETAN\upgrade-report.json`.
+
+Passaram 1.059 testes JS/TS, 93 Rust e 46 verificações de regressão WebDriver no pacote final, além do fluxo de atualização. O ensaio separado com fixtures recuperou o checkpoint `01M9K84B6A1VYCW2KZ977ZGYVC` e regenerou o relatório depois de reiniciar. O relatório da regressão está em `%TEMP%\hs-release-webdriver-Q12zBC\report.json`.
+
+O NSIS x64 tem SHA-256 `52a19c0b4d95d5229ebabc98b8aa7973eb223faa1956fbe2c00ca6c494b328ec`. A instalação do PO e o cadastro do PORTFÓLIO foram preservados.
+
 ## Ativação dos três harnesses
 
 O candidato habilita os três perfis de leitura aceitos pelo PO no Dispatcher Direto. Codex App Server `0.173.0` usa `gpt-6-luna`/`low`. Claude Code `2.1.334` usa `claude-sonnet-5-5`/`low` em `plan`. Antigravity CLI/ACP `1.5.29` usa `gemini-4-hydrogen`/`low` em `plan`. Esses perfis entram na classe N1 da política inicial. Projetos com políticas salvas mantêm o conteúdo existente.
