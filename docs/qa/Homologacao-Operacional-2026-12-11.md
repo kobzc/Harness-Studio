@@ -1,5 +1,7 @@
 # Preparação da homologação real em 11/12/2026
 
+Este registro descreve as capturas anteriores aos ensaios. O resultado da ativação e os perfis aceitos estão no [relatório do piloto dos três harnesses](Ativacao-Harnesses-2026-12-11.md).
+
 ## Resultado por provedor
 
 | Provedor | Evidência sem turno | Perfil para a próxima prova | Situação |

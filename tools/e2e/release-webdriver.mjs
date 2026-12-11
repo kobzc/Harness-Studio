@@ -6,6 +6,7 @@ import { createConnection, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { captureWorkspaceMatrix } from './workspace-matrix.mjs';
@@ -21,7 +22,26 @@ const supportedFlags = new Set([
   '--operations',
   '--intelligence',
   '--planned',
+  '--live-codex',
+  '--live-claude',
+  '--live-antigravity',
+  '--qa-codex-floor=10',
+  '--qa-claude-floor=5',
 ]);
+const pilots = {
+  codex: { model: 'gpt-6-luna', turns: 1, qaFloor: 10 },
+  claude: { model: 'claude-sonnet-5-5', turns: 2, qaFloor: 5, attestation: 'usage_credits_off' },
+  antigravity: { model: 'gemini-4-hydrogen', turns: 2, attestation: 'ai_credit_overages_never' },
+};
+const liveProviders = Object.keys(pilots).filter((id) => flags.includes(`--live-${id}`));
+const liveProvider = liveProviders[0];
+const livePilot = pilots[liveProvider];
+const quotaOverride = flags.find((flag) => flag.startsWith('--qa-'));
+const pilotFloor = quotaOverride ? livePilot?.qaFloor : 15;
+const continueFlag = flags.find((flag) =>
+  /^--continue-pilot=hs-release-webdriver-[a-z0-9]{6}$/i.test(flag),
+);
+const continuedEvidence = continueFlag?.split('=')[1];
 const operationsEnabled = flags.includes('--operations');
 const intelligenceEnabled = flags.includes('--intelligence');
 const plannedEnabled = flags.includes('--planned');
@@ -35,14 +55,21 @@ if (
   process.platform !== 'win32' ||
   !appArg ||
   !driverArg ||
-  flags.some((flag) => !supportedFlags.has(flag))
+  flags.some((flag) => flag !== continueFlag && !supportedFlags.has(flag)) ||
+  liveProviders.length > 1 ||
+  (livePilot && flags.length !== 1 + Number(!!quotaOverride) + Number(!!continueFlag)) ||
+  (continueFlag && livePilot?.turns !== 2) ||
+  (quotaOverride &&
+    (!livePilot?.qaFloor || quotaOverride !== `--qa-${liveProvider}-floor=${pilotFloor}`))
 ) {
   throw Error(
-    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [--native|--native-picker|--native-verify] [--matrix] [--radar] [--fixture-runs] [--operations] [--intelligence] [--planned]',
+    'Usage on Windows: node tools/e2e/release-webdriver.mjs <packaged app exe> <msedgedriver.exe> [offline flags] OR one of --live-codex [--qa-codex-floor=10], --live-claude [--qa-claude-floor=5], --live-antigravity. The live flags spend authorized turns. Antigravity requires a current human confirmation in the native dialog.',
   );
 }
 const app = resolve(appArg);
-const evidence = await mkdtemp(join(tmpdir(), 'hs-release-webdriver-'));
+const evidence = continuedEvidence
+  ? join(tmpdir(), continuedEvidence)
+  : await mkdtemp(join(tmpdir(), 'hs-release-webdriver-'));
 const dataDir = join(evidence, 'data');
 const tokenPath = join(dataDir, 'core.token');
 const fixture = join(evidence, 'Projeto Árvore sem Git');
@@ -52,27 +79,29 @@ const sample = join(fixture, 'amostra.ts');
 const gitSample = join(gitFixture, 'amostra.ts');
 const initialText = '// Harness Studio · ação\n';
 const gitText = '// raiz Git independente\n';
-await mkdir(fixture);
-await mkdir(gitFixture);
-await writeFile(sample, initialText);
-await writeFile(gitSample, gitText);
-if (fixtureRunsEnabled)
-  await writeFile(join(gitFixture, 'SPEC.md'), '- [x] AC-1 - Fixture execution\n');
-if (matrixEnabled) {
-  await writeFile(join(gitFixture, 'detalhe.ts'), '// Segunda aba da matriz QA-02\n');
-}
-if (nativeVerify) {
-  const verifyDir = join(gitFixture, '.harness-studio');
-  await mkdir(verifyDir);
-  await writeFile(
-    join(verifyDir, 'verify.yaml'),
-    `version: 1
+if (!continuedEvidence) {
+  await mkdir(fixture);
+  await mkdir(gitFixture);
+  await writeFile(sample, initialText);
+  await writeFile(gitSample, gitText);
+  if (fixtureRunsEnabled)
+    await writeFile(join(gitFixture, 'SPEC.md'), '- [x] AC-1 - Fixture execution\n');
+  if (matrixEnabled) {
+    await writeFile(join(gitFixture, 'detalhe.ts'), '// Segunda aba da matriz QA-02\n');
+  }
+  if (nativeVerify) {
+    const verifyDir = join(gitFixture, '.harness-studio');
+    await mkdir(verifyDir);
+    await writeFile(
+      join(verifyDir, 'verify.yaml'),
+      `version: 1
 steps:
   - id: local_fixture
     run: [${JSON.stringify(process.execPath)}, "-e", "console.log('HS_QA_VERIFY_LOCAL')"]
     timeout_s: 10
 `,
-  );
+    );
+  }
 }
 const gitEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))),
@@ -81,18 +110,20 @@ const gitEnv = {
 };
 const git = (...args) =>
   execFileSync('git', args, { cwd: gitFixture, env: gitEnv, windowsHide: true, stdio: 'ignore' });
-git('-c', 'init.templateDir=', 'init');
-git('add', '--', '.');
-git(
-  '-c',
-  'user.name=Harness Studio QA',
-  '-c',
-  'user.email=qa@example.invalid',
-  'commit',
-  '--no-gpg-sign',
-  '-m',
-  'E2E fixture',
-);
+if (!continuedEvidence) {
+  git('-c', 'init.templateDir=', 'init');
+  git('add', '--', '.');
+  git(
+    '-c',
+    'user.name=Harness Studio QA',
+    '-c',
+    'user.email=qa@example.invalid',
+    'commit',
+    '--no-gpg-sign',
+    '-m',
+    'E2E fixture',
+  );
+}
 const pipe = `\\\\.\\pipe\\hs-release-webdriver-${randomUUID()}`;
 
 // Seed the isolated database before the supervised package starts.
@@ -113,7 +144,7 @@ const storageFixture = `HS_QA_STORAGE_${randomUUID()}.ndjson`;
 const storageId = '01KEX0TT000000000000000001';
 const storageBytes = '{"t":0,"dir":"out","line":"local retention fixture"}\n';
 const storageFixturePath = join(dataDir, 'raw', storageFixture);
-try {
+async function seedProjects() {
   seed.repos.settings.set('locale', 'pt-BR');
   if (radarEnabled) {
     const now = Date.now();
@@ -168,8 +199,8 @@ try {
     await mkdir(dirname(storageFixturePath), { recursive: true });
     await writeFile(storageFixturePath, storageBytes, { flag: 'wx' });
     db.prepare(`INSERT INTO storage_artifacts
-      (id,rel_path,class,project_id,sha256,original_bytes,state,created_at)
-      VALUES (?,?,'raw_ndjson_stream',?,?,?,'active',?)`).run(
+    (id,rel_path,class,project_id,sha256,original_bytes,state,created_at)
+    VALUES (?,?,'raw_ndjson_stream',?,?,?,'active',?)`).run(
       storageId,
       `raw/${storageFixture}`,
       gitProject.id,
@@ -186,6 +217,14 @@ try {
     ).run(session.id, at);
   }
   project = seed.projects.open((await seed.projects.add(fixture)).id);
+}
+try {
+  if (continuedEvidence) {
+    gitProject = seed.repos.projects.list().find((entry) => entry.rootPath === gitFixture);
+    assert.ok(gitProject, 'The prior QA project must exist at the original temporary path');
+  } else {
+    await seedProjects();
+  }
 } finally {
   await seed.close();
 }
@@ -200,8 +239,8 @@ async function reserveLocalPort() {
   return port;
 }
 
-async function eventually(label, check) {
-  const deadline = Date.now() + 15_000;
+async function eventually(label, check, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
   let lastError;
   while (Date.now() < deadline) {
     try {
@@ -271,7 +310,7 @@ const startShell = () =>
     windowsHide: true,
     env: {
       ...process.env,
-      HARNESS_STUDIO_DISABLE_PROVIDER_READS: '1',
+      HARNESS_STUDIO_DISABLE_PROVIDER_READS: livePilot ? '0' : '1',
       HARNESS_STUDIO_DATA_DIR: dataDir,
       HARNESS_STUDIO_PIPE: pipe,
       HARNESS_STUDIO_TOKEN_FILE: tokenPath,
@@ -459,8 +498,222 @@ async function screenshot(name) {
   );
 }
 
-try {
-  const webviewVersion = await attachWebview();
+const desktopRpc = (method, params) =>
+  execute(
+    'return window.__TAURI_INTERNALS__.invoke("core_call", { method: arguments[0], params: arguments[1] });',
+    method,
+    params,
+  );
+const selectValue = async (selector, value) => {
+  await eventually(`select option ${value}`, () =>
+    execute(
+      `
+      const element = document.querySelector(arguments[0]);
+      if (!element || !Array.from(element.options).some(option => option.value === arguments[1])) return false;
+      element.value = arguments[1];
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    `,
+      selector,
+      value,
+    ),
+  );
+};
+
+async function runLivePilot() {
+  const liveScope = { projectId: gitProject.id };
+  const trackedStatus = () =>
+    execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {
+      cwd: gitFixture,
+      env: gitEnv,
+      windowsHide: true,
+      encoding: 'utf8',
+    });
+  const baseline = trackedStatus();
+  if (continuedEvidence) {
+    const saved = await desktopRpc('routing.studio.get', liveScope);
+    assert.equal(saved.policy.budget.quota_floor_pct, pilotFloor);
+  } else if (quotaOverride) {
+    const { policyVersion, policy } = await desktopRpc('routing.studio.get', liveScope);
+    assert.equal(policyVersion, 0);
+    assert.equal(policy.budget.quota_floor_pct, 15);
+    const applied = await desktopRpc('routing.studio.apply', {
+      ...liveScope,
+      baseVersion: policyVersion,
+      policy: { ...policy, budget: { ...policy.budget, quota_floor_pct: pilotFloor } },
+    });
+    assert.equal(applied.policyVersion, 1);
+  }
+  await button('Routing');
+  if (!quotaOverride && !continuedEvidence) await button('Aplicar (0 tokens)');
+  await eventually('the QA routing policy is active', () =>
+    execute(
+      'return document.querySelector("[data-testid=routing-version-badge]")?.textContent === "v1";',
+    ),
+  );
+  if (livePilot.attestation) {
+    const observed = await desktopRpc('providers.discover', { provider: liveProvider });
+    assert.equal(observed.auth, 'subscription');
+    await execute(
+      `const params = arguments[0];
+          window.__hsPilotAttestation = "pending";
+          void window.__TAURI_INTERNALS__.invoke("core_call", {
+            method: "attestations.set", params,
+          }).then(() => { window.__hsPilotAttestation = "ok"; },
+            () => { window.__hsPilotAttestation = "failed"; });`,
+      { provider: liveProvider, name: livePilot.attestation, value: true },
+    );
+    handleNativeDialog(`confirm-${liveProvider}-attestation`, gitFixture);
+    await eventually('native billing attestation', () =>
+      execute('return window.__hsPilotAttestation === "ok";'),
+    );
+  }
+  await button('Harness Studio · abrir o Dispatcher');
+  await clickText('Direto', 'label');
+  const direct = '[data-dispatcher-mode="direct"]';
+  await clickText(
+    { codex: 'Codex CLI', claude: 'Claude Code', antigravity: 'Antigravity' }[liveProvider],
+    `${direct} [role=radiogroup] label`,
+  );
+  await selectValue(`${direct} label:nth-of-type(1) > select`, livePilot.model);
+  const options = await desktopRpc('dispatch.options', liveScope);
+  const target = options.find(
+    ({ target }) =>
+      target.provider === liveProvider &&
+      target.model === livePilot.model &&
+      target.effort === 'low',
+  )?.target;
+  assert.ok(target);
+  await selectValue(`${direct} label:nth-of-type(2) select`, JSON.stringify(target));
+  const prefix = `HS_${liveProvider.toUpperCase()}_PILOT`;
+  const history = continuedEvidence ? await desktopRpc('operations.list', liveScope) : [];
+  if (continuedEvidence) assert.equal(history.length, 1);
+  const [previous] = history;
+  if (previous) {
+    assert.equal(previous.status, 'done');
+    assert.equal(previous.provider, liveProvider);
+    assert.equal(previous.effectiveModel, livePilot.model);
+    assert.ok(previous.prompt?.includes(prefix));
+    await selectValue(`${direct} select[aria-label^="Nova sessão"]`, previous.id);
+  }
+  const marker = previous
+    ? previous.result?.match(/PILOT-[a-f0-9]{8}/)?.[0]
+    : `PILOT-${randomUUID().slice(0, 8)}`;
+  assert.ok(marker);
+
+  const sendTurn = async (prompt, previous) => {
+    const field = await findElement(`${direct} textarea`);
+    await command(`/element/${field}/clear`, 'POST', {});
+    await command(`/element/${field}/value`, 'POST', { text: prompt });
+    assert.equal(
+      await execute('return document.querySelector(arguments[0]).value;', `${direct} textarea`),
+      prompt,
+    );
+    await button('Enviar ao provedor');
+    await clickText('Revisar e confirmar turno', `${direct} button`);
+    handleNativeDialog(`confirm-${liveProvider}-pilot`, gitFixture);
+    if (liveProvider === 'antigravity') {
+      process.stderr.write(
+        'Waiting for current same-account and Google One zero balance confirmation in Harness Studio.\n',
+      );
+    }
+    const run = await eventually(
+      'real gated pilot turn',
+      async () => {
+        const runs = await desktopRpc('operations.list', liveScope);
+        return runs.find((item) => item.prompt === prompt && item.id !== previous?.id) ?? false;
+      },
+      liveProvider === 'antigravity' ? 180_000 : 30_000,
+    );
+    process.stderr.write(`Pilot approved for ${liveProvider}: ${run.id}\n`);
+    const runScope = { ...liveScope, runId: run.id };
+    const finished = await eventually(
+      'pilot response and durable session',
+      async () => {
+        const attempt = await desktopRpc('operations.get', runScope);
+        if (
+          ['failed', 'interrupted', 'waiting_quota', 'reconciliation_required'].includes(
+            attempt.status,
+          )
+        )
+          throw Error(`Pilot turn stopped: ${attempt.status}/${attempt.error}`);
+        return attempt.status === 'done' && attempt.result?.includes(marker) ? attempt : false;
+      },
+      120_000,
+    );
+    const { events } = await desktopRpc('runs.events', { ...runScope, limit: 100 });
+    assert.ok(events.some((event) => event.type === 'operation.message'));
+    assert.ok(
+      events.some(
+        (event) =>
+          event.type === 'operation.started' && event.payload.nativeResume === Boolean(previous),
+      ),
+    );
+    await eventually('the pilot response is displayed', () =>
+      execute(
+        'return [...document.querySelectorAll("article p:not(.font-medium)")].some(el => el.textContent.includes(arguments[0]));',
+        marker,
+      ),
+    );
+    assert.equal(trackedStatus(), baseline);
+    return finished;
+  };
+  const first =
+    previous ??
+    (await sendTurn(
+      `${prefix}. Remember this marker: ${marker}. Reply with just the marker, without using tools.`,
+    ));
+  const last =
+    livePilot.turns === 2
+      ? await sendTurn(
+          `${prefix}. Reply only with the marker I asked you to remember in my first message. Do not use tools.`,
+          first,
+        )
+      : first;
+  if (livePilot.turns === 2) {
+    assert.equal(last.previousRunId, first.id);
+    assert.equal(last.conversationId, first.conversationId);
+    const db = new DatabaseSync(join(dataDir, 'harness.db'), { readOnly: true });
+    try {
+      const count = db
+        .prepare(`SELECT count(*) AS turns, count(DISTINCT native_session_ref) AS sessions
+        FROM runs WHERE id IN (?, ?) AND native_session_ref IS NOT NULL`)
+        .get(first.id, last.id);
+      assert.equal(count.turns, 2);
+      assert.equal(count.sessions, 1);
+    } finally {
+      db.close();
+    }
+  }
+  const sessions = await desktopRpc('sessions.list', liveScope);
+  assert.ok(
+    sessions.some(
+      (entry) =>
+        entry.id === last.sessionId &&
+        entry.provider === liveProvider &&
+        entry.effectiveModel === livePilot.model,
+    ),
+  );
+  const livePilotEvidence = {
+    provider: liveProvider,
+    projectId: gitProject.id,
+    runIds: [...new Set([first.id, last.id])],
+    conversationId: last.conversationId,
+    sessionIds: [...new Set([first.sessionId, last.sessionId])],
+    effectiveModel: last.effectiveModel,
+    quotaFloor: pilotFloor,
+  };
+  await writeFile(
+    join(evidence, 'live-pilot.json'),
+    `${JSON.stringify(livePilotEvidence, null, 2)}\n`,
+  );
+  checks.push(
+    'The packaged Direct composer streamed and persisted the approved pilot conversation',
+  );
+  return livePilotEvidence;
+}
+
+async function verifyDesktop(webviewVersion) {
   await eventually('three global circles', () =>
     execute('return document.querySelectorAll("header [data-testid^=quota-orb-]").length === 3'),
   );
@@ -913,7 +1166,7 @@ try {
   await button('Simular (0 tokens)');
   await eventually('Routing preview result', () =>
     execute(
-      'return [...document.querySelectorAll("[aria-live=polite]")].some(el => el.textContent.includes("gpt-6.1-terra"))',
+      'return [...document.querySelectorAll("[aria-live=polite]")].some(el => el.textContent.includes("gpt-6-luna"))',
     ),
   );
   checks.push('Applied and simulated a schema v2 routing policy from the packaged shell');
@@ -922,14 +1175,20 @@ try {
     `const projectId = arguments[0];
     const call = (method, params) => window.__TAURI_INTERNALS__.invoke("core_call", { method, params });
     return call("dispatch.options", { projectId }).then(options => {
-      const option = options.find(item => item.target.model === "gpt-6.1-terra");
+      const option = options.find(item => item.target.model === "gpt-6-luna");
       return option && call("dispatch.preview", { projectId, taskClass: "N1", target: { ...option.target, serviceTier: "standard" } });
     });`,
     project.id,
   );
   assert.equal(localPreview?.accepted, false);
-  assert.equal(localPreview?.reason, 'coverage_unverified');
-  assert.equal(localPreview?.target.target.model, 'gpt-6.1-terra');
+  if (livePilot) {
+    assert.ok(
+      ['coverage_unverified', 'quota_exhausted', 'quota_floor'].includes(localPreview?.reason),
+    );
+  } else {
+    assert.equal(localPreview?.reason, 'coverage_unverified');
+  }
+  assert.equal(localPreview?.target.target.model, 'gpt-6-luna');
   checks.push(
     'Packaged dispatch options and preview refused the exact target without authenticated coverage',
   );
@@ -1003,27 +1262,7 @@ try {
 
   let fixtureFlow = null;
   let manualTurnEvidence = null;
-  const desktopRpc = (method, params) =>
-    execute(
-      'return window.__TAURI_INTERNALS__.invoke("core_call", { method: arguments[0], params: arguments[1] });',
-      method,
-      params,
-    );
-  const selectValue = async (selector, value) => {
-    await eventually(`select option ${value}`, () =>
-      execute(
-        `
-      const element = document.querySelector(arguments[0]);
-      if (!element || !Array.from(element.options).some(option => option.value === arguments[1])) return false;
-      element.value = arguments[1];
-      element.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;
-    `,
-        selector,
-        value,
-      ),
-    );
-  };
+  let livePilotEvidence = null;
   if (fixtureRunsEnabled) {
     await button('Routing');
     await button('Aplicar (0 tokens)');
@@ -1640,7 +1879,7 @@ try {
     assert.ok(task);
     const opts = await desktopRpc('dispatch.options', taskRunParams);
     const codexTarget = opts.find(
-      (item) => item.target.provider === 'codex' && item.target.model === 'gpt-6.1-terra',
+      (item) => item.target.provider === 'codex' && item.target.model === 'gpt-6-luna',
     )?.target;
     if (fixtureRunsEnabled) {
       assert.ok(codexTarget);
@@ -1678,6 +1917,8 @@ try {
       'The desktop displayed unavailable provider readings, prepared a blocked turn, and rejected forged native approval',
     );
   }
+
+  if (livePilot) livePilotEvidence = await runLivePilot();
 
   await button('Maximizar');
   await eventually('native window is maximized', () =>
@@ -1901,6 +2142,7 @@ try {
     },
     csp,
     nativeDialogs: { picker: nativePicker, verify: nativeVerify },
+    livePilotEvidence,
     matrix,
     syntheticQuota: radarEnabled,
     fixtureFlow,
@@ -1908,10 +2150,30 @@ try {
     operationsEnabled,
     intelligenceEnabled,
     plannedEnabled,
-    providerReadsDisabled: true,
+    providerReadsDisabled: !livePilot,
   };
   await writeFile(join(evidence, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(report)}\n`);
+}
+
+try {
+  const webviewVersion = await attachWebview();
+  if (continuedEvidence) {
+    await eventually('isolated QA project is active', () =>
+      withCoreRpc(
+        async (rpc) => (await rpc('settings.get', { key: 'active_project_id' })) === gitProject.id,
+      ),
+    );
+    const pilot = await runLivePilot();
+    const report = { pilot, webviewVersion, evidence, checks };
+    await writeFile(
+      join(evidence, 'continuation-report.json'),
+      `${JSON.stringify(report, null, 2)}\n`,
+    );
+    process.stdout.write(`${JSON.stringify(report)}\n`);
+  } else {
+    await verifyDesktop(webviewVersion);
+  }
 } catch (error) {
   process.stderr.write(`Failed after ${checks.length} checks. Isolated evidence: ${evidence}\n`);
   if (session) {

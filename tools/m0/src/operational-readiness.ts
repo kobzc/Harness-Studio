@@ -228,6 +228,7 @@ async function inspectCodex(cwd: string, executeX2: boolean) {
     return {
       ...evidence,
       status: response.status,
+      failureCode: response.failureCode,
       veto,
       cleanWorkspace,
       exactResponse,

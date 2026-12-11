@@ -2,6 +2,14 @@
 
 **Atualizado:** 2026-12-11, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Ativação dos três harnesses
+
+O candidato habilita os três perfis de leitura aceitos pelo PO no Dispatcher Direto. Codex App Server `0.173.0` usa `gpt-6-luna`/`low`. Claude Code `2.1.334` usa `claude-sonnet-5-5`/`low` em `plan`. Antigravity CLI/ACP `1.5.29` usa `gemini-4-hydrogen`/`low` em `plan`. Esses perfis entram na classe N1 da política inicial. Projetos com políticas salvas mantêm o conteúdo existente.
+
+O Antigravity exige atestado de cobrança e confirmação nativa atual de conta e zero créditos no Google One a cada turno. O Claude exige o atestado de uso extra desligado. O core confere versão, perfil, cobertura e cota antes de cada envio. Os pisos excepcionais de 5% (Claude) e 10% (Codex) foram autorizados e usados só no QA descartável. [Perfis, evidências e instruções](../qa/Ativacao-Harnesses-2026-12-11.md)
+
+O código em `a9a41ff` passou 1.056 testes JS/TS, 93 Rust e 46 verificações WebDriver no NSIS final. Os três perfis concluíram turnos reais pelo compositor. Claude e Antigravity retomaram as conversas no desktop após encerrar e reabrir o candidato. O envio real Codex durou um turno no desktop, com retomada coberta pelo teste de contrato. O NSIS x64 tem SHA-256 `3626aafd143ba602cb085010ab33933b95429ac3d89790406ea6a7e0818e2db0`. A instalação existente foi preservada. O próximo marco é o aceite do fluxo Direto pelo PO nos seus projetos e a matriz de instalação, atualização e desinstalação em Windows descartável.
+
 ## Preparação da homologação real
 
 X1 passou no Codex App Server `0.173.0` com o par estável e plano Team. A sessão efêmera confirmou `gpt-6-luna` com esforço `low`, tier padrão, sandbox somente leitura e rede desligada. X2 está preparado em pasta temporária com revalidação na mesma conexão e exige autorização do PO para um turno. A versão, o modelo e o esforço ficam bloqueados no produto até o aceite independente.

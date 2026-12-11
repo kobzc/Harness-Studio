@@ -7,7 +7,8 @@
     "typecheck": "tsc --noEmit",
     "make-sandbox": "node --import ./src/ts-register.mjs ./src/make-sandbox.ts",
     "codex-probe": "node --import ./src/ts-register.mjs ./src/codex-probe.ts",
-    "operational-readiness": "node --import ./src/ts-register.mjs ./src/operational-readiness.ts"
+    "operational-readiness": "node --import ./src/ts-register.mjs ./src/operational-readiness.ts",
+    "qualify-read-only": "node --import ./src/ts-register.mjs ./src/qualify-read-only.ts"
   },
   "dependencies": {
     "@hs/core": "workspace:*",

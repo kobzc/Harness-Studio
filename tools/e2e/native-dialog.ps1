@@ -5,7 +5,7 @@ param(
   [Parameter(Mandatory)]
   [string]$AppPath,
   [Parameter(Mandatory)]
-  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage')]
+  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage', 'confirm-codex-pilot', 'confirm-claude-pilot', 'confirm-antigravity-pilot', 'confirm-claude-attestation', 'confirm-antigravity-attestation')]
   [string]$Action,
   [string]$FixtureRoot,
   [string]$ExpectedPath
@@ -78,7 +78,7 @@ if ($dialog.Current.ProcessId -ne $AppPid -or $dialog.Current.ClassName -ne '#32
 
 $target = $handle
 $wParam = [IntPtr]::Zero
-if ($Action -in @('confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage')) {
+if ($Action.StartsWith('confirm-')) {
   $fixtureText = $dialog.FindAll($scope::Descendants,
     $condition::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))
   $dialogText = @($fixtureText | ForEach-Object { $_.Current.Name }) -join "`n"
@@ -104,6 +104,29 @@ if ($Action -in @('confirm-verify', 'confirm-review', 'confirm-terminal', 'confi
     -not $dialogText.Contains($ExpectedPath) -or $dialogText -notmatch 'Arquivar os arquivos|Restaurar os arquivos'
   )) {
     throw 'The storage confirmation does not describe the isolated fixture'
+  }
+  $pilots = @{
+    'confirm-codex-pilot' = 'codex\s*\u00B7\s*gpt-6-luna\s*\u00B7\s*low'
+    'confirm-claude-pilot' = 'claude\s*\u00B7\s*claude-sonnet-5-5\s*\u00B7\s*low'
+    'confirm-antigravity-pilot' = 'antigravity\s*\u00B7\s*gemini-4-hydrogen\s*\u00B7\s*low'
+  }
+  $attestations = @{
+    'confirm-claude-attestation' = 'uso extra est.*desativado.*Claude Code'
+    'confirm-antigravity-attestation' = 'AI Credit Overages est.*em Never.*Antigravity'
+  }
+  if ($pilots.ContainsKey($Action) -or $attestations.ContainsKey($Action)) {
+    if (-not $ExpectedPath -or -not $FixtureRoot -or
+      -not [string]::Equals((Split-Path -Parent $ExpectedPath), $FixtureRoot, [StringComparison]::OrdinalIgnoreCase) -or
+      -not $dialogText.Contains($ExpectedPath)) {
+      throw 'The dialogue is outside the authorized isolated project'
+    }
+    if ($pilots.ContainsKey($Action) -and ($dialogText -notmatch $pilots[$Action] -or
+      $dialogText -notmatch 'read-only' -or $dialogText -notmatch 'HS_(CODEX|CLAUDE|ANTIGRAVITY)_PILOT')) {
+      throw 'The operation does not match the authorized pilot profile'
+    }
+    if ($attestations.ContainsKey($Action) -and $dialogText -notmatch $attestations[$Action]) {
+      throw 'The dialogue does not match the authorized billing statement'
+    }
   }
   # rfd uses TaskDialogIndirect. Simulate its standard OK button on this fixture dialog.
   $message = 0x0400 + 102 # TDM_CLICK_BUTTON
