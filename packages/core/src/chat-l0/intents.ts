@@ -90,6 +90,15 @@ export const DEFAULT_QUICK_CHIPS: readonly QuickChipDefinition[] = Object.freeze
       es: '¿Qué errores ocurrieron?',
     },
   },
+  {
+    intent: 'storage_status',
+    label: { 'pt-BR': 'Armazenamento', en: 'Storage', es: 'Almacenamiento' },
+    prompt: {
+      'pt-BR': 'Como está o armazenamento local?',
+      en: 'How much local storage is in use?',
+      es: '¿Cuánto almacenamiento local se usa?',
+    },
+  },
 ]);
 
 /**
@@ -117,6 +126,11 @@ type ClassifiableIntent = Exclude<ChatIntent, 'unknown'>;
 const INTENT_PATTERNS: Readonly<
   Record<ClassifiableIntent, Readonly<Record<ChatLanguage, readonly RegExp[]>>>
 > = {
+  storage_status: {
+    'pt-BR': [/\barmazenamento\b/, /\bespaco em disco\b/, /\buso de memoria\b/],
+    en: [/\bstorage\b/, /\bdisk space\b/, /\bmemory usage\b/],
+    es: [/\balmacenamiento\b/, /\bespacio en disco\b/, /\buso de memoria\b/],
+  },
   quota: {
     'pt-BR': [
       /\bquanto\s+tenho(\s+disponivel)?\b/,
@@ -196,6 +210,7 @@ const INTENT_PATTERNS: Readonly<
 
 /** Evaluation order; the first intent with a matching synonym wins. */
 const INTENT_PRIORITY: readonly ClassifiableIntent[] = [
+  'storage_status',
   'quota',
   'errors',
   'validated',

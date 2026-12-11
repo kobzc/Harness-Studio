@@ -11,15 +11,19 @@ import { getSchemaVersion } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repos/index.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import { ProjectsService } from '../projects/service.js';
+import { ProviderRegistry } from '../providers/registry.js';
 import { redact } from '../raw/redact.js';
 import { RoutingService } from '../routing/service.js';
-import { OperationalService } from '../runs/operational.js';
+import { existingOperationalAdapters, OperationalService } from '../runs/operational.js';
 import { OperationalStore } from '../runs/operational-store.js';
 import { FixtureRunService } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner } from '../scripts-registry/runner.js';
 import { InteractiveSessions } from '../sessions/interactive.js';
+import { registerStorageScripts } from '../storage/scripts.js';
+import { StorageService } from '../storage/service.js';
 import { TasksService } from '../tasks/service.js';
+import { recordRawQuotaPayload } from '../telemetry/quota/reader.js';
 import type { QuotaScheduler } from '../telemetry/quota/scheduler.js';
 import {
   acquireCoreOwnership,
@@ -226,6 +230,22 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   ): void => {
     broadcastRaw(method, params);
   };
+  const quotaScheduler = options.quotaScheduler;
+  const providerRegistry = quotaScheduler?.registry ?? new ProviderRegistry();
+  for (const adapter of Object.values(existingOperationalAdapters))
+    providerRegistry.installExisting(adapter);
+  const storage =
+    schemaVersion >= 12 && !options.registry
+      ? new StorageService(repos, paths.dataDir, (signal) => {
+          if (signal.code === 'enospc' || signal.code === 'recording_required')
+            operations?.stopForStorage();
+          broadcast('storage.pressure', signal);
+        })
+      : undefined;
+  if (storage)
+    quotaScheduler?.attachRawRecorder((params) =>
+      recordRawQuotaPayload(params, storage.recording('raw_ndjson_stream')),
+    );
 
   const routing = new RoutingService({
     projectsRepo: repos.projects,
@@ -239,6 +259,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   const scriptRegistry =
     options.scriptRegistry ??
     createDefaultScriptRegistry({ repos, rawDir: paths.rawDir, routingService: routing });
+  if (storage && !options.scriptRegistry) registerStorageScripts(scriptRegistry, storage);
   const scriptRunner =
     options.scriptRunner ??
     new ScriptRunner({
@@ -246,9 +267,10 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       scriptsRepo: repos.scripts,
       repos,
       rawDir: paths.rawDir,
+      recording: (projectId, taskId) =>
+        storage?.recording('verification_and_script_logs', { projectId, taskId }) ?? {},
     });
 
-  const quotaScheduler = options.quotaScheduler;
   const runs = options.registry
     ? undefined
     : new FixtureRunService(
@@ -263,12 +285,13 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
         new OperationalStore(db, repos),
         paths.dataDir,
         (event) => broadcast('run.event', event),
-        undefined,
+        providerRegistry.existingAdapters(),
         async (projectId, taskId, cwd) => {
           const id = 'git.diff-summary';
           const entry = scriptRegistry.get(id);
           if (
             !entry?.effects.readOnly ||
+            entry.effects.mutatesLocalState ||
             !entry.policy.includes('n0') ||
             entry.executor.kind !== 'handler'
           )
@@ -280,6 +303,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
             output: redact(JSON.stringify(result.output ?? null)).slice(0, 16000),
           };
         },
+        storage ? () => storage.pressure.assertWritable() : undefined,
       );
   const registry =
     options.registry ??
@@ -299,6 +323,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       broadcast,
       onQuotaRefresh: quotaScheduler ? (provider) => quotaScheduler.refresh(provider) : undefined,
       onPerfMark: options.onPerfMark,
+      providerRegistry,
+      storage,
     });
 
   const coreVersion = options.coreVersion ?? CORE_VERSION;
@@ -457,6 +483,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       return;
     }
 
+    const finishStorageWork =
+      method === 'verify.run' || method === 'scripts.run' ? storage?.beginWork() : undefined;
     try {
       const result = await definition.handler(validatedParams.data, {
         client: session.clientName ?? 'unknown',
@@ -466,6 +494,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
         sendSuccessResponse(session.socket, responseId, result);
       }
     } catch (err) {
+      storage?.pressure.failure(err);
       if (isNotification) {
         reportError(err);
         return;
@@ -476,6 +505,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       }
       const message = err instanceof Error ? err.message : String(err);
       sendErrorResponse(session.socket, responseId, RPC_ERROR_CODES.INTERNAL_ERROR, message);
+    } finally {
+      finishStorageWork?.();
     }
   }
 
@@ -564,6 +595,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     }
     runs?.recover();
     operations?.store.recover();
+    await storage?.recover();
     if (options.supervision) {
       await options.supervision.publish(paths.tokenPath);
       for (const session of clients) session.socket.destroy();
@@ -591,6 +623,20 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   }
 
   let closed = false;
+  let sweep: Promise<void> | undefined;
+  const retentionTimer = storage
+    ? setInterval(() => {
+        if (sweep) return;
+        sweep = storage
+          .audit()
+          .then(() => storage.autoArchive())
+          .catch((err) => storage.pressure.failure(err))
+          .finally(() => {
+            sweep = undefined;
+          });
+      }, 60 * 60_000)
+    : undefined;
+  retentionTimer?.unref();
 
   const unsubscribeQuota = options.quotaScheduler?.onUpdated((payload) => {
     broadcastRaw('quota.updated', payload);
@@ -631,6 +677,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       closed = true;
       runs?.close();
       operations?.close();
+      clearInterval(retentionTimer);
+      await sweep;
       unsubscribeQuota?.();
       if (options.ownsQuotaScheduler) {
         quotaScheduler?.stop();

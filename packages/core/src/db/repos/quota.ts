@@ -1,8 +1,8 @@
 import {
   type PlanId,
   PlanIdSchema,
-  type ProviderId,
-  ProviderIdSchema,
+  type ProviderSlug,
+  ProviderSlugSchema,
   type QuotaSnapshotValue,
   type QuotaState,
   QuotaStateSchema,
@@ -22,7 +22,7 @@ import {
 
 export interface QuotaSnapshotRow {
   id: string;
-  providerId: ProviderId;
+  providerId: ProviderSlug;
   plan: PlanId;
   bucket: string;
   window: string;
@@ -38,7 +38,7 @@ export interface QuotaSnapshotRow {
 
 export interface InsertQuotaSnapshotInput {
   id?: string;
-  providerId: ProviderId;
+  providerId: ProviderSlug;
   plan: PlanId;
   bucket: string;
   window: string;
@@ -55,7 +55,7 @@ export interface InsertQuotaSnapshotInput {
 function mapSnapshotRow(row: DbRow): QuotaSnapshotRow {
   return {
     id: asString(row.id, 'id'),
-    providerId: ProviderIdSchema.parse(asString(row.provider, 'provider')),
+    providerId: ProviderSlugSchema.parse(asString(row.provider, 'provider')),
     plan: PlanIdSchema.parse(asString(row.plan, 'plan')),
     bucket: asString(row.bucket, 'bucket'),
     window: asString(row.quota_window, 'quota_window'),
@@ -89,7 +89,7 @@ export class QuotaRepo {
 
   insertSnapshot(input: InsertQuotaSnapshotInput): QuotaSnapshotRow {
     const id = input.id ?? ulid();
-    const providerId = ProviderIdSchema.parse(input.providerId);
+    const providerId = ProviderSlugSchema.parse(input.providerId);
     const plan = PlanIdSchema.parse(input.plan);
     const state = QuotaStateSchema.parse(input.state);
     if (input.bucket.trim().length === 0) {
@@ -162,8 +162,8 @@ export class QuotaRepo {
     };
   }
 
-  listLatest(provider?: ProviderId): QuotaSnapshotRow[] {
-    const filterProvider = provider !== undefined ? ProviderIdSchema.parse(provider) : null;
+  listLatest(provider?: ProviderSlug): QuotaSnapshotRow[] {
+    const filterProvider = provider !== undefined ? ProviderSlugSchema.parse(provider) : null;
     const sql =
       filterProvider !== null
         ? `SELECT id, provider, plan, bucket, quota_window, state,
@@ -197,8 +197,8 @@ export class QuotaRepo {
     return rows.map(mapSnapshotRow);
   }
 
-  lastValid(provider: ProviderId, bucket: string, window: string): QuotaSnapshotRow | null {
-    const parsedProvider = ProviderIdSchema.parse(provider);
+  lastValid(provider: ProviderSlug, bucket: string, window: string): QuotaSnapshotRow | null {
+    const parsedProvider = ProviderSlugSchema.parse(provider);
     const row = this.handle.db
       .prepare(
         `SELECT id, provider, plan, bucket, quota_window, state,
@@ -213,7 +213,7 @@ export class QuotaRepo {
     return row ? mapSnapshotRow(row) : null;
   }
 
-  listLatestWindows(provider?: ProviderId, now = Date.now()): QuotaWindow[] {
+  listLatestWindows(provider?: ProviderSlug, now = Date.now()): QuotaWindow[] {
     const latestRows = this.listLatest(provider);
 
     return latestRows.map((row) => {

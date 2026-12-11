@@ -5,13 +5,13 @@ import { useQuotaOrbMode } from '../../indicators/useQuotaOrbMode';
 import { persistSetting } from '../../lib/settings';
 import { type QuotaOrbMode, useUiStore } from '../../store/ui';
 import type { ThemeMode, ThemeName } from '../../theme/theme';
-import { ContextResources } from '../runs/ContextResources';
 import { CatalogSettings } from '../runs/NextControls';
 import { ProviderConnections } from '../runs/ProviderConnections';
 import { AttestationsSection } from './AttestationsSection';
 import { BillingGuard } from './BillingSection';
 import { GeminiDockFields } from './GeminiDockSection';
 import { Choice, Section } from './parts';
+import { StorageMemoryView } from './StorageMemoryView';
 import { ThemeCatalog } from './ThemeCatalog';
 import { useSettingsFailure } from './useSettingsFailure';
 
@@ -176,9 +176,7 @@ export function SettingsView() {
 
       <ProviderConnections />
       <CatalogSettings key={`catalog:${activeProjectId ?? 'global'}`} projectId={activeProjectId} />
-      {activeProjectId && (
-        <ContextResources key={activeProjectId} projectId={activeProjectId} inventory />
-      )}
+      <StorageMemoryView key={activeProjectId ?? 'global'} projectId={activeProjectId} />
 
       <Section id="billing" title={t('settings.section.billing')}>
         <BillingGuard />

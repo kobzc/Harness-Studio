@@ -31,9 +31,9 @@ import {
   PriceVersionSchema,
   PromptLabSchema,
   PromptPreflightSchema,
-  type ProviderId,
   ProviderIdSchema,
   ProviderProbeSchema,
+  ProviderSlugSchema,
   QuotaConsentSchema,
   type QuotaWindow,
   RecommendationSchema,
@@ -94,6 +94,7 @@ import {
   ProjectServiceError,
   type ProjectsService,
 } from '../projects/service.js';
+import { ProviderRegistry } from '../providers/registry.js';
 import { redact } from '../raw/redact.js';
 import { buildProjectReport, ReportBuildError } from '../report/build.js';
 import { decideRoute, listDispatchOptions } from '../routing/decision.js';
@@ -109,6 +110,8 @@ import type { InteractiveSessions } from '../sessions/interactive.js';
 import { ManualTurns } from '../sessions/manual-turns.js';
 import { activeCacheProfiles, calibrateProjectCache } from '../sessions/warm-cache.js';
 import { getProjectSpecStatus } from '../spec/status.js';
+import { registerStorageMethods } from '../storage/rpc.js';
+import type { StorageService } from '../storage/service.js';
 import { TasksService, TasksServiceError } from '../tasks/service.js';
 import { createCoreVerifyDeps } from '../verify/adapter.js';
 
@@ -170,6 +173,8 @@ export class RpcMethodRegistry {
 
 export interface CoreMethodDeps {
   supervised?: boolean;
+  storage?: StorageService;
+  providerRegistry?: ProviderRegistry;
   repos: Repositories;
   projects: ProjectsService;
   tasks?: TasksService;
@@ -182,7 +187,7 @@ export interface CoreMethodDeps {
   rawDir?: string;
   logsDir?: string;
   broadcast?: <N extends RpcNotificationName>(method: N, params: RpcNotifications[N]) => void;
-  onQuotaRefresh?: (provider?: ProviderId) => Promise<QuotaWindow[]> | QuotaWindow[];
+  onQuotaRefresh?: (provider?: string) => Promise<QuotaWindow[]> | QuotaWindow[];
   onPerfMark?: (mark: { name: 'first-useful-data'; ms: number }) => void;
 }
 
@@ -225,7 +230,7 @@ const ProjectsRecentParamsSchema = z
 
 const QuotaListParamsSchema = z
   .object({
-    provider: ProviderIdSchema.optional(),
+    provider: ProviderSlugSchema.optional(),
   })
   .default({});
 
@@ -408,6 +413,7 @@ export function initializeCoreDatabase(handle: DatabaseHandle): {
 
 /** Registers the baseline v0.1 JSON-RPC methods into a fresh extensible registry. */
 export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistry {
+  const providerRegistry = deps.providerRegistry ?? new ProviderRegistry();
   const manualTurns = new ManualTurns(deps.repos);
   const registry = new RpcMethodRegistry();
 
@@ -630,8 +636,13 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
   // Insights and Warm Chats contracts (ADR-0023, ADR-0021): read-only and local.
   registry.register('insights.summary', {
     paramsSchema: EmptyParamsSchema,
-    handler: () => buildSummary(deps.repos),
+    handler: () => buildSummary(deps.repos, providerRegistry),
   });
+  registry.register('providers.registry', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => providerRegistry.list(),
+  });
+  if (deps.storage) registerStorageMethods(registry, deps.storage);
   registry.register('insights.spendByDay', {
     paramsSchema: EmptyParamsSchema,
     handler: () => buildSpendByDay(),
@@ -1031,13 +1042,21 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     paramsSchema: ScriptsRunParamsSchema,
     handler: async (rawParams) => {
       const { id, args } = rawParams as z.infer<typeof ScriptsRunParamsSchema>;
-      if (!scriptRegistry.has(id)) {
+      const script = scriptRegistry.get(id);
+      if (!script) {
         throw new RpcError(RPC_DOMAIN_ERROR_CODE, `Script not found: ${id}`, {
           code: 'SCRIPT_NOT_FOUND',
         });
       }
+      if (script.effects.mutatesLocalState) {
+        throw new RpcError(
+          RPC_ERROR_CODES.UNAUTHORIZED,
+          'Use the supervised storage confirmation.',
+        );
+      }
       const target = await authorizeScriptRunTarget(args);
       try {
+        deps.storage?.pressure.assertWritable();
         return await scriptRunner.run(id, target.sanitizedArgs, {
           cwd: target.cwd,
           projectId: target.projectId,
@@ -1189,7 +1208,16 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           taskId && sameFilesystemPath(project.rootPath, targetWorktree)
             ? deps.repos.fixtureRuns.list(projectId, 1, taskId)
             : [];
-        const verifyDeps = createCoreVerifyDeps(deps.rawDir);
+        deps.storage?.pressure.assertWritable();
+        const verifyDeps = createCoreVerifyDeps(
+          deps.rawDir,
+          deps.storage?.recording('verification_and_script_logs', {
+            projectId,
+            taskId,
+            sessionId: operation?.sessionId ?? manual?.sessionId,
+            review: true,
+          }),
+        );
         const runCommand = verifyDeps.runCommand;
         let manualChecked = false;
         if (manual && runCommand) {
@@ -2281,6 +2309,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         const checkActive = () => requireRuntimeProject(project.id, ctx);
         checkActive();
         try {
+          deps.storage?.pressure.assertWritable();
           return await runs.start(project, request, checkActive, () => {
             const context = dispatchContext(project.id);
             const task = deps.repos.tasks.getById(request.taskId);
@@ -2493,6 +2522,9 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           text,
           repos: deps.repos,
           locale,
+          auditStorage: deps.storage
+            ? () => deps.storage?.audit() as ReturnType<StorageService['audit']>
+            : undefined,
         });
       } catch (err) {
         if (err instanceof ChatLayer0Error || err instanceof ProjectConfigError) {

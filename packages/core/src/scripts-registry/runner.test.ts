@@ -921,8 +921,20 @@ console.log(JSON.stringify({
       'report.build',
       'routing.apply',
       'spec.status',
+      'storage.archive-execute',
+      'storage.audit',
+      'storage.prune-rebuildable',
+      'storage.restore',
       'verify.bundle',
     ]);
+
+    const denied = await rpcRequest(socket, queue, waiters, {
+      jsonrpc: '2.0',
+      id: 40,
+      method: 'scripts.run',
+      params: { id: 'storage.archive-execute', args: { projectId: projectA.id } },
+    });
+    expect(denied.error).toMatchObject({ message: 'Use the supervised storage confirmation.' });
 
     // Authorized run by registered projectId
     const runByProjectResp = await rpcRequest(socket, queue, waiters, {

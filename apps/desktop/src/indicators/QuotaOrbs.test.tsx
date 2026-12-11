@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ProviderId, QuotaWindow } from '@hs/protocol';
+import { OFFICIAL_PROVIDER_MANIFESTS, type ProviderId, type QuotaWindow } from '@hs/protocol';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -60,6 +60,44 @@ describe('QuotaOrbs', () => {
     useUiStore.getState().reset();
     useLayoutStore.getState().reset();
     useQuotaFaultStore.getState().clear();
+  });
+
+  it('keeps the three official circles and opens extra validated quota with the keyboard', async () => {
+    const user = userEvent.setup();
+    setup([quotaWindow({ providerId: 'test-provider', plan: 'unknown', bucket: 'fixture' })]);
+    renderWithQuery(
+      <QuotaOrbs
+        providers={[
+          ...OFFICIAL_PROVIDER_MANIFESTS,
+          {
+            id: 'test-provider',
+            label: 'Fixture provider',
+            maturity: 'validated',
+            quota: true,
+            runtime: 'fixture',
+            execution: 'unregistered',
+          },
+          {
+            id: 'grok',
+            label: 'Grok',
+            maturity: 'research',
+            quota: false,
+            runtime: null,
+            execution: 'unregistered',
+          },
+        ]}
+      />,
+    );
+    expect(screen.getAllByTestId(/^quota-orb-(codex|antigravity|claude)$/)).toHaveLength(3);
+    const extra = screen.getByText('+1');
+    act(() => extra.focus());
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('Fixture provider')).toBeVisible();
+    expect(await screen.findByText(/30%/)).toBeVisible();
+    expect(screen.queryByText('Grok')).toBeNull();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByText('Fixture provider')).toBeNull();
+    expect(extra).toHaveFocus();
   });
 
   it.each([

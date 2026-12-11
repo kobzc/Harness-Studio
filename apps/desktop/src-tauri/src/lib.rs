@@ -7,6 +7,8 @@ mod ipc_endpoint;
 #[cfg(windows)]
 pub use ipc_endpoint::bridge as run_cli_transport;
 pub mod job_object;
+#[cfg(windows)]
+mod memory;
 pub mod pipe_client;
 mod terminal;
 

@@ -6,7 +6,7 @@ import { listUntrackedFiles, treeStateHash } from '../git/tree-hash.js';
 import { killTree } from '../proc/kill-tree.js';
 import { type ResolvedCommand, resolveCommand } from '../proc/resolve-command.js';
 import { spawnSafe } from '../proc/run.js';
-import { NdjsonRecorder } from '../raw/ndjson-recorder.js';
+import { NdjsonRecorder, type NdjsonRecorderOptions } from '../raw/ndjson-recorder.js';
 import { redact } from '../raw/redact.js';
 
 function sanitizeFilenameToken(value: string): string {
@@ -33,7 +33,10 @@ async function resolveCoreCommand(
  * primitives (`resolveCommand`, `spawnSafe`, `killTree`, `getHeadSha`, `treeStateHash`,
  * `listUntrackedFiles`, `NdjsonRecorder`, and `redact`).
  */
-export function createCoreVerifyDeps(rawDir?: string): VerifyBundleDeps {
+export function createCoreVerifyDeps(
+  rawDir?: string,
+  recording?: NdjsonRecorderOptions,
+): VerifyBundleDeps {
   const logDir = rawDir ? join(rawDir, 'verify') : join(tmpdir(), 'harness-studio-verify');
 
   return {
@@ -72,7 +75,7 @@ export function createCoreVerifyDeps(rawDir?: string): VerifyBundleDeps {
         logDir,
         `${sanitizeFilenameToken(runId)}-${sanitizeFilenameToken(stepId)}.ndjson`,
       );
-      const recorder = new NdjsonRecorder(filePath);
+      const recorder = new NdjsonRecorder(filePath, recording);
       try {
         for (const line of stdout.split(/\r?\n/)) {
           if (line.length > 0) {

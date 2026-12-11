@@ -1,6 +1,5 @@
 import {
   type PlanId,
-  type ProviderId,
   type QuotaSnapshotValue,
   type QuotaState,
   type QuotaWindow,
@@ -248,8 +247,8 @@ function formatLastValidLabel(
 /**
  * Formats a `QuotaWindow` strictly respecting the 3-state invariant:
  * - `observed`: formatted used percentage, tone (`ok` / `warn` / `crit`), progressPct, reset countdown.
- * - `unavailable`: explicit `Indisponível` / `Unavailable`, reason + `lastValid` + age, `progressPct: null` (NEVER `0%`).
- * - `not_applicable`: explicit `Não aplicável` / `Not applicable`, `progressPct: null` (NEVER `0%`).
+ * - `unavailable`: explicit `IndisponÃ­vel` / `Unavailable`, reason + `lastValid` + age, `progressPct: null` (NEVER `0%`).
+ * - `not_applicable`: explicit `NÃ£o aplicÃ¡vel` / `Not applicable`, `progressPct: null` (NEVER `0%`).
  */
 export function formatQuota(window: QuotaWindow, options: FormatQuotaOptions = {}): FormattedQuota {
   const locale: Locale = options.locale ?? 'pt-BR';
@@ -323,7 +322,7 @@ export function formatQuota(window: QuotaWindow, options: FormatQuotaOptions = {
 }
 
 /** Descriptive provider name (no vendor trademark logos). */
-export function formatProviderName(providerId: ProviderId): string {
+export function formatProviderName(providerId: string): string {
   switch (providerId) {
     case 'codex':
       return 'Codex CLI';
@@ -331,6 +330,8 @@ export function formatProviderName(providerId: ProviderId): string {
       return 'Antigravity';
     case 'claude':
       return 'Claude Code';
+    default:
+      return providerId;
   }
 }
 
@@ -346,7 +347,7 @@ export function formatWindowLabel(window: string, locale: Locale = 'pt-BR'): str
 }
 
 export function formatBucketLabel(
-  providerId: ProviderId,
+  providerId: string,
   bucket: string,
   locale: Locale = 'pt-BR',
 ): string {

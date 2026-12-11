@@ -71,6 +71,8 @@ export function useCoreBootstrap(): boolean {
       } else if (notification.method === 'policy.updated') {
         void qc.invalidateQueries({ queryKey: ['routing'] });
         void qc.invalidateQueries({ queryKey: ['dispatch', notification.params.projectId] });
+      } else if (notification.method === 'storage.pressure') {
+        qc.setQueryData(['storage', 'pressure'], notification.params);
       } else if (notification.method === 'run.event' && notification.params.projectId) {
         const { projectId } = notification.params;
         void qc.invalidateQueries({ queryKey: ['fixture-runs', projectId] });

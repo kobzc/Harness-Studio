@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { type PlanId, PlanIdSchema, type ProviderId, ProviderIdSchema } from './ids.js';
+import { type PlanId, PlanIdSchema, type ProviderSlug, ProviderSlugSchema } from './ids.js';
 
 export const QUOTA_STATES = ['observed', 'unavailable', 'not_applicable'] as const;
 export type QuotaState = (typeof QUOTA_STATES)[number];
@@ -20,7 +20,7 @@ export const QuotaSnapshotValueSchema: z.ZodType<QuotaSnapshotValue> = z.object(
 });
 
 export interface QuotaWindow extends QuotaSnapshotValue {
-  providerId: ProviderId;
+  providerId: ProviderSlug;
   plan: PlanId;
   bucket: string;
   window: string;
@@ -57,7 +57,7 @@ export function quotaAtTime(window: QuotaWindow, now: number): QuotaWindow {
 
 export const QuotaWindowSchema: z.ZodType<QuotaWindow> = z
   .object({
-    providerId: ProviderIdSchema,
+    providerId: ProviderSlugSchema,
     plan: PlanIdSchema,
     bucket: z.string().min(1),
     window: z.string().min(1),

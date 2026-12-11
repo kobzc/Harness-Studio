@@ -59,6 +59,25 @@ pub async fn core_call(
         }
         Access::ConfirmProviderLogin => confirm_provider_login(&state, &window, &params).await,
         Access::ConfirmTool => confirm_tool(&state, &window, params).await,
+        Access::ConfirmStorage => confirm_storage(&state, &window, &method, params).await,
+        Access::PerfSnapshot => {
+            let mut result = call_core(&state, &method, params).await?;
+            #[cfg(windows)]
+            {
+                let core_pid = result
+                    .get("corePid")
+                    .and_then(Value::as_u64)
+                    .and_then(|id| u32::try_from(id).ok());
+                if let Ok(memory) =
+                    tokio::task::spawn_blocking(move || crate::memory::measure(core_pid)).await
+                {
+                    if let (Some(dst), Some(src)) = (result.as_object_mut(), memory.as_object()) {
+                        dst.extend(src.clone());
+                    }
+                }
+            }
+            Ok(result)
+        }
         Access::ConfirmRewind => {
             confirm_rewind(&state, &window, params, method == "workspace.recoverFiles").await
         }
@@ -85,6 +104,93 @@ pub async fn core_call(
             Ok(result)
         }
     }
+}
+
+async fn confirm_storage(
+    state: &AppState,
+    window: &WebviewWindow,
+    method: &str,
+    mut params: Value,
+) -> Result<Value, CoreCallError> {
+    let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+    let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
+    let language = locale.as_str().unwrap_or("pt-BR");
+    let expiry = params["action"].as_str() == Some("expire");
+    let (prompt, detail) = if method == "storage.retention.execute" {
+        let preview = call_core(state, "storage.archive.describe", params.clone()).await?;
+        let action = params["action"].as_str().ok_or_else(denied)?;
+        let prompt = match (language, action) {
+            ("en", "archive") => "Archive the selected files? An archive on this disk does not replace a backup.",
+            ("es", "archive") => "¿Archivar los archivos seleccionados? El archivo local no sustituye una copia de seguridad.",
+            (_, "archive") => "Arquivar os arquivos selecionados? O arquivo no mesmo disco não substitui backup.",
+            ("en", "restore") => "Restore the selected archives?",
+            ("es", "restore") => "¿Restaurar los archivos seleccionados?",
+            (_, "restore") => "Restaurar os arquivos selecionados?",
+            ("en", "prune") => "Delete the selected rebuildable cache or index files?",
+            ("es", "prune") => "¿Eliminar los archivos reconstruibles de caché o índice seleccionados?",
+            (_, "prune") => "Limpar os arquivos reconstruíveis de cache ou índice selecionados?",
+            ("en", "expire") => "Permanently delete the archived contents? Their evidence pointers will be kept.",
+            ("es", "expire") => "¿Eliminar permanentemente el contenido archivado? Se conservarán las referencias.",
+            (_, "expire") => "Remover permanentemente o conteúdo arquivado? As referências de evidência serão preservadas.",
+            _ => return Err(denied()),
+        };
+        let detail = preview
+            .as_array()
+            .ok_or_else(denied)?
+            .iter()
+            .map(|item| {
+                let name = item["name"].as_str().unwrap_or("");
+                let id = item["id"].as_str().unwrap_or("");
+                format!(
+                    "{} ({id})",
+                    name.chars()
+                        .filter(|ch| !ch.is_control())
+                        .take(140)
+                        .collect::<String>()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        (prompt, detail)
+    } else if params["mode"].as_str() == Some("full") {
+        let preview = call_core(state, "storage.sqlite.maintenancePreview", json!({})).await?;
+        if !preview["blockers"]
+            .as_array()
+            .is_some_and(|items| items.is_empty())
+        {
+            return Err(denied());
+        }
+        (
+            match language {
+                "en" => "Run full maintenance on the local database?",
+                "es" => "¿Realizar el mantenimiento completo de la base de datos local?",
+                _ => "Executar a manutenção completa do banco de dados local?",
+            },
+            String::new(),
+        )
+    } else {
+        params["nativeApproved"] = json!(true);
+        return call_core(state, method, params).await;
+    };
+    let rounds = if expiry { 2 } else { 1 };
+    for round in 1..=rounds {
+        let (send, receive) = oneshot::channel();
+        window
+            .dialog()
+            .message(format!("{prompt}\n\n{round}/{rounds}\n{detail}"))
+            .title("Harness Studio")
+            .parent(window)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancel)
+            .show(move |accepted| {
+                let _ = send.send(accepted);
+            });
+        if !receive.await.unwrap_or(false) {
+            return Err(denied());
+        }
+    }
+    params["nativeApproved"] = json!(true);
+    call_core(state, method, params).await
 }
 
 async fn confirm_rewind(

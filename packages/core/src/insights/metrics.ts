@@ -10,7 +10,6 @@ import {
   type MetricState,
   type PerfSnapshot,
   PROVIDER_IDS,
-  type ProviderId,
   ProviderIdSchema,
   type QuotaAvailability,
   type QuotaWindow,
@@ -19,6 +18,7 @@ import {
 import type { Repositories } from '../db/repos/index.js';
 import { computeApiEquivalentUsd } from '../pricing/compute.js';
 import { pricingRates } from '../pricing/sync.js';
+import type { ProviderRegistry } from '../providers/registry.js';
 
 /**
  * Insights read model (ADR-0023). Every metric either has a real local source or is
@@ -75,9 +75,14 @@ function quotaAvailability(windows: readonly QuotaWindow[]): MetricState<QuotaAv
   };
 }
 
-export function buildSummary(repos: Repositories): InsightsSummary {
-  const quota = {} as Record<ProviderId, MetricState<QuotaAvailability>>;
-  for (const provider of PROVIDER_IDS) {
+export function buildSummary(repos: Repositories, registry?: ProviderRegistry): InsightsSummary {
+  const quota = {} as InsightsSummary['quota'];
+  const providers =
+    registry
+      ?.list()
+      .filter((p) => p.quota && p.maturity !== 'research')
+      .map(({ id }) => id) ?? PROVIDER_IDS;
+  for (const provider of providers) {
     quota[provider] = quotaAvailability(repos.quota.listLatestWindows(provider));
   }
   return {
@@ -200,6 +205,7 @@ export function buildPerfSnapshot(
 ): PerfSnapshot {
   return {
     rssBytes: process.memoryUsage().rss,
+    corePid: process.pid,
     uptimeSec: process.uptime(),
     firstUsefulDataMarked: firstUsefulDataMs !== null,
     firstUsefulDataMs,

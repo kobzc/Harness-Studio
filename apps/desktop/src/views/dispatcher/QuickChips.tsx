@@ -12,6 +12,7 @@ export const QUICK_CHIP_INTENTS: readonly ChipIntent[] = [
   'pending',
   'last_task',
   'errors',
+  'storage_status',
 ];
 
 function chipKey(intent: ChipIntent, part: 'label' | 'prompt'): MessageKey {

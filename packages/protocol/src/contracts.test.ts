@@ -65,6 +65,7 @@ test('RpcMethods and notifications expose v0.1 JSON-RPC 2.0 contracts', () => {
   expect(RPC_NOTIFICATION_NAMES).toEqual([
     'projects.removed',
     'quota.updated',
+    'storage.pressure',
     'verify.progress',
     'policy.updated',
     'run.event',
@@ -74,6 +75,7 @@ test('RpcMethods and notifications expose v0.1 JSON-RPC 2.0 contracts', () => {
   expectTypeOf<RpcNotificationName>().toEqualTypeOf<
     | 'projects.removed'
     | 'quota.updated'
+    | 'storage.pressure'
     | 'verify.progress'
     | 'policy.updated'
     | 'run.event'

@@ -1,13 +1,14 @@
 import {
   type PlanId,
-  PROVIDER_IDS,
-  type ProviderId,
+  type ProviderSlug,
   type QuotaSnapshotValue,
   type QuotaWindow,
+  QuotaWindowSchema,
   type RpcNotifications,
 } from '@hs/protocol';
 import type { QuotaRepo } from '../../db/repos/quota.js';
 import type { JsonlPeerLike } from '../../proc/jsonl-peer.js';
+import { ProviderRegistry } from '../../providers/registry.js';
 import { parseClaudeRateLimitEvent } from './claude.js';
 import { parseCodexRateLimitsNotification } from './codex.js';
 import { applyLastValidToWindows, type LastValidLookup } from './normalize.js';
@@ -18,13 +19,14 @@ export type QuotaUpdatedListener = (payload: QuotaUpdatedPayload) => void;
 
 export interface QuotaSchedulerOptions {
   quotaRepo: QuotaRepo;
-  readers: Partial<Record<ProviderId, QuotaReader>>;
-  planByProvider?: Partial<Record<ProviderId, PlanId>>;
+  readers: Partial<Record<ProviderSlug, QuotaReader>>;
+  registry?: ProviderRegistry;
+  planByProvider?: Partial<Record<ProviderSlug, PlanId>>;
   rawDir?: string;
   recordRawPayload?: RawQuotaPayloadRecorder;
   pollIntervalMs?: number;
   onUpdated?: QuotaUpdatedListener;
-  onError?: (providerId: ProviderId, error: Error) => void;
+  onError?: (providerId: ProviderSlug, error: Error) => void;
   now?: () => Date;
 }
 
@@ -43,12 +45,13 @@ const DEFAULT_POLL_INTERVAL_MS = 60_000;
  */
 export class QuotaScheduler {
   private readonly quotaRepo: QuotaRepo;
-  private readonly readers: Partial<Record<ProviderId, QuotaReader>>;
-  private readonly planByProvider: Partial<Record<ProviderId, PlanId>>;
+  readonly registry: ProviderRegistry;
+  private readonly readers: ReadonlyMap<ProviderSlug, QuotaReader>;
+  private readonly planByProvider: Partial<Record<ProviderSlug, PlanId>>;
   private readonly rawDir?: string;
-  private readonly recordRawPayload?: RawQuotaPayloadRecorder;
+  private recordRawPayload?: RawQuotaPayloadRecorder;
   private readonly pollIntervalMs: number;
-  private readonly onError?: (providerId: ProviderId, error: Error) => void;
+  private readonly onError?: (providerId: ProviderSlug, error: Error) => void;
   private readonly now: () => Date;
   private readonly listeners = new Set<QuotaUpdatedListener>();
   private readonly unsubscribers: Array<() => void> = [];
@@ -57,7 +60,8 @@ export class QuotaScheduler {
 
   constructor(options: QuotaSchedulerOptions) {
     this.quotaRepo = options.quotaRepo;
-    this.readers = options.readers;
+    this.registry = options.registry ?? new ProviderRegistry(options.readers);
+    this.readers = new Map(this.registry.readers());
     this.planByProvider = { ...options.planByProvider };
     this.rawDir = options.rawDir;
     this.recordRawPayload = options.recordRawPayload;
@@ -77,19 +81,24 @@ export class QuotaScheduler {
     };
   }
 
-  list(provider?: ProviderId): QuotaWindow[] {
+  attachRawRecorder(record: RawQuotaPayloadRecorder) {
+    this.recordRawPayload ??= record;
+  }
+
+  list(provider?: ProviderSlug): QuotaWindow[] {
     return this.quotaRepo.listLatestWindows(provider, this.now().getTime());
   }
 
-  async refresh(provider?: ProviderId, options: QuotaRefreshOptions = {}): Promise<QuotaWindow[]> {
-    const targets: ProviderId[] = provider
-      ? [provider]
-      : PROVIDER_IDS.filter((id) => this.readers[id] !== undefined);
+  async refresh(
+    provider?: ProviderSlug,
+    options: QuotaRefreshOptions = {},
+  ): Promise<QuotaWindow[]> {
+    const targets: ProviderSlug[] = provider ? [provider] : [...this.readers.keys()];
 
     const allUpdated: QuotaWindow[] = [];
 
     for (const providerId of targets) {
-      const reader = this.readers[providerId];
+      const reader = this.readers.get(providerId);
       if (!reader) {
         continue;
       }
@@ -104,6 +113,14 @@ export class QuotaScheduler {
           lookupLastValid: this.lookupLastValidFromRepo,
         });
 
+        if (
+          result.providerId !== providerId ||
+          result.windows.some(
+            (window) =>
+              window.providerId !== providerId || !QuotaWindowSchema.safeParse(window).success,
+          )
+        )
+          throw new Error('Quota reader returned an invalid provider or window.');
         if (providerId === 'codex' || result.plan !== 'unknown') {
           this.planByProvider[providerId] = result.plan;
         }
@@ -200,7 +217,7 @@ export class QuotaScheduler {
   }
 
   private readonly lookupLastValidFromRepo: LastValidLookup = (
-    providerId: ProviderId,
+    providerId: ProviderSlug,
     bucket: string,
     window: string,
   ): QuotaSnapshotValue | null => {
@@ -217,7 +234,7 @@ export class QuotaScheduler {
   };
 
   private persistAndEmit(
-    providerId: ProviderId,
+    providerId: ProviderSlug,
     windows: readonly QuotaWindow[],
     fromCache: boolean,
   ): QuotaWindow[] {

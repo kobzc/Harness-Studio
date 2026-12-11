@@ -5,7 +5,7 @@ param(
   [Parameter(Mandatory)]
   [string]$AppPath,
   [Parameter(Mandatory)]
-  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal')]
+  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage')]
   [string]$Action,
   [string]$FixtureRoot,
   [string]$ExpectedPath
@@ -78,7 +78,7 @@ if ($dialog.Current.ProcessId -ne $AppPid -or $dialog.Current.ClassName -ne '#32
 
 $target = $handle
 $wParam = [IntPtr]::Zero
-if ($Action -in @('confirm-verify', 'confirm-review', 'confirm-terminal')) {
+if ($Action -in @('confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage')) {
   $fixtureText = $dialog.FindAll($scope::Descendants,
     $condition::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))
   $dialogText = @($fixtureText | ForEach-Object { $_.Current.Name }) -join "`n"
@@ -98,6 +98,12 @@ if ($Action -in @('confirm-verify', 'confirm-review', 'confirm-terminal')) {
     -not $dialogText.Contains($ExpectedPath) -or $dialogText -notmatch 'terminal manual'
   )) {
     throw 'The terminal confirmation does not describe the isolated fixture'
+  }
+  if ($Action -eq 'confirm-storage' -and (
+    $ExpectedPath -notmatch '^HS_QA_STORAGE_[a-f0-9-]+\.ndjson$' -or
+    -not $dialogText.Contains($ExpectedPath) -or $dialogText -notmatch 'Arquivar os arquivos|Restaurar os arquivos'
+  )) {
+    throw 'The storage confirmation does not describe the isolated fixture'
   }
   # rfd uses TaskDialogIndirect. Simulate its standard OK button on this fixture dialog.
   $message = 0x0400 + 102 # TDM_CLICK_BUTTON

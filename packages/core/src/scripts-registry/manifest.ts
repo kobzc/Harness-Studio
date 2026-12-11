@@ -66,7 +66,10 @@ export function validateScriptManifest(manifest: ScriptInfo): void {
   if (!Number.isFinite(manifest.limits.maxStdoutKb) || manifest.limits.maxStdoutKb <= 0) {
     throw new Error(`Script "${manifest.id}" limits.maxStdoutKb must be a positive finite number`);
   }
-  if (manifest.effects.readOnly && manifest.effects.writePaths.length > 0) {
+  if (
+    manifest.effects.readOnly &&
+    (manifest.effects.writePaths.length > 0 || manifest.effects.mutatesLocalState)
+  ) {
     throw new Error(`Read-only script "${manifest.id}" must declare an empty writePaths list`);
   }
   if (manifest.policy.length === 0) {
@@ -88,6 +91,7 @@ export function toScriptInfo(manifest: ScriptInfo): ScriptInfo {
     effects: {
       readOnly: manifest.effects.readOnly,
       writePaths: [...manifest.effects.writePaths],
+      ...(manifest.effects.mutatesLocalState ? { mutatesLocalState: true } : {}),
     },
     limits: {
       timeoutS: manifest.limits.timeoutS,

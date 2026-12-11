@@ -5,6 +5,7 @@ import {
   type DispatchTarget,
   type Project,
   type ProviderId,
+  ProviderIdSchema,
   type QuotaWindow,
   ROUTING_CLASSES,
   ROUTING_ROLES,
@@ -16,6 +17,7 @@ import {
 } from '@hs/protocol';
 import { checkCoverage } from '../billing/guard.js';
 import { evaluateReadOnlyAdmission, type ProviderContext } from '../billing/provider-context.js';
+import type { ProviderRegistry } from '../providers/registry.js';
 
 export interface RouteContext {
   project: Project;
@@ -23,6 +25,8 @@ export interface RouteContext {
   capabilities: readonly CapabilityRow[];
   quota: readonly QuotaWindow[];
   providerContexts?: Partial<Record<ProviderId, ProviderContext | null>>;
+  providerRegistry?: ProviderRegistry;
+  registeredTargets?: Readonly<Record<string, readonly string[]>>;
   now?: number;
 }
 
@@ -218,18 +222,29 @@ export function listDispatchOptions(context: RouteContext): DispatchOption[] {
     );
 }
 
-/** Pure local decision. Availability remains provisional until authenticated evidence exists. */
+type RouteRequest = {
+  taskClass: TaskClass;
+  role: RoutingRole;
+  target?: DispatchTarget;
+  access: 'read_only' | 'write';
+  scope: 'localized' | 'cross_module';
+  scenario?: RoutingScenario;
+};
+type RegisteredTarget = Omit<DispatchTarget, 'provider'> & { provider: string };
+type RegisteredRequest = Omit<RouteRequest, 'target'> & { target: RegisteredTarget };
+type RegisteredOption = Omit<DispatchOption, 'target'> & { target: RegisteredTarget };
+type RegisteredPreview = Omit<DispatchPreview, 'target' | 'alternatives'> & {
+  target: RegisteredOption | null;
+  alternatives: RegisteredOption[];
+};
+
+/** Pure local decision. Registered metadata is insufficient for native execution admission. */
+export function decideRoute(context: RouteContext, request: RouteRequest): DispatchPreview;
+export function decideRoute(context: RouteContext, request: RegisteredRequest): RegisteredPreview;
 export function decideRoute(
   context: RouteContext,
-  request: {
-    taskClass: TaskClass;
-    role: RoutingRole;
-    target?: DispatchTarget;
-    access: 'read_only' | 'write';
-    scope: 'localized' | 'cross_module';
-    scenario?: RoutingScenario;
-  },
-): DispatchPreview {
+  request: RouteRequest | RegisteredRequest,
+): RegisteredPreview {
   const { scenario } = request;
   const { budget, review } = context.policy;
   if (
@@ -278,7 +293,21 @@ export function decideRoute(
       inspectTarget(context, target, candidate, request.access),
     ),
   );
-  const requested = request.target;
+  if (request.target && !ProviderIdSchema.safeParse(request.target.provider).success) {
+    const manifest = context.providerRegistry?.get(request.target.provider);
+    const eligible =
+      manifest?.maturity === 'validated' &&
+      context.registeredTargets?.[manifest.id]?.includes(request.target.model) === true &&
+      request.access === 'read_only';
+    const reason = eligible ? 'coverage_unverified' : 'target_not_allowed';
+    return {
+      accepted: false,
+      target: { target: request.target, availability: eligible ? 'unverified' : 'blocked', reason },
+      reason,
+      alternatives: [],
+    };
+  }
+  const requested = request.target as DispatchTarget | undefined;
   const target =
     requested === undefined
       ? (options.find((option) => option.availability === 'ok') ?? options[0] ?? null)

@@ -61,18 +61,21 @@ const QuotaAvailabilitySchema: z.ZodType<QuotaAvailability> = z.object({
 });
 
 export interface InsightsSummary {
-  quota: Record<ProviderId, MetricState<QuotaAvailability>>;
+  quota: Record<ProviderId, MetricState<QuotaAvailability>> &
+    Partial<Record<string, MetricState<QuotaAvailability>>>;
   spend: MetricState<number>;
   savings: MetricState<number>;
   cacheHitRatio: MetricState<number>;
 }
 const QuotaMetric = metricStateSchema(QuotaAvailabilitySchema);
 export const InsightsSummarySchema: z.ZodType<InsightsSummary> = z.object({
-  quota: z.object({
-    codex: QuotaMetric,
-    antigravity: QuotaMetric,
-    claude: QuotaMetric,
-  }),
+  quota: z
+    .object({
+      codex: QuotaMetric,
+      antigravity: QuotaMetric,
+      claude: QuotaMetric,
+    })
+    .catchall(QuotaMetric),
   spend: NumberMetric,
   savings: NumberMetric,
   cacheHitRatio: NumberMetric,
@@ -192,6 +195,15 @@ export const InsightsOperationsSchema: z.ZodType<InsightsOperations> = z.object(
 /** Real numbers measured in the core runtime; nothing here is simulated. */
 export interface PerfSnapshot {
   rssBytes: number;
+  corePid?: number;
+  desktopRssBytes?: number | null;
+  desktopPrivateBytes?: number | null;
+  managedChildrenRssBytes?: number | null;
+  managedChildrenPrivateBytes?: number | null;
+  memoryMethod?: string;
+  measuredChildren?: number;
+  unmeasuredChildren?: number;
+  unmeasuredExternalNote?: string;
   uptimeSec: number;
   firstUsefulDataMarked: boolean;
   firstUsefulDataMs: number | null;
@@ -199,6 +211,15 @@ export interface PerfSnapshot {
 }
 export const PerfSnapshotSchema: z.ZodType<PerfSnapshot> = z.object({
   rssBytes: z.number().int().nonnegative(),
+  corePid: z.int().positive().optional(),
+  desktopRssBytes: z.int().nonnegative().nullish(),
+  desktopPrivateBytes: z.int().nonnegative().nullish(),
+  managedChildrenRssBytes: z.int().nonnegative().nullish(),
+  managedChildrenPrivateBytes: z.int().nonnegative().nullish(),
+  memoryMethod: z.string().optional(),
+  measuredChildren: z.int().nonnegative().optional(),
+  unmeasuredChildren: z.int().nonnegative().optional(),
+  unmeasuredExternalNote: z.string().optional(),
   uptimeSec: z.number().nonnegative(),
   firstUsefulDataMarked: z.boolean(),
   firstUsefulDataMs: z.number().nonnegative().nullable(),

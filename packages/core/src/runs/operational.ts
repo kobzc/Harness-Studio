@@ -65,7 +65,11 @@ type Guard = (
     depth: number;
   };
 };
-const providers = { codex: codexAdapter, claude: claudeAdapter, antigravity: antigravityAdapter };
+export const existingOperationalAdapters = {
+  codex: codexAdapter,
+  claude: claudeAdapter,
+  antigravity: antigravityAdapter,
+};
 const proposalLifetime = 120_000;
 const actionFor = (access: OperationalProposal['access']) =>
   access === 'isolated_write'
@@ -102,6 +106,7 @@ export class OperationalService {
     cwd: string,
   ) => Promise<unknown>;
   private readonly adapters: Record<ProviderId, OperationalAdapter>;
+  private readonly assertWritable?: () => void;
   private readonly notify: (event: HarnessEvent) => void;
   private readonly cache = new Map<ProviderId, NativeObservation>();
   private readonly probes = new Map<ProviderId, Promise<ProviderConnection>>();
@@ -120,8 +125,9 @@ export class OperationalService {
     store: OperationalStore,
     dataDir: string,
     notify: (event: HarnessEvent) => void,
-    adapters = providers,
+    adapters = existingOperationalAdapters,
     readScript?: OperationalService['readScript'],
+    assertWritable?: () => void,
   ) {
     this.store = store;
     this.delegations = new DelegationQueue(store);
@@ -130,6 +136,7 @@ export class OperationalService {
     this.notify = notify;
     this.adapters = adapters;
     this.readScript = readScript;
+    this.assertWritable = assertWritable;
   }
 
   connections(): ProviderConnection[] {
@@ -599,6 +606,7 @@ export class OperationalService {
   }
 
   async confirm(projectId: string, proposalId: string, guard: Guard) {
+    this.assertWritable?.();
     const draft = this.drafts.get(proposalId);
     if (
       !draft ||
@@ -944,6 +952,7 @@ export class OperationalService {
         signal,
         prompt: proposal.prompt,
         beforeSend: async () => {
+          this.assertWritable?.();
           if (this.loginState(attempt.provider) === 'running')
             throw new Error('Provider login in progress');
           const discovery = this.store.repos.providerContexts.beginDiscovery(attempt.provider);
@@ -1099,6 +1108,10 @@ export class OperationalService {
     const attempt = this.get(projectId, runId);
     this.workers.get(runId)?.abort();
     return attempt;
+  }
+
+  stopForStorage() {
+    for (const worker of this.workers.values()) worker.abort();
   }
 
   close() {

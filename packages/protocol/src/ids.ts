@@ -3,6 +3,11 @@ import { z } from 'zod';
 export const PROVIDER_IDS = ['codex', 'antigravity', 'claude'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 export const ProviderIdSchema = z.enum(PROVIDER_IDS);
+export const ProviderSlugSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/)
+  .max(48);
+export type ProviderSlug = z.output<typeof ProviderSlugSchema>;
 
 export const RUNTIME_IDS = [
   'codex-appserver',

@@ -1,8 +1,8 @@
 import {
   type PlanId,
   PlanIdSchema,
-  type ProviderId,
-  ProviderIdSchema,
+  type ProviderSlug,
+  ProviderSlugSchema,
   type QuotaSnapshotValue,
   type QuotaState,
   QuotaStateSchema,
@@ -27,13 +27,13 @@ export const QUOTA_UNAVAILABLE_REASONS = [
 export type QuotaUnavailableReason = (typeof QUOTA_UNAVAILABLE_REASONS)[number];
 
 export type LastValidLookup = (
-  providerId: ProviderId,
+  providerId: ProviderSlug,
   bucket: string,
   window: string,
 ) => QuotaSnapshotValue | QuotaWindow | null | undefined;
 
 export interface NormalizeQuotaWindowInput {
-  providerId: ProviderId;
+  providerId: ProviderSlug;
   plan: PlanId;
   bucket: string;
   window: string;
@@ -54,7 +54,7 @@ export interface UnavailableWindowSpec {
 }
 
 export interface BuildUnavailableWindowsOptions {
-  providerId: ProviderId;
+  providerId: ProviderSlug;
   plan: PlanId;
   specs: readonly UnavailableWindowSpec[];
   reason: string;
@@ -199,7 +199,7 @@ export function normalizeResetIso(value: unknown): string | null {
  *   `unavailable/field_missing` if both numeric readings are absent.
  */
 export function normalizeQuotaWindow(input: NormalizeQuotaWindowInput): QuotaWindow {
-  const providerId = ProviderIdSchema.parse(input.providerId);
+  const providerId = ProviderSlugSchema.parse(input.providerId);
   const plan = PlanIdSchema.parse(input.plan);
   const requestedState = QuotaStateSchema.parse(input.state);
   const readAt = input.readAt ?? new Date().toISOString();

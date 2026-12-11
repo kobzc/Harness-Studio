@@ -10,7 +10,7 @@ import { buildChildEnv } from '../proc/env.js';
 import { killTree } from '../proc/kill-tree.js';
 import { type ResolvedCommand, resolveCommand } from '../proc/resolve-command.js';
 import { spawnSafe } from '../proc/run.js';
-import { NdjsonRecorder } from '../raw/ndjson-recorder.js';
+import { NdjsonRecorder, type NdjsonRecorderOptions } from '../raw/ndjson-recorder.js';
 import type { RegisteredScriptManifest, ScriptExecutionContext } from './manifest.js';
 import type { ScriptRegistry } from './registry.js';
 
@@ -28,6 +28,7 @@ export class ScriptRunnerError extends Error {
 }
 
 export interface ScriptRunnerOptions {
+  recording?: (projectId: string | null, taskId: string | null) => NdjsonRecorderOptions;
   registry: ScriptRegistry;
   scriptsRepo: ScriptsRepo;
   repos?: Repositories;
@@ -171,6 +172,7 @@ async function resolveSubprocessCommand(
  * redacted raw NDJSON capture, and SQLite persistence via `ScriptsRepo`.
  */
 export class ScriptRunner {
+  private readonly recording?: ScriptRunnerOptions['recording'];
   private readonly registry: ScriptRegistry;
   private readonly scriptsRepo: ScriptsRepo;
   private readonly repos?: Repositories;
@@ -182,6 +184,7 @@ export class ScriptRunner {
 
   constructor(options: ScriptRunnerOptions) {
     this.registry = options.registry;
+    this.recording = options.recording;
     this.scriptsRepo = options.scriptsRepo;
     this.repos = options.repos;
     this.rawDir = options.rawDir;
@@ -284,7 +287,9 @@ export class ScriptRunner {
       : null;
 
     const rawFilePath = this.rawDir ? join(this.rawDir, 'scripts', `${runId}.ndjson`) : null;
-    const recorder = rawFilePath ? new NdjsonRecorder(rawFilePath) : null;
+    const recorder = rawFilePath
+      ? new NdjsonRecorder(rawFilePath, this.recording?.(projectId, taskId))
+      : null;
     const startMonotonic = this.monotonicNow();
 
     try {
@@ -446,7 +451,7 @@ export class ScriptRunner {
         rawRef: rawFilePath,
       };
     } finally {
-      await recorder?.close();
+      await recorder?.close().catch(() => undefined);
     }
   }
 

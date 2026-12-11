@@ -109,6 +109,10 @@ const seed = await runCoreMain({
 let project;
 let gitProject;
 let interactiveSessionId;
+const storageFixture = `HS_QA_STORAGE_${randomUUID()}.ndjson`;
+const storageId = '01KEX0TT000000000000000001';
+const storageBytes = '{"t":0,"dir":"out","line":"local retention fixture"}\n';
+const storageFixturePath = join(dataDir, 'raw', storageFixture);
 try {
   seed.repos.settings.set('locale', 'pt-BR');
   if (radarEnabled) {
@@ -161,6 +165,18 @@ try {
     interactiveSessionId = session.id;
     const at = new Date().toISOString();
     const db = seed.repos.productRecords.handle.db;
+    await mkdir(dirname(storageFixturePath), { recursive: true });
+    await writeFile(storageFixturePath, storageBytes, { flag: 'wx' });
+    db.prepare(`INSERT INTO storage_artifacts
+      (id,rel_path,class,project_id,sha256,original_bytes,state,created_at)
+      VALUES (?,?,'raw_ndjson_stream',?,?,?,'active',?)`).run(
+      storageId,
+      `raw/${storageFixture}`,
+      gitProject.id,
+      createHash('sha256').update(storageBytes).digest('hex'),
+      Buffer.byteLength(storageBytes),
+      new Date(Date.now() - 30 * 86_400_000).toISOString(),
+    );
     db.prepare("UPDATE sessions SET state='done',revision=3,ended_at=? WHERE id=?").run(
       at,
       session.id,
@@ -811,6 +827,74 @@ try {
   assert.notEqual(await ground(), darkGround);
   checks.push('Switching dark to light changed the computed ground color');
   await screenshot('settings-light');
+  if (plannedEnabled) {
+    await clickText('Armazenamento e memória', 'summary');
+    await eventually('four resource dimensions and a reconciled disk total', () =>
+      execute(`const names = ['Arquivos em disco', 'Memória de processos', 'Contexto da sessão', 'Cache de prompts'];
+        const view = document.getElementById('storage-memory');
+        return names.every(name => view?.querySelector('section[aria-label="' + name + '"]'))
+          && view?.innerText.includes('Mantenha um backup separado')
+          && view?.innerText.includes('Compartilhado');`),
+    );
+    const { audit, memory, providers } = await execute(`
+      const call = (method) => window.__TAURI_INTERNALS__.invoke("core_call", { method, params: {} });
+      return Promise.all([call("storage.audit"), call("perf.snapshot"), call("providers.registry")])
+        .then(([audit, memory, providers]) => ({ audit, memory, providers }));`);
+    assert.ok(audit.physicalTotalBytes > 0);
+    assert.equal(
+      audit.projects.reduce((sum, item) => sum + item.bytes, 0) + audit.sharedGlobalBytes,
+      audit.physicalTotalBytes,
+    );
+    assert.equal(
+      Object.values(audit.categories).reduce((sum, value) => sum + value, 0),
+      audit.physicalTotalBytes,
+    );
+    assert.ok(memory.desktopRssBytes > 0);
+    assert.ok(memory.managedChildrenRssBytes > 0);
+    assert.equal(
+      await execute('return document.querySelectorAll("[data-testid^=quota-orb-]").length'),
+      3,
+    );
+    assert.equal(providers.filter((item) => item.execution === 'existing_cli').length, 3);
+    assert.equal(providers.filter((item) => item.maturity === 'research' && !item.quota).length, 3);
+    checks.push(
+      'Packaged settings reconciled local storage and measured process RAM with three official quota circles',
+    );
+    await execute("document.getElementById('storage-memory')?.scrollIntoView({ block: 'start' })");
+    await screenshot('storage-memory');
+    const retentionAction = async (action) => {
+      const preview = await execute(
+        `return window.__TAURI_INTERNALS__.invoke("core_call", { method: "storage.archive.preview",
+          params: { action: arguments[0], ids: [arguments[1]] } });`,
+        action,
+        storageId,
+      );
+      assert.deepEqual(preview.items[0].reasons, []);
+      await execute(
+        `window.__hsStorageResult = null;
+         void window.__TAURI_INTERNALS__.invoke("core_call", { method: "storage.retention.execute",
+           params: { action: arguments[0], ids: [arguments[1]], digest: arguments[2] } })
+           .then(result => { window.__hsStorageResult = { result }; },
+             error => { window.__hsStorageResult = { error }; });
+         return true;`,
+        action,
+        storageId,
+        preview.digest,
+      );
+      handleNativeDialog('confirm-storage', storageFixture);
+      const result = await eventually(`storage ${action} receipt`, () =>
+        execute('return window.__hsStorageResult'),
+      );
+      assert.equal(result.result?.[0]?.state, 'done', JSON.stringify(result));
+    };
+    await retentionAction('archive');
+    await assert.rejects(readFile(storageFixturePath), { code: 'ENOENT' });
+    await retentionAction('restore');
+    assert.equal(await readFile(storageFixturePath, 'utf8'), storageBytes);
+    checks.push(
+      'Native confirmation gated archive and restore, with byte-identical evidence recovered',
+    );
+  }
 
   await button('Routing');
   await eventually('Routing v2 matrix', () =>
@@ -894,6 +978,7 @@ try {
     ['O que foi validado?', 'validated'],
     ['O que falta na Spec?', 'pending'],
   ];
+  if (plannedEnabled) prompts.push(['Armazenamento', 'storage_status']);
   for (const [label, intent] of prompts) {
     const matchingAnswers = () =>
       execute(
@@ -904,7 +989,16 @@ try {
     await button(label);
     await eventually(`Zero-Cota ${intent}`, async () => (await matchingAnswers()) === before + 1);
   }
-  checks.push('All four Zero-Cota prompts rendered local answers');
+  if (plannedEnabled) {
+    assert.equal(
+      await execute(`
+      const card = document.querySelector('[data-intent=storage_status]');
+      return !!card?.textContent.includes('0 tokens') && card.textContent.includes('Disco local');
+    `),
+      true,
+    );
+  }
+  checks.push('Zero-Cota prompts rendered deterministic local answers');
   await screenshot('zero-cota');
 
   let fixtureFlow = null;

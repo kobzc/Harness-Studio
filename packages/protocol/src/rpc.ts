@@ -77,6 +77,7 @@ import type {
   ToolApproval,
   ToolApprovalKeySchema,
 } from './operational.js';
+import type { ProviderAdapterManifest } from './provider-manifest.js';
 import type { QuotaWindow } from './quota.js';
 import type { RoutingPolicy } from './routing.js';
 import type { RoutingPolicyV2 } from './routing-v2.js';
@@ -91,6 +92,15 @@ import type {
 } from './runs.js';
 import type { ManualTurn, ManualTurnSchema, SessionSummary } from './sessions.js';
 import type { AppLocale } from './settings.js';
+import type {
+  RetentionAction,
+  RetentionPreview,
+  SqliteMaintenancePreview,
+  StorageArtifact,
+  StorageAudit,
+  StoragePolicy,
+  StorageReceipt,
+} from './storage.js';
 
 export interface Project {
   id: string;
@@ -184,6 +194,7 @@ export interface ScriptInfo {
   effects: {
     readOnly: boolean;
     writePaths: string[];
+    mutatesLocalState?: boolean;
   };
   limits: {
     timeoutS: number;
@@ -241,6 +252,7 @@ export type ChatIntent =
   | 'pending'
   | 'last_task'
   | 'errors'
+  | 'storage_status'
   | 'unknown';
 
 export interface ChatAnswerBlock {
@@ -544,6 +556,40 @@ export interface RpcMethods {
   'perf.snapshot': { params: Record<string, never>; result: PerfSnapshot };
   /** Real sessions arrive in v0.2 (ADR-0018); until then both answer an empty list. */
   'sessions.list': { params: { projectId?: string }; result: SessionSummary[] };
+  'providers.registry': { params: Record<string, never>; result: ProviderAdapterManifest[] };
+  'storage.audit': { params: Record<string, never>; result: StorageAudit };
+  'storage.artifacts': {
+    params: { projectId?: string; before?: string };
+    result: StorageArtifact[];
+  };
+  'storage.policy': { params: Record<string, never>; result: StoragePolicy };
+  'storage.policy.set': { params: StoragePolicy; result: StoragePolicy };
+  'storage.pin.set': { params: { id: string; pinned: boolean }; result: Record<string, never> };
+  'storage.decision.set': {
+    params: { id: string; protected: boolean };
+    result: Record<string, never>;
+  };
+  'storage.archive.preview': {
+    params: { action: RetentionAction; ids: string[] };
+    result: RetentionPreview;
+  };
+  'storage.retention.execute': {
+    params: { action: RetentionAction; ids: string[]; digest: string };
+    result: StorageReceipt[];
+  };
+  'storage.journal': { params: Record<string, never>; result: StorageReceipt[] };
+  'storage.sqlite.maintenancePreview': {
+    params: Record<string, never>;
+    result: SqliteMaintenancePreview;
+  };
+  'storage.sqlite.maintenance': {
+    params: { mode: 'incremental' | 'full' };
+    result: { preview: SqliteMaintenancePreview; receipt: StorageReceipt | null };
+  };
+  'storage.pressure.status': {
+    params: Record<string, never>;
+    result: RpcNotifications['storage.pressure'] | null;
+  };
   'sessions.manualTurns': {
     params: { projectId: string; sessionId: string };
     result: ManualTurn[];
@@ -562,6 +608,7 @@ export type RpcMethodResult<M extends RpcMethodName> = RpcMethods[M]['result'];
 export const RPC_NOTIFICATION_NAMES = [
   'projects.removed',
   'quota.updated',
+  'storage.pressure',
   'verify.progress',
   'policy.updated',
   'run.event',
@@ -573,7 +620,8 @@ export type RpcNotificationName = (typeof RPC_NOTIFICATION_NAMES)[number];
 export interface RpcNotifications {
   'projects.removed': { id: string; rootPath: string };
   /** Upserts the listed windows. A complete snapshot is returned only by quota.list. */
-  'quota.updated': { kind: 'delta'; providerId?: ProviderId; windows: QuotaWindow[] };
+  'quota.updated': { kind: 'delta'; providerId?: string; windows: QuotaWindow[] };
+  'storage.pressure': { code: string; at: string; freeBytes: number | null };
   'verify.progress': {
     projectId: string;
     taskId?: string;

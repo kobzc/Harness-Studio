@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { type MessageKey, useT } from '../i18n';
 import { type CoreStatus, coreCall, restartCore } from '../lib/core';
 import { useProjectsList } from '../lib/projects';
-import { useLayoutStore } from '../store/layout';
+import { singletonTab, useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
 import { FooterPopover } from './FooterPopover';
 import { ProjectSwitcher } from './ProjectSwitcher';
@@ -200,6 +200,24 @@ export function StatusBar() {
   const activeTab = useLayoutStore((s) =>
     s.editor.tabs.find((tab) => tab.id === s.editor.activeTabId),
   );
+  const storageAlert = useQuery({
+    queryKey: ['storage', 'pressure'],
+    enabled: isCoreReady,
+    queryFn: () => coreCall('storage.pressure.status', {}),
+    retry: false,
+  });
+  const openStorage = () => {
+    useLayoutStore.getState().openTab(singletonTab('settings'));
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const panel = document.querySelector<HTMLDetailsElement>('#storage-memory');
+        if (panel) {
+          panel.open = true;
+          panel.scrollIntoView({ block: 'start' });
+        }
+      }),
+    );
+  };
 
   const projects = useProjectsList();
   const project = projects.find((p) => p.id === activeProjectId) ?? null;
@@ -237,6 +255,11 @@ export function StatusBar() {
         {t('workspace.status.sessionsValue')}
       </button>
       <span className="flex-1" />
+      {storageAlert.data && (
+        <button type="button" onClick={openStorage} className={`${BUTTON_ITEM} text-crit`}>
+          {t('storage.pressure')}
+        </button>
+      )}
       {(activeTab?.kind === 'file' || activeTab?.kind === 'diff') && (
         <>
           <span className={ITEM} title={t('workspace.status.editor')}>

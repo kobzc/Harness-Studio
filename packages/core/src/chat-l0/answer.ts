@@ -5,6 +5,7 @@ import type {
   FileChange,
   QuotaWindow,
   SpecItemStatus,
+  StorageAudit,
 } from '@hs/protocol';
 import type { Repositories } from '../db/repos/index.js';
 import type { ScriptRunRecord } from '../db/repos/scripts.js';
@@ -12,6 +13,7 @@ import type { VerificationRunRecord } from '../db/repos/verification.js';
 import { getHeadSha } from '../git/git.js';
 import { getGitStatus } from '../git/status.js';
 import { treeStateHash } from '../git/tree-hash.js';
+import { buildCache } from '../insights/metrics.js';
 import { getProjectSpecStatus } from '../spec/status.js';
 import { classifyChatIntent, DEFAULT_QUICK_CHIPS } from './intents.js';
 import { type ChatTranslator, createChatTranslator, resolveChatLocale } from './messages.js';
@@ -64,6 +66,7 @@ export interface AnswerChatLayer0Input {
   env?: NodeJS.ProcessEnv;
   /** Answer language (ADR-0022). Intent recognition is language-agnostic; absent means `en`. */
   locale?: AppLocale;
+  auditStorage?: () => Promise<StorageAudit>;
 }
 
 const MAX_TABLE_ROWS = 50;
@@ -758,6 +761,89 @@ export async function answerChatLayer0(input: AnswerChatLayer0Input): Promise<Ch
   const m = createChatTranslator(locale);
 
   switch (intent) {
+    case 'storage_status': {
+      const audit = await input.auditStorage?.();
+      const inventory = await input.repos.projectContext.inventory(project.id);
+      const cache = buildCache(input.repos).hitRatio;
+      const labels = {
+        'pt-BR': [
+          'Armazenamento e memória',
+          'Disco local',
+          'Do projeto',
+          'Compartilhado',
+          'Sem índice',
+          'RAM do core',
+          'Contexto registrado',
+          'Cache do provedor',
+          'Indisponível',
+          '0 tokens · leitura local',
+        ],
+        en: [
+          'Storage and memory',
+          'Local disk',
+          'Project files',
+          'Shared',
+          'Unindexed',
+          'Core RSS',
+          'Stored context',
+          'Provider cache',
+          'Unavailable',
+          '0 tokens · local read',
+        ],
+        es: [
+          'Almacenamiento y memoria',
+          'Disco local',
+          'Archivos del proyecto',
+          'Compartido',
+          'Sin índice',
+          'RAM del núcleo',
+          'Contexto guardado',
+          'Caché del proveedor',
+          'No disponible',
+          '0 tokens · lectura local',
+        ],
+      }[locale];
+      const bytes = (value?: number) =>
+        value === undefined
+          ? (labels[8] ?? '—')
+          : `${new Intl.NumberFormat(locale).format(value)} B`;
+      return {
+        intent,
+        title: labels[0] ?? 'Storage',
+        asOf: audit?.asOf ?? inventory.asOf,
+        sources: [
+          audit ? 'storage.audit' : 'context.inventory',
+          'process.memoryUsage',
+          'insights.cache',
+        ],
+        blocks: [
+          listBlock([
+            { label: labels[1] ?? '', detail: bytes(audit?.physicalTotalBytes) },
+            {
+              label: labels[2] ?? '',
+              detail: bytes(
+                audit?.projects.find(({ projectId }) => projectId === project.id)?.bytes,
+              ),
+            },
+            { label: labels[3] ?? '', detail: bytes(audit?.sharedGlobalBytes) },
+            { label: labels[4] ?? '', detail: bytes(audit?.unindexedBytes) },
+            { label: labels[5] ?? '', detail: bytes(inventory.coreRssBytes) },
+            { label: labels[6] ?? '', detail: bytes(inventory.projectContextBytes) },
+            {
+              label: labels[7] ?? '',
+              detail:
+                cache.state === 'available'
+                  ? new Intl.NumberFormat(locale, {
+                      style: 'percent',
+                      maximumFractionDigits: 1,
+                    }).format(cache.value)
+                  : labels[8],
+            },
+          ]),
+          textBlock(labels[9] ?? '0 tokens'),
+        ],
+      };
+    }
     case 'quota':
       return buildQuotaAnswer(input.repos, asOf, m);
     case 'changes':

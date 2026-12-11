@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   DatabaseSync,
@@ -36,12 +36,15 @@ export function openDatabase(dbPath: string): DatabaseHandle {
     mkdirSync(dirname(dbPath), { recursive: true });
   }
 
+  const isNew = isInMemoryPath(dbPath) || !existsSync(dbPath);
   const db = new DatabaseSync(dbPath, {
     enableForeignKeyConstraints: true,
     timeout: DEFAULT_BUSY_TIMEOUT_MS,
   });
 
+  if (isNew) db.exec('PRAGMA auto_vacuum = INCREMENTAL;');
   db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA wal_autocheckpoint = 1000; PRAGMA journal_size_limit = 67108864;');
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(`PRAGMA busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS};`);
 

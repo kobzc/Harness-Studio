@@ -1,15 +1,15 @@
 import { join } from 'node:path';
-import type { PlanId, ProviderId, QuotaSnapshotValue, QuotaWindow } from '@hs/protocol';
+import type { PlanId, ProviderSlug, QuotaSnapshotValue, QuotaWindow } from '@hs/protocol';
 import { ulid } from 'ulid';
 import { resolveHarnessPaths } from '../../config/paths.js';
-import { NdjsonRecorder } from '../../raw/ndjson-recorder.js';
+import { NdjsonRecorder, type NdjsonRecorderOptions } from '../../raw/ndjson-recorder.js';
 import { extractLastValid, type LastValidLookup } from './normalize.js';
 
 export type RawQuotaPayloadRecorder = (params: RecordRawQuotaPayloadParams) => Promise<string>;
 
 export interface RecordRawQuotaPayloadParams {
   rawDir?: string;
-  providerId: ProviderId;
+  providerId: ProviderSlug;
   kind: string;
   rawPayload: unknown;
   env?: Readonly<Record<string, string | undefined>>;
@@ -29,7 +29,7 @@ export interface QuotaReadOptions {
 }
 
 export interface QuotaReadResult {
-  providerId: ProviderId;
+  providerId: ProviderSlug;
   plan: PlanId;
   windows: QuotaWindow[];
   fromCache: boolean;
@@ -46,7 +46,7 @@ export interface QuotaReaderContext {
 }
 
 export interface QuotaReader {
-  readonly providerId: ProviderId;
+  readonly providerId: ProviderSlug;
   read(options?: QuotaReadOptions): Promise<QuotaReadResult>;
   invalidateCache?(): void;
 }
@@ -71,7 +71,10 @@ function sanitizeSegment(raw: string): string {
  * Persists a raw quota payload (e.g. on `schema_drift`) as redacted D.6 NDJSON via `NdjsonRecorder`
  * and returns its file path as `rawRef`.
  */
-export async function recordRawQuotaPayload(params: RecordRawQuotaPayloadParams): Promise<string> {
+export async function recordRawQuotaPayload(
+  params: RecordRawQuotaPayloadParams,
+  recording?: NdjsonRecorderOptions,
+): Promise<string> {
   const baseDir =
     params.rawDir && params.rawDir.trim().length > 0
       ? params.rawDir
@@ -79,7 +82,7 @@ export async function recordRawQuotaPayload(params: RecordRawQuotaPayloadParams)
 
   const fileName = `${sanitizeSegment(params.providerId)}-${sanitizeSegment(params.kind)}-${ulid()}.ndjson`;
   const filePath = join(baseDir, 'quota', fileName);
-  const recorder = new NdjsonRecorder(filePath, { now: params.now });
+  const recorder = new NdjsonRecorder(filePath, { ...recording, now: params.now });
 
   const serialized = serializeRawPayload(params.rawPayload);
   const lines = serialized.split(/\r?\n/);
@@ -113,7 +116,7 @@ export function buildLastValidLookup(
     }
   }
 
-  return (providerId: ProviderId, bucket: string, window: string): QuotaSnapshotValue | null => {
+  return (providerId: ProviderSlug, bucket: string, window: string): QuotaSnapshotValue | null => {
     const key = `${providerId}\u0000${bucket}\u0000${window}`;
     const fromPrevious = map.get(key);
     if (fromPrevious) {
