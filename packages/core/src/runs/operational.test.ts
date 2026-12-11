@@ -7,7 +7,13 @@ import type { DispatchTarget, Project } from '@hs/protocol';
 import { ulid } from 'ulid';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAcp } from '../adapters/operational/acp.js';
-import { antigravityCreditBalance } from '../adapters/operational/antigravity-observation.js';
+import {
+  AGY_CREDITS_DECLARATION_NEEDED,
+  AGY_CREDITS_SOURCE,
+  AGY_DECLARED_CREDITS_VERSION,
+  AGY_GOOGLE_ONE_SOURCE,
+  antigravityCreditBalance,
+} from '../adapters/operational/antigravity-observation.js';
 import { observeCodex, runCodex } from '../adapters/operational/codex.js';
 import {
   type CodexPeer,
@@ -16,9 +22,11 @@ import {
   unchecked,
 } from '../adapters/operational/contracts.js';
 import {
+  claudeAdapter,
   claudePlanTargetApproved,
   claudeStreamReceiver,
 } from '../adapters/operational/stream-adapters.js';
+import { COVERAGE_CATALOG_VERSION } from '../billing/compose-coverage.js';
 import { migrate } from '../db/migrate.js';
 import { createRepositories } from '../db/repos/index.js';
 import { ProjectContextRepo } from '../db/repos/project-context.js';
@@ -34,7 +42,7 @@ import { ManualTurns } from '../sessions/manual-turns.js';
 import { activeCacheProfiles, calibrateProjectCache } from '../sessions/warm-cache.js';
 import { StorageService } from '../storage/service.js';
 import { continuationPlan } from './continuation.js';
-import { OperationalService } from './operational.js';
+import { existingOperationalAdapters, OperationalService } from './operational.js';
 import { OperationalStore } from './operational-store.js';
 import { QuotaAutomation } from './quota-automation.js';
 import { AssistedRewind } from './rewind.js';
@@ -171,6 +179,97 @@ afterEach(async () => {
   service?.close();
   db?.close();
   await rm(folder, { recursive: true, force: true });
+});
+
+it('admits only the homologated Claude plan model, effort and release', () => {
+  const { supportsReadOnlyAdmission } = claudeAdapter;
+  expect(supportsReadOnlyAdmission('2.1.334', claudeTarget)).toBe(true);
+  expect(supportsReadOnlyAdmission('2.1.334', { ...claudeTarget, effort: 'medium' })).toBe(false);
+  expect(supportsReadOnlyAdmission('2.1.334', { ...claudeTarget, model: 'claude-haiku-5-5' })).toBe(
+    false,
+  );
+  expect(supportsReadOnlyAdmission('2.1.333', claudeTarget)).toBe(false);
+});
+
+it('requires a new same-account and zero-balance declaration for each Antigravity turn', async () => {
+  const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['antigravity'] });
+  const task = store.repos.tasks.create({
+    projectId: project.id,
+    title: 'Admit Antigravity pilot',
+    baseSha: 'UNBORN',
+  });
+  const launched = vi.fn();
+  service = new OperationalService(store, folder, () => {}, {
+    ...existingOperationalAdapters,
+    antigravity: {
+      ...existingOperationalAdapters.antigravity,
+      async open() {
+        return {
+          async probe(scope) {
+            const data = nativeEvidence(project, 'personal-A', agyTarget);
+            if (!data.authorization) throw new Error('Missing test evidence');
+            const declared = scope?.antigravityCreditConfirmedAt !== undefined;
+            data.connection.version = AGY_DECLARED_CREDITS_VERSION;
+            data.authorization.identity.cliVersion = AGY_DECLARED_CREDITS_VERSION;
+            const evidence = data.authorization.evidence;
+            evidence.composition = {
+              catalogVersion: COVERAGE_CATALOG_VERSION,
+              identity: 'declared',
+              observations: [
+                {
+                  source: declared ? AGY_GOOGLE_ONE_SOURCE : AGY_CREDITS_SOURCE,
+                  value: declared ? 'zero_declared' : AGY_CREDITS_DECLARATION_NEEDED,
+                  observedAt: Date.parse(data.connection.observedAt ?? ''),
+                },
+              ],
+            };
+            evidence.coverage = evidence.coverage.map((item) => ({
+              ...item,
+              verdict: declared ? 'included' : 'excluded',
+            }));
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            return data;
+          },
+          async run(request) {
+            await request.beforeSend();
+            launched();
+            return { status: 'done', text: 'OK', effectsUnknown: false, sessionRef: 'test-agy' };
+          },
+          async close() {},
+        };
+      },
+    },
+  });
+  const input = { projectId: project.id, taskId: task.id, target: agyTarget, prompt: 'Read only' };
+  const preview = await service.prepare(input, project, task, guard);
+  expect(preview).toMatchObject({
+    authorization: 'requires_confirmation',
+    requiresZeroCreditConfirmation: true,
+  });
+  await expect(
+    service.confirm(project.id, preview.id, guard, { accountConfirmed: true }),
+  ).rejects.toMatchObject({
+    code: 'ACCOUNT_CONFIRMATION_REQUIRED',
+  });
+  expect(launched).not.toHaveBeenCalled();
+
+  const confirmed = await service.prepare(input, project, task, guard);
+  const run = await service.confirm(project.id, confirmed.id, guard, {
+    accountConfirmed: true,
+    zeroCreditConfirmed: true,
+  });
+  await vi.waitFor(() => expect(store.get(project.id, run.id)?.status).toBe('done'), {
+    timeout: 7000,
+  });
+  expect(launched).toHaveBeenCalledTimes(1);
+  const receipt = db.db
+    .prepare('SELECT admission_json FROM operational_attempts WHERE run_id=?')
+    .get(run.id);
+  expect(JSON.parse(String(receipt?.admission_json))).toMatchObject({
+    currentCreditConfirmation: { origin: 'declared', source: AGY_GOOGLE_ONE_SOURCE, amount: 0 },
+  });
+  const followup = await service.prepare({ ...input, previousRunId: run.id }, project, task, guard);
+  expect(followup.requiresZeroCreditConfirmation).toBe(true);
 });
 
 it('retires only a clean and reconstructible managed worktree with a current review', async () => {
@@ -705,13 +804,14 @@ describe('native provider control boundary', () => {
       new URL('../../../../fixtures/codex/0.173.0/quota-read/stream.ndjson', import.meta.url),
       'utf8',
     );
-    const limits = recording
+    const frames = recording
       .trim()
       .split(/\r?\n/)
       .map((line) => JSON.parse(line))
       .filter(({ dir }) => dir === 'in')
-      .map(({ line }) => JSON.parse(line))
-      .find(({ result }) => result?.ordinaryUsageAllowed === true).result;
+      .map(({ line }) => JSON.parse(line));
+    const limits = frames.find(({ result }) => result?.ordinaryUsageAllowed === true).result;
+    const liveUpdate = frames.find(({ method }) => method === 'account/rateLimits/updated').params;
     const methods: string[] = [];
     const seenThreads: string[] = [];
     let emitted = 0;
@@ -774,6 +874,7 @@ describe('native provider control boundary', () => {
                     }),
                   10,
                 );
+                setTimeout(() => onMessage?.('account/rateLimits/updated', liveUpdate), 25);
                 setTimeout(
                   () =>
                     onMessage?.('turn/completed', {

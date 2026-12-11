@@ -16,6 +16,12 @@ import type {
 } from '@hs/protocol';
 import { ulid } from 'ulid';
 import type { z } from 'zod';
+import {
+  AGY_CREDITS_DECLARATION_NEEDED,
+  AGY_CREDITS_SOURCE,
+  AGY_DECLARED_CREDITS_VERSION,
+  AGY_GOOGLE_ONE_SOURCE,
+} from '../adapters/operational/antigravity-observation.js';
 import { codexAdapter } from '../adapters/operational/codex.js';
 import {
   type NativeObservation,
@@ -28,7 +34,11 @@ import {
 import { runOfficialLogin } from '../adapters/operational/process.js';
 import { antigravityAdapter, claudeAdapter } from '../adapters/operational/stream-adapters.js';
 import { ATTESTATION_TTL_MS, REQUIRED_ATTESTATIONS } from '../billing/attestations.js';
-import { evaluateReadOnlyAdmission, type ReadOnlyAdmission } from '../billing/provider-context.js';
+import {
+  evaluateReadOnlyAdmission,
+  type ProviderContext,
+  type ReadOnlyAdmission,
+} from '../billing/provider-context.js';
 import { ToolApprovals } from '../bridge/approvals.js';
 import { claudePermissionTool } from '../bridge/claude-permissions.js';
 import { DelegationQueue } from '../bridge/delegation.js';
@@ -73,6 +83,29 @@ export const existingOperationalAdapters = {
   antigravity: antigravityAdapter,
 };
 const proposalLifetime = 300_000;
+
+export function antigravityCreditPreview(context: ProviderContext | null): ProviderContext | null {
+  if (
+    context?.provider !== 'antigravity' ||
+    context.cliVersion !== AGY_DECLARED_CREDITS_VERSION ||
+    !context.evidence.composition?.observations.some(
+      (item) => item.source === AGY_CREDITS_SOURCE && item.value === AGY_CREDITS_DECLARATION_NEEDED,
+    )
+  )
+    return null;
+  // This only offers the native declaration. A fresh worker probe must supply execution evidence.
+  return {
+    ...context,
+    evidence: {
+      ...context.evidence,
+      coverage: context.evidence.coverage.map((item) =>
+        item.action === 'read_only_session' && item.verdict === 'excluded'
+          ? { ...item, verdict: 'included' }
+          : item,
+      ),
+    },
+  };
+}
 const actionFor = (access: OperationalProposal['access']) =>
   access === 'isolated_write'
     ? ('isolated_write_session' as const)
@@ -519,8 +552,9 @@ export class OperationalService {
       });
     }
     const context = this.store.repos.providerContexts.current(request.target.provider);
+    const creditPreview = access === 'read_only' ? antigravityCreditPreview(context) : null;
     const admission = evaluateReadOnlyAdmission(
-      context,
+      creditPreview ?? context,
       project,
       request.target,
       quotaFloor,
@@ -636,6 +670,7 @@ export class OperationalService {
       resume,
       role,
       requiresAccountConfirmation: this.needsAccountConfirmation(request.target.provider),
+      ...(creditPreview ? { requiresZeroCreditConfirmation: true } : {}),
       ...(request.coordinator ? { coordinator: request.coordinator } : {}),
       authorization:
         approved && !waitingForReset ? 'requires_confirmation' : 'awaiting_native_evidence',
@@ -725,6 +760,7 @@ export class OperationalService {
     guard: Guard,
     authorization?: {
       accountConfirmed?: boolean;
+      zeroCreditConfirmed?: boolean;
       consumeFuture?: () => void;
     },
   ) {
@@ -749,6 +785,17 @@ export class OperationalService {
       throw new OperationError(
         'ACCOUNT_CONFIRMATION_REQUIRED',
         'Confirm the Antigravity account for this turn.',
+      );
+    const antigravityCreditConfirmedAt =
+      proposal.requiresZeroCreditConfirmation &&
+      authorization?.accountConfirmed &&
+      authorization.zeroCreditConfirmed
+        ? Date.now()
+        : undefined;
+    if (proposal.requiresZeroCreditConfirmation && antigravityCreditConfirmedAt === undefined)
+      throw new OperationError(
+        'ACCOUNT_CONFIRMATION_REQUIRED',
+        'Confirm the current Google One zero balance for this Antigravity account.',
       );
     if (
       draft.delegation &&
@@ -783,8 +830,11 @@ export class OperationalService {
         coordinator.depth <= 1)
     )
       throw new OperationError('COORDINATOR_UNAVAILABLE', 'The coordinator policy changed.');
+    const context = this.store.repos.providerContexts.current(proposal.target.provider);
+    const preview =
+      antigravityCreditConfirmedAt === undefined ? null : antigravityCreditPreview(context);
     const admission = evaluateReadOnlyAdmission(
-      this.store.repos.providerContexts.current(proposal.target.provider),
+      preview ?? context,
       project,
       proposal.target,
       quotaFloor,
@@ -964,17 +1014,10 @@ export class OperationalService {
     const attempt = this.get(projectId, id);
     const worker = new AbortController();
     this.workers.set(id, worker);
-    void this.run(
-      attempt,
-      draft,
-      source,
-      policyVersion,
-      binding,
-      guard,
-      worker,
-      native,
-      authorization,
-    )
+    void this.run(attempt, draft, source, policyVersion, binding, guard, worker, native, {
+      ...authorization,
+      antigravityCreditConfirmedAt,
+    })
       .catch(() => undefined)
       .finally(() => this.workers.delete(id));
     return attempt;
@@ -989,7 +1032,9 @@ export class OperationalService {
     guard: Guard,
     worker: AbortController,
     native?: string,
-    authorization?: Parameters<OperationalService['confirm']>[3],
+    authorization?: NonNullable<Parameters<OperationalService['confirm']>[3]> & {
+      antigravityCreditConfirmedAt?: number;
+    },
   ) {
     const { signal } = worker;
     const { project, proposal } = draft;
@@ -1166,6 +1211,7 @@ export class OperationalService {
               projectRoot: project.rootPath,
               target: proposal.target,
               action: actionFor(proposal.access),
+              antigravityCreditConfirmedAt: authorization?.antigravityCreditConfirmedAt,
             },
             profile,
           );
@@ -1263,6 +1309,18 @@ export class OperationalService {
                       },
                     }
                   : {}),
+                ...(authorization?.antigravityCreditConfirmedAt === undefined
+                  ? {}
+                  : {
+                      currentCreditConfirmation: {
+                        origin: 'declared',
+                        source: AGY_GOOGLE_ONE_SOURCE,
+                        observedAt: new Date(
+                          authorization.antigravityCreditConfirmedAt,
+                        ).toISOString(),
+                        amount: 0,
+                      },
+                    }),
               });
             this.store.turnStarted(attempt, source);
             return this.store.append(attempt, 'operation.started', {

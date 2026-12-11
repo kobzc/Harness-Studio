@@ -80,6 +80,10 @@ describe('Routing Studio (MatrixEditor + RoutingView)', () => {
       plans: { ...DEFAULT_ROUTING_POLICY.plans, claude: 'claude:pro' },
       classes: {
         ...DEFAULT_ROUTING_POLICY.classes,
+        N1: {
+          ...DEFAULT_ROUTING_POLICY.classes.N1,
+          codex: { model: 'gpt-6.1-terra', effort: 'low' },
+        },
         EXC: {
           ...DEFAULT_ROUTING_POLICY.classes.EXC,
           claude: { model: 'claude-fable-5-2', effort: 'high' },
@@ -143,7 +147,7 @@ describe('Routing Studio (MatrixEditor + RoutingView)', () => {
                 N1: expect.objectContaining({
                   prefer: {
                     provider: 'codex',
-                    target: expect.objectContaining({ model: 'gpt-6.1-terra' }),
+                    target: expect.objectContaining({ model: 'gpt-6-luna' }),
                   },
                 }),
               }),
@@ -221,6 +225,6 @@ describe('Routing Studio (MatrixEditor + RoutingView)', () => {
     expect(model).toHaveValue('gpt-6.2-sol');
     expect(screen.getByRole('button', { name: /Aplicar/ })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Carregar versão atual' }));
-    expect(model).toHaveValue('gpt-6.1-terra');
+    expect(model).toHaveValue('gpt-6-luna');
   });
 });

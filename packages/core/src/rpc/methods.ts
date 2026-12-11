@@ -103,7 +103,11 @@ import { decideRoute, listDispatchOptions } from '../routing/decision.js';
 import { recommend } from '../routing/recommend.js';
 import { RoutingService, RoutingServiceError } from '../routing/service.js';
 import { canPrepareContinuation, continuationPlan } from '../runs/continuation.js';
-import { type OperationalService, OperationError } from '../runs/operational.js';
+import {
+  antigravityCreditPreview,
+  type OperationalService,
+  OperationError,
+} from '../runs/operational.js';
 import { summarizeOperationalRun } from '../runs/operational-store.js';
 import { QuotaAutomation } from '../runs/quota-automation.js';
 import { FixtureRunError, type FixtureRunService, runSummary } from '../runs/service.js';
@@ -1856,7 +1860,13 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       }
     };
     const routeGuard =
-      (projectId: string, context: RpcCallContext, requireAccepted: boolean, automatic = false) =>
+      (
+        projectId: string,
+        context: RpcCallContext,
+        requireAccepted: boolean,
+        automatic = false,
+        antigravityZeroDeclared = false,
+      ) =>
       (
         taskId: string,
         target: z.output<typeof OperationalPrepareSchema>['target'],
@@ -1869,6 +1879,10 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         if (!task || task.projectId !== projectId)
           throw new OperationError('TASK_NOT_FOUND', 'Task unavailable in this project.');
         const current = dispatchContext(projectId);
+        if (antigravityZeroDeclared && target.provider === 'antigravity') {
+          const observed = current.providerContexts.antigravity ?? null;
+          current.providerContexts.antigravity = antigravityCreditPreview(observed) ?? observed;
+        }
         const db = operations.store.db.db;
         const scenario =
           role === 'implementation'
@@ -2372,17 +2386,26 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     const NativeConfirmSchema = OperationalConfirmSchema.extend({
       nativeApproved: z.literal(true),
       accountConfirmed: z.literal(true).optional(),
+      zeroCreditConfirmed: z.literal(true).optional(),
     });
     registry.register('dispatch.operation.confirm', {
       paramsSchema: NativeConfirmSchema,
       handler: (raw, ctx) =>
         operationCall(() => {
-          const { projectId, proposalId, accountConfirmed } = raw as z.output<
+          const { projectId, proposalId, accountConfirmed, zeroCreditConfirmed } = raw as z.output<
             typeof NativeConfirmSchema
           >;
           const project = requireActiveDesktop(projectId, ctx);
-          const guard = routeGuard(projectId, ctx, true);
           const proposal = operations.describe(projectId, proposalId);
+          const guard = routeGuard(
+            projectId,
+            ctx,
+            true,
+            false,
+            accountConfirmed === true &&
+              zeroCreditConfirmed === true &&
+              proposal.requiresZeroCreditConfirmation === true,
+          );
           const source =
             proposal.checkpointId &&
             operations.store
@@ -2397,6 +2420,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
               : undefined;
           return operations.confirm(projectId, proposalId, guard, {
             accountConfirmed,
+            zeroCreditConfirmed,
             consumeFuture: consume,
           });
         }),

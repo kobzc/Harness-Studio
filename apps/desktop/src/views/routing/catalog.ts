@@ -72,9 +72,9 @@ export const DEFAULT_ROUTING_POLICY: RoutingPolicy = {
   },
   classes: {
     N1: {
-      codex: { model: 'gpt-6.1-terra', effort: 'low' },
+      codex: { model: 'gpt-6-luna', effort: 'low' },
       antigravity: { model: 'gemini-4-hydrogen', effort: 'low' },
-      claude: { model: 'claude-haiku-5-5', effort: 'medium' },
+      claude: { model: 'claude-sonnet-5-5', effort: 'low' },
     },
     N2: {
       codex: { model: 'gpt-6.1-terra', effort: 'high' },

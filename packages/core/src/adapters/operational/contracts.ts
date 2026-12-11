@@ -55,6 +55,7 @@ export interface AuthorizationScope {
   projectRoot: string;
   target: DispatchTarget;
   action?: AdmissionAction;
+  antigravityCreditConfirmedAt?: number;
 }
 export interface PreparedProfile {
   tier?: string;

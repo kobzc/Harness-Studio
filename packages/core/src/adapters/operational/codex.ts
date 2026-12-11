@@ -61,6 +61,13 @@ const Quota = z.object({
   rateLimits: NativeLimits.optional(),
   rateLimitsByLimitId: z.object({ codex: NativeLimits.optional() }).nullish(),
 });
+// App Server notifications may omit ordinaryUsageAllowed and report a null spend state.
+// The full account read remains mandatory before sending each turn.
+const UpdateLimits = NativeLimits.extend({ spendControlReached: z.boolean().nullable() });
+const QuotaUpdate = Quota.extend({
+  rateLimits: UpdateLimits.optional(),
+  rateLimitsByLimitId: z.object({ codex: UpdateLimits.optional() }).nullish(),
+});
 type Limits = z.infer<typeof NativeLimits>;
 
 function codexLimits(data: z.infer<typeof Quota>): Limits[] {
@@ -69,13 +76,13 @@ function codexLimits(data: z.infer<typeof Quota>): Limits[] {
   );
 }
 
-function noCredits(report: Limits) {
+function noCredits(report: z.infer<typeof UpdateLimits>) {
   const { credits, spendControlReached } = report;
   // Team returns an explicit null balance when both credit flags are false.
   return (
     !credits.hasCredits &&
     !credits.unlimited &&
-    !spendControlReached &&
+    spendControlReached !== true &&
     (credits.balance === null || /^0(?:\.0+)?$/.test(credits.balance))
   );
 }
@@ -391,31 +398,42 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
   const usage = new CodexTokenNormalizer({ defaultModel: target.model });
   let contextUsedFraction: number | undefined;
   let quotaStop = false;
+  let billingFailure: string | undefined;
   function onMessage(method: string, params: unknown) {
     if (!turnId) {
       if (pending.length < 120) pending.push([method, params]);
       return;
     }
     if (method === 'account/rateLimits/updated') {
-      const limits = Quota.safeParse(params);
-      const reports = limits.success ? codexLimits(limits.data) : [];
+      const limits = QuotaUpdate.safeParse(params);
+      const reports = limits.success
+        ? [limits.data.rateLimits, limits.data.rateLimitsByLimitId?.codex].filter(
+            (view) => view !== undefined,
+          )
+        : [];
       const chargesBlocked = reports.length > 0 && reports.every(noCredits);
-      const ordinary = limits.success && limits.data.ordinaryUsageAllowed === true;
+      const ordinaryDenied = limits.success && limits.data.ordinaryUsageAllowed === false;
       if (
         !chargesBlocked ||
-        !ordinary ||
+        ordinaryDenied ||
         reports.some((report) => report.rateLimitReachedType !== null)
       ) {
         quotaStop =
           chargesBlocked &&
-          limits.success &&
-          limits.data.ordinaryUsageAllowed === false &&
+          ordinaryDenied &&
           reports.some(
             (report) =>
               (report.primary?.usedPercent ?? 0) >= 100 ||
               (report.secondary?.usedPercent ?? 0) >= 100,
           );
-        if (!quotaStop) request.onPolicyViolation?.('billing');
+        if (!quotaStop) {
+          billingFailure = !reports.length
+            ? 'codex_quota_update_unknown'
+            : !chargesBlocked
+              ? 'codex_credit_or_spend_veto'
+              : 'codex_ordinary_usage_veto';
+          request.onPolicyViolation?.('billing');
+        }
         abort();
       }
     } else if (method === 'model/rerouted') {
@@ -505,9 +523,11 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
       const delta = usage.getTurnDelta(sessionRef, turnId);
       complete({
         status: quota ? 'waiting_quota' : turn.status === 'completed' ? 'done' : turn.status,
-        ...(typeof turn.error?.codexErrorInfo === 'string'
-          ? { failureCode: turn.error.codexErrorInfo }
-          : {}),
+        ...(billingFailure
+          ? { failureCode: billingFailure }
+          : typeof turn.error?.codexErrorInfo === 'string'
+            ? { failureCode: turn.error.codexErrorInfo }
+            : {}),
         sessionRef,
         effectsUnknown: active.size > 0,
         text: text || null,
@@ -529,6 +549,7 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
     interruptTimer ??= setTimeout(() => {
       complete({
         status: quotaStop ? 'waiting_quota' : 'interrupted',
+        ...(billingFailure ? { failureCode: billingFailure } : {}),
         sessionRef,
         text: text || null,
         effectsUnknown: true,
@@ -569,8 +590,10 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
   }
 }
 
-// Add the exact profile after independent X1/X2 acceptance under ADR-0024.
-const approvedReadOnlyProfiles: readonly { version: string; model: string; effort: string }[] = [];
+// X1 and X2 reviewed by the product owner under ADR-0024 on 2026-12-11.
+const approvedReadOnlyProfiles = [
+  { version: '0.173.0', model: 'gpt-6-luna', effort: 'low' },
+] as const;
 
 export async function openCodex(cwd: string) {
   const resolved = await resolveProviderCommand('codex');

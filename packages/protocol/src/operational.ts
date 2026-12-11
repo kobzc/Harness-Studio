@@ -66,6 +66,7 @@ export interface OperationalProposal {
   baselineExcludesChanges?: boolean;
   coverageBasis?: { plan: string; source: 'observed' | 'declared'; attestationExpiresAt?: string };
   requiresAccountConfirmation?: boolean;
+  requiresZeroCreditConfirmation?: boolean;
 }
 
 export interface OperationalAttempt {

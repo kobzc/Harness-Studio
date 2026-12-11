@@ -912,10 +912,14 @@ async fn confirm_operation(
     }
     let mut approved = params.clone();
     if proposal["requiresAccountConfirmation"].as_bool() == Some(true) {
-        let question = match locale.as_str() {
-            Some("en") => "Confirm that the account currently signed in to Antigravity is the account covered by your billing declaration.",
-            Some("es") => "Confirma que la cuenta activa de Antigravity es la cuenta de tu declaración de facturación.",
-            _ => "Confirme que a conta autenticada agora no Antigravity é a conta do seu atestado de cobrança.",
+        let needs_zero = proposal["requiresZeroCreditConfirmation"].as_bool() == Some(true);
+        let question = match (locale.as_str(), needs_zero) {
+            (Some("en"), true) => "Confirm that the Google One AI credit balance was exactly 0 within the last five minutes for the same account currently signed in to Antigravity and covered by your billing declaration.\n\nhttps://one.google.com/ai/activity",
+            (Some("es"), true) => "Confirma que en los últimos cinco minutos el saldo de créditos de IA en Google One fue exactamente 0 para la cuenta activa de Antigravity y de tu declaración de facturación.\n\nhttps://one.google.com/ai/activity",
+            (_, true) => "Confirme que, nos últimos cinco minutos, o Google One mostrou exatamente 0 créditos de IA na mesma conta autenticada no Antigravity e vinculada ao seu atestado de cobrança.\n\nhttps://one.google.com/ai/activity",
+            (Some("en"), false) => "Confirm that the account currently signed in to Antigravity is the account covered by your billing declaration.",
+            (Some("es"), false) => "Confirma que la cuenta activa de Antigravity es la cuenta de tu declaración de facturación.",
+            (_, false) => "Confirme que a conta autenticada agora no Antigravity é a conta do seu atestado de cobrança.",
         };
         let (send, receive) = oneshot::channel();
         window
@@ -932,6 +936,9 @@ async fn confirm_operation(
             return Err(denied());
         }
         approved["accountConfirmed"] = Value::Bool(true);
+        if needs_zero {
+            approved["zeroCreditConfirmed"] = Value::Bool(true);
+        }
     }
     let selection = state.selection.current(revision).await.ok_or_else(denied)?;
     approved["nativeApproved"] = Value::Bool(true);

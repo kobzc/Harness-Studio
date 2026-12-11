@@ -12,7 +12,12 @@ const id = z.string().min(1).max(256);
 const initSchema = z.object({
   protocolVersion: z.literal(1),
   agentInfo: z.object({ version: id }).optional(),
-  agentCapabilities: z.object({ loadSession: z.boolean().optional() }).optional(),
+  agentCapabilities: z
+    .object({
+      loadSession: z.boolean().optional(),
+      sessionCapabilities: z.object({ resume: z.object({}).optional() }).optional(),
+    })
+    .optional(),
 });
 const configSchema = z.object({
   configOptions: z
@@ -205,7 +210,7 @@ export async function runAcp(
   let prompted = false;
   const pending = new Set<string>();
   const removeEvents = peer.onNotification((method, raw) => {
-    if (method !== 'session/update') return;
+    if (method !== 'session/update' || !prompted) return;
     const parsed = updateSchema.safeParse(raw);
     if (!parsed.success || parsed.data.sessionId !== sessionId) return;
     const update = parsed.data.update;
@@ -256,7 +261,8 @@ export async function runAcp(
   try {
     const init = await initializeAcp(peer, cliVersion);
     const resume = request.resumeSession;
-    if (resume && !init.agentCapabilities?.loadSession)
+    const canResume = !!init.agentCapabilities?.sessionCapabilities?.resume;
+    if (resume && !canResume && !init.agentCapabilities?.loadSession)
       throw new Error('ACP resume is unavailable.');
     const mode = writes ? 'default' : 'plan';
     const mcpServers = request.bridgeUrl
@@ -275,7 +281,10 @@ export async function runAcp(
     const values = { cwd: request.worktree, mcpServers };
     const session = sessionSchema.parse(
       resume
-        ? await peer.request('session/load', { ...values, sessionId: resume })
+        ? await peer.request(canResume ? 'session/resume' : 'session/load', {
+            ...values,
+            sessionId: resume,
+          })
         : await peer.request('session/new', values),
     );
     sessionId = session.sessionId ?? resume;

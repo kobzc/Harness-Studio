@@ -10,6 +10,11 @@ import {
 import { parseClaudeUsageOutput } from '../../telemetry/quota/claude.js';
 import { executeAcp, probeAcp } from './acp.js';
 import {
+  AGY_CREDITS_DECLARATION_NEEDED,
+  AGY_CREDITS_SOURCE,
+  AGY_DECLARATION_TTL,
+  AGY_DECLARED_CREDITS_VERSION,
+  AGY_GOOGLE_ONE_SOURCE,
   AGY_JSON_CREDITS_VERSION,
   ANTIGRAVITY_CREDITS_ARGS,
   AntigravityUsage,
@@ -85,10 +90,10 @@ export function claudeToolArgs(request: Pick<TurnRequest, 'access' | 'bridgeUrl'
   ];
 }
 
-// M0 recorded Haiku requested in plan mode and Sonnet actually used.
-const approvedClaudePlanTargets: readonly string[] = [];
+// C2/C3 confirmed Sonnet in plan mode. M0 recorded a substitution when requesting Haiku.
+const approvedClaudePlanModel = 'claude-sonnet-5-5';
 export function claudePlanTargetApproved(model: string) {
-  return approvedClaudePlanTargets.includes(model);
+  return model === approvedClaudePlanModel;
 }
 
 const ClaudeFrame = z.object({
@@ -325,7 +330,11 @@ export const claudeAdapter: OperationalAdapter = {
   composesCoverage: true,
   supportsReadOnlyAdmission: (release, target) =>
     release === '2.1.334' &&
-    (target ? claudePlanTargetApproved(target.model) : approvedClaudePlanTargets.length > 0),
+    (!target ||
+      (claudePlanTargetApproved(target.model) &&
+        target.effort === 'low' &&
+        target.speed === 'standard' &&
+        target.serviceTier === 'standard')),
   async open(cwd) {
     const resolved = await resolveProviderCommand('claude');
     const cliVersion = await version(resolved, cwd);
@@ -378,11 +387,7 @@ export const claudeAdapter: OperationalAdapter = {
           stableWorkspaceObserved: confirmed && !!orgId,
           quota,
           ordinaryUsageAllowed: report ? true : null,
-          models: approvedClaudePlanTargets.map((id) => ({
-            id,
-            efforts: ['low', 'medium', 'high'],
-            tier: null,
-          })),
+          models: active ? [{ id: approvedClaudePlanModel, efforts: ['low'], tier: null }] : [],
         };
         const identity =
           active && confirmed && orgId && plan
@@ -421,8 +426,14 @@ export const antigravityAdapter: OperationalAdapter = {
   provider: 'antigravity',
   runtime: 'agy-acp',
   composesCoverage: true,
-  // Resume and the manual release gate still require the A1–A3 evidence.
-  supportsReadOnlyAdmission: () => false,
+  // A2/A3 and the Google One declaration were accepted by the product owner on 2026-12-11.
+  supportsReadOnlyAdmission: (release, target) =>
+    release === AGY_DECLARED_CREDITS_VERSION &&
+    (!target ||
+      (target.model === 'gemini-4-hydrogen' &&
+        target.effort === 'low' &&
+        target.speed === 'standard' &&
+        target.serviceTier === 'standard')),
   async open(cwd) {
     const resolved = await resolveProviderCommand('agy');
     const cliVersion = await version(resolved, cwd);
@@ -453,6 +464,15 @@ export const antigravityAdapter: OperationalAdapter = {
             : [];
         const credit =
           credits?.code === 0 ? antigravityCreditBalance(JSON.parse(credits.stdout)) : undefined;
+        const declarationSupported =
+          cliVersion === AGY_DECLARED_CREDITS_VERSION &&
+          credit === undefined &&
+          scope?.action !== 'isolated_write_session';
+        const declaredAt = scope?.antigravityCreditConfirmedAt;
+        const age = typeof declaredAt === 'number' ? Date.now() - declaredAt : Infinity;
+        const declaredZero =
+          declarationSupported && Number.isFinite(age) && age >= 0 && age < AGY_DECLARATION_TTL;
+        const noCredits = credit === 0 || declaredZero;
         const goodQuota = quota.some(
           (window) => window.bucket === 'gemini' && window.state === 'observed',
         );
@@ -465,7 +485,7 @@ export const antigravityAdapter: OperationalAdapter = {
           quota,
           plan: profile?.tier ?? null,
           models: profile?.models ?? [],
-          ordinaryUsageAllowed: credit === 0 && goodQuota ? true : null,
+          ordinaryUsageAllowed: noCredits && goodQuota ? true : null,
         };
         const identity =
           goodQuota && plan !== 'unknown'
@@ -488,9 +508,15 @@ export const antigravityAdapter: OperationalAdapter = {
             ? {
                 identity,
                 evidence: composeCoverage(connection, identity, scope, {
-                  allowed: credit === 0,
-                  source: 'agy /credits',
-                  value: credit === undefined ? 'unavailable' : String(credit),
+                  allowed: noCredits,
+                  source: declaredZero ? AGY_GOOGLE_ONE_SOURCE : AGY_CREDITS_SOURCE,
+                  value: declaredZero
+                    ? 'zero_declared'
+                    : declarationSupported
+                      ? AGY_CREDITS_DECLARATION_NEEDED
+                      : credit === undefined
+                        ? 'unavailable'
+                        : String(credit),
                 }),
               }
             : null,
