@@ -594,7 +594,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       releaseDatabase = acquireCoreOwnership(realpathSync(db.path), 'database');
     }
     runs?.recover();
-    operations?.store.recover();
+    await operations?.store.recover(paths.dataDir);
     await storage?.recover();
     if (options.supervision) {
       await options.supervision.publish(paths.tokenPath);

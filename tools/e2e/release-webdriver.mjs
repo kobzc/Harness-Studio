@@ -1466,23 +1466,18 @@ try {
     await runText(paused.id, 'Checkpoint salvo');
     await screenshot('fixture-paused');
 
-    await button('Harness Studio · abrir o Dispatcher');
-    await clickText('Direto', '[role=radiogroup] label');
-    const openFixtureControls = async () => {
-      const open = await execute(
-        'return document.querySelector("[data-dispatcher-mode=direct] details")?.open;',
-      );
-      if (!open) await clickText('Execução por fixture', 'summary');
+    const openFixtureTask = async () => {
+      await press('\uE009', 'k');
+      await clickText('Abrir Tarefas e relatórios', '[role=option]');
+      await clickText(taskTitle, 'li button span.font-medium');
     };
-    await openFixtureControls();
-    await selectValue('[data-dispatcher-mode=direct] details label select', firstFixture.taskId);
-    const direct = '[data-dispatcher-mode=direct] select[id$=-provider]';
-    await selectValue(direct, 'codex');
-    await selectValue('[data-dispatcher-mode=direct] select[id$=-scenario]', 'extended');
+    await openFixtureTask();
+    await selectValue(taskAdapter, 'codex');
+    await selectValue(taskScenario, 'extended');
     await waitStartEnabled();
     await button('Continuar do checkpoint');
     const running = await waitRun(
-      'Dispatcher started Codex from the checkpoint',
+      'Task controls started Codex from the checkpoint',
       (run) =>
         run.status === 'running' &&
         run.provider === 'codex' &&
@@ -1510,10 +1505,9 @@ try {
     await runText(recovered.id, 'Recuperada após reiniciar o core');
     await screenshot('fixture-recovered');
 
-    await openFixtureControls();
-    await selectValue('[data-dispatcher-mode=direct] details label select', firstFixture.taskId);
-    await selectValue(direct, 'claude');
-    await selectValue('[data-dispatcher-mode=direct] select[id$=-scenario]', 'success');
+    await openFixtureTask();
+    await selectValue(taskAdapter, 'claude');
+    await selectValue(taskScenario, 'success');
     await waitStartEnabled();
     await button('Continuar do checkpoint');
     const continued = await waitRun(
@@ -1539,9 +1533,10 @@ try {
     );
     await screenshot('fixture-session-history');
     checks.push(
-      'Paused after progress, handed off to Codex in the Dispatcher, restarted the core mid-run, and completed the recovered checkpoint in Claude',
+      'Paused after progress, handed off to Codex from the task, restarted the core mid-run, and completed the recovered checkpoint in Claude',
     );
 
+    await button('Harness Studio · abrir o Dispatcher');
     await clickText('Zero-Cota', '[role=radiogroup] label');
     await button('Última tarefa');
     await eventually('Zero-Cota reads the latest durable run', () =>
@@ -1638,6 +1633,20 @@ try {
         prompt: 'Inspect the isolated QA baseline.',
       });
       assert.equal(proposal.authorization, 'awaiting_native_evidence');
+    }
+    if (plannedEnabled) {
+      await button('Harness Studio · abrir o Dispatcher');
+      await clickText('Direto', 'label');
+      await eventually('the operational composer shows a native send action', () =>
+        execute(`const view = document.querySelector('[data-dispatcher-mode="direct"]');
+          return !!view?.querySelector('button[type=submit]')?.textContent.includes('Enviar ao provedor')
+            && ![...view.querySelectorAll('summary')].some(summary => summary.textContent.includes('Fixture'));`),
+      );
+      await screenshot('dispatcher-operational');
+      await clickText('Zero-Cota', 'label');
+      checks.push(
+        'The packaged Direct composer exposed governed send and omitted fixture controls',
+      );
     }
     await assert.rejects(
       desktopRpc('dispatch.operation.confirm', {

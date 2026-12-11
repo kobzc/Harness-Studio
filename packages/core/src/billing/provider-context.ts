@@ -26,6 +26,8 @@ export const ProviderIdentitySchema = z.strictObject({
   plan: PlanIdSchema,
   source: z.string().min(1),
   accountKind: z.enum(['personal', 'workspace']).optional(),
+  identityKind: z.enum(['observed_pair', 'declared', 'observed']).optional(),
+  cliVersion: z.string().optional(),
 });
 export type ProviderIdentity = z.infer<typeof ProviderIdentitySchema>;
 export const AdmissionActionSchema = z.enum(['read_only_session', 'isolated_write_session']);
@@ -54,6 +56,15 @@ export const ContextEvidenceSchema = z.strictObject({
     }),
   ),
   quota: z.array(QuotaWindowSchema),
+  composition: z
+    .object({
+      catalogVersion: z.string(),
+      identity: z.enum(['observed_pair', 'declared', 'observed']),
+      observations: z.array(
+        z.object({ source: z.string(), value: z.string(), observedAt: Timestamp }),
+      ),
+    })
+    .optional(),
   attestations: z.array(
     z.strictObject({
       projectId: z.string().min(1),
@@ -62,6 +73,7 @@ export const ContextEvidenceSchema = z.strictObject({
       name: z.string().min(1),
       value: z.boolean(),
       attestedAt: z.iso.datetime(),
+      source: z.literal('native_user_confirmation').optional(),
     }),
   ),
 });
@@ -80,6 +92,7 @@ export const ProviderContextSchema = z.strictObject({
   observedAt: Timestamp,
   expiresAt: Timestamp,
   source: z.string().min(1),
+  cliVersion: z.string().optional(),
   evidence: ContextEvidenceSchema,
   evidenceRevision: z.string().nullable(),
   revokedAttestations: z.record(z.string(), Timestamp),
@@ -230,12 +243,14 @@ export function authorizeReadOnlyTarget(
     speed: target.speed,
     serviceTier: target.serviceTier,
     allowAdditionalBilling: false,
+    projectRoot: project.rootPath,
     attestations: evidence.attestations
       .filter(
         (proof) =>
           proof.action === action &&
           matchesProject(proof) &&
-          Date.parse(proof.attestedAt) >= context.generationStartedAt &&
+          (proof.source === 'native_user_confirmation' ||
+            Date.parse(proof.attestedAt) >= context.generationStartedAt) &&
           Date.parse(proof.attestedAt) > (context.revokedAttestations[proof.name] ?? -1) &&
           Date.parse(proof.attestedAt) <= now,
       )

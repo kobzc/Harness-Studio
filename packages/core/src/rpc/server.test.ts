@@ -317,6 +317,7 @@ describe('rpc/server', () => {
           provider: 'claude',
           name: 'usage_credits_off',
           value: false,
+          nativeRevision: 'revoke',
         })
       ).error,
     ).toBeUndefined();

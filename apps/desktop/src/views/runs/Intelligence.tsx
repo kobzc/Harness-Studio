@@ -233,12 +233,15 @@ export function QuotaContinuation({ run }: { run: OperationalAttempt }) {
                   {' · '}
                   {t(`dispatcher.preview.${option.reason}`)}
                 </span>
-                {plan.data?.state === 'ready_to_confirm' &&
-                  option.availability === 'ok' &&
+                {plan.data?.context &&
+                  plan.data.state !== 'expired' &&
+                  (option.target.provider !== run.provider ||
+                    Date.parse(plan.data.nextCheckAt) <= Date.now()) &&
+                  ['ok', 'unverified'].includes(option.availability) &&
                   plan.data.alternatives.findIndex(
                     (item) =>
                       item.option.target.provider === option.target.provider &&
-                      item.option.availability === 'ok',
+                      ['ok', 'unverified'].includes(item.option.availability),
                   ) === index && (
                     <button
                       className={runButton}

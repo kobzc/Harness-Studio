@@ -100,8 +100,9 @@ import { buildProjectReport, ReportBuildError } from '../report/build.js';
 import { decideRoute, listDispatchOptions } from '../routing/decision.js';
 import { recommend } from '../routing/recommend.js';
 import { RoutingService, RoutingServiceError } from '../routing/service.js';
-import { continuationPlan } from '../runs/continuation.js';
+import { canPrepareContinuation, continuationPlan } from '../runs/continuation.js';
 import { type OperationalService, OperationError } from '../runs/operational.js';
+import { summarizeOperationalRun } from '../runs/operational-store.js';
 import { QuotaAutomation } from '../runs/quota-automation.js';
 import { FixtureRunError, type FixtureRunService, runSummary } from '../runs/service.js';
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
@@ -244,6 +245,7 @@ const AttestationsSetParamsSchema = z.object({
   provider: ProviderIdSchema,
   name: z.string().min(1),
   value: z.boolean(),
+  nativeRevision: z.string().optional(),
 });
 
 const PerfMarkParamsSchema = z.object({
@@ -555,16 +557,52 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
 
   registry.register('attestations.list', {
     paramsSchema: AttestationsListParamsSchema,
-    handler: (rawParams) => {
+    handler: (rawParams, ctx) => {
       const { provider } = rawParams as z.infer<typeof AttestationsListParamsSchema>;
+      if (ctx.supervised) {
+        const projectId = deps.repos.settings.get<string>(ACTIVE_PROJECT_SETTING_KEY);
+        return (provider ? [provider] : (['antigravity', 'claude'] as const)).flatMap((id) =>
+          (deps.repos.providerContexts.current(id)?.evidence.attestations ?? [])
+            .filter(
+              (entry) =>
+                entry.projectId === projectId &&
+                entry.source === 'native_user_confirmation' &&
+                entry.action === 'read_only_session',
+            )
+            .map(({ name, value, attestedAt }) => ({ provider: id, name, value, attestedAt })),
+        );
+      }
       return deps.repos.attestations.list(provider);
     },
   });
 
+  registry.register('attestations.describe', {
+    paramsSchema: AttestationsSetParamsSchema,
+    handler: (raw, ctx) => {
+      const { provider, name, value } = raw as z.output<typeof AttestationsSetParamsSchema>;
+      if (!ctx.supervised || !REQUIRED_ATTESTATIONS[provider].some((item) => item.name === name))
+        throw new RpcError(
+          RPC_ERROR_CODES.UNAUTHORIZED,
+          'This attestation requires the native desktop.',
+        );
+      if (!value) return { revision: 'revoke' };
+      const id = deps.repos.settings.get<string>(ACTIVE_PROJECT_SETTING_KEY);
+      const project = id ? deps.repos.projects.getById(id) : null;
+      const current = deps.repos.providerContexts.current(provider);
+      if (!project || current?.mode !== 'subscription')
+        throw new RpcError(
+          RPC_DOMAIN_ERROR_CODE,
+          'Select a project and discover the signed-in subscription first.',
+        );
+      return { revision: current.revision, projectRoot: project.rootPath, plan: current.plan };
+    },
+  });
   registry.register('attestations.set', {
     paramsSchema: AttestationsSetParamsSchema,
     handler: (rawParams, context) => {
-      const { provider, name, value } = rawParams as z.infer<typeof AttestationsSetParamsSchema>;
+      const { provider, name, value, nativeRevision } = rawParams as z.infer<
+        typeof AttestationsSetParamsSchema
+      >;
       if (
         context.supervised &&
         !REQUIRED_ATTESTATIONS[provider].some((item) => item.name === name)
@@ -575,12 +613,28 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           { code: 'E_IPC_ATTESTATION_SCOPE' },
         );
       }
-      if (!value) deps.repos.providerContexts.revokeAttestation(provider, name);
-      deps.repos.attestations.set(provider, name, value);
       const projectId = deps.repos.settings.get<string>(ACTIVE_PROJECT_SETTING_KEY);
-      if (context.supervised && projectId && deps.repos.projects.getById(projectId)) {
-        deps.repos.providerContexts.attest(projectId, provider, name, value);
+      if (context.supervised) {
+        if (!value && nativeRevision === 'revoke') {
+          deps.repos.providerContexts.revokeAttestation(provider, name);
+          deps.repos.attestations.set(provider, name, false);
+          return {};
+        }
+        const current = deps.repos.providerContexts.current(provider);
+        if (
+          !value ||
+          !nativeRevision ||
+          nativeRevision !== current?.revision ||
+          !projectId ||
+          !deps.repos.projects.getById(projectId) ||
+          !deps.repos.providerContexts.attest(projectId, provider, name, value)
+        )
+          throw new RpcError(
+            RPC_ERROR_CODES.UNAUTHORIZED,
+            'The native attestation scope expired or changed.',
+          );
       }
+      deps.repos.attestations.set(provider, name, value);
       return {};
     },
   });
@@ -1345,7 +1399,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         });
         const operationalRuns =
           deps.operations?.store.list(projectId, taskId).map((run) => ({
-            ...run,
+            ...summarizeOperationalRun(run),
             verificationEvents: deps.repos.events.listRecent(25, {
               projectId,
               runId: run.id,
@@ -2033,6 +2087,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       );
       return {
         task,
+        attempt,
         plan: continuationPlan(attempt, recommendations.candidates, memory, Date.now()),
       };
     };
@@ -2051,11 +2106,17 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         operationCall(() => {
           const { projectId, runId, provider } = raw as z.output<typeof ResumePrepareSchema>;
           const project = requireActiveDesktop(projectId, ctx);
-          const { task, plan } = continuationFor(projectId, runId);
+          const { task, plan, attempt } = continuationFor(projectId, runId);
           const target = plan?.alternatives.find(
-            (item) => item.option.target.provider === provider && item.option.availability === 'ok',
+            (item) =>
+              item.option.target.provider === provider &&
+              ['ok', 'unverified'].includes(item.option.availability),
           )?.option.target;
-          if (plan?.state !== 'ready_to_confirm' || !plan.context || !target)
+          if (
+            !plan?.context ||
+            !target ||
+            !canPrepareContinuation(plan, attempt, provider, Date.now())
+          )
             throw new OperationError(
               'OPERATION_EVIDENCE_UNAVAILABLE',
               'No eligible successor has been observed.',
@@ -2066,11 +2127,11 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
               taskId: task.id,
               checkpointId: plan.checkpointId,
               prompt: plan.context,
-              target,
+              target: { ...target, serviceTier: 'standard' },
             },
             project,
             task,
-            routeGuard(projectId, ctx, true),
+            routeGuard(projectId, ctx, false),
           );
         }),
     });
@@ -2229,7 +2290,23 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           const request = raw as z.output<typeof OperationalPrepareSchema>;
           const project = requireProject(request.projectId);
           active(request.projectId, ctx);
-          const task = deps.repos.tasks.getById(request.taskId);
+          const priorRun = request.previousRunId
+            ? operations.store.get(project.id, request.previousRunId)
+            : null;
+          const taskId = request.taskId ?? priorRun?.taskId;
+          if (request.previousRunId && (!priorRun || priorRun.taskId !== taskId))
+            throw new OperationError(
+              'NATIVE_RESUME_UNAVAILABLE',
+              'The conversation turn is unavailable.',
+            );
+          const task = taskId
+            ? deps.repos.tasks.getById(taskId)
+            : await tasksService.create({
+                projectId: project.id,
+                title:
+                  redact(request.prompt).split(/\r?\n/, 1)[0]?.trim().slice(0, 120) || 'Dispatcher',
+                class: 'N1',
+              });
           if (task?.projectId !== project.id)
             throw new OperationError('TASK_NOT_FOUND', 'Task unavailable in this project.');
           return operations.prepare(request, project, task, routeGuard(project.id, ctx, false));
@@ -2264,7 +2341,9 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       handler: (raw) => {
         const { projectId, taskId } = raw as z.output<typeof OperationListSchema>;
         operations.store.expireQueue();
-        return operations.store.list(requireProject(projectId).id, taskId);
+        return operations.store
+          .list(requireProject(projectId).id, taskId)
+          .map(summarizeOperationalRun);
       },
     });
     registry.register('operations.get', {

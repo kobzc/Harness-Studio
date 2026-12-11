@@ -24,6 +24,7 @@ export interface SpawnSafeOptions {
   env: Record<string, string>;
   timeoutMs?: number;
   maxStdoutBytes?: number;
+  streamStdout?: boolean;
   stdin?: 'pipe' | 'ignore';
 }
 
@@ -150,28 +151,29 @@ export function spawnSafe(cmd: ResolvedCommand, args: string[], opts: SpawnSafeO
   let closed = false;
   let settled = false;
 
-  child.stdout?.on('data', (chunk: Buffer | string) => {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
-    if (stdoutBytes >= maxStdoutBytes) {
-      if (buf.length > 0) {
+  if (!opts.streamStdout)
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      if (stdoutBytes >= maxStdoutBytes) {
+        if (buf.length > 0) {
+          truncated = true;
+        }
+        return;
+      }
+
+      const remaining = maxStdoutBytes - stdoutBytes;
+      if (buf.length > remaining) {
+        if (remaining > 0) {
+          stdoutChunks.push(buf.subarray(0, remaining));
+          stdoutBytes += remaining;
+        }
         truncated = true;
+        return;
       }
-      return;
-    }
 
-    const remaining = maxStdoutBytes - stdoutBytes;
-    if (buf.length > remaining) {
-      if (remaining > 0) {
-        stdoutChunks.push(buf.subarray(0, remaining));
-        stdoutBytes += remaining;
-      }
-      truncated = true;
-      return;
-    }
-
-    stdoutChunks.push(buf);
-    stdoutBytes += buf.length;
-  });
+      stdoutChunks.push(buf);
+      stdoutBytes += buf.length;
+    });
 
   child.stderr?.on('data', (chunk: Buffer | string) => {
     const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;

@@ -1,16 +1,27 @@
-import type { DispatchTarget, OperationalAttempt, ProviderId } from '@hs/protocol';
-import { Lock, Send, Zap } from 'lucide-react';
-import { type FormEvent, type KeyboardEvent, useId, useState } from 'react';
+import type {
+  DispatchTarget,
+  OperationalAttempt,
+  OperationalProposal,
+  ProviderId,
+} from '@hs/protocol';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Zap } from 'lucide-react';
+import { type FormEvent, type KeyboardEvent, useState } from 'react';
 import { type MessageKey, useT } from '../../i18n';
+import { coreCall, coreErrorInfo } from '../../lib/core';
 import type { DispatcherMode } from '../../store/layout';
-import { DispatcherFixtures } from '../runs/FixtureControls';
 import { OperationalLaunch } from '../runs/OperationalRuns';
+import { openRunInDock, runKey } from '../runs/queries';
+import { runButton } from '../runs/RunDetails';
 import { ModeSwitch } from './ModeSwitch';
 import { ResumePicker } from './ResumePicker';
 import { TargetPicker } from './TargetPicker';
 
-/** Version that brings real agent sessions (Direct and Orchestrator send from here on). */
-const SESSIONS_VERSION = '0.2';
+export interface OrchestratorSelection {
+  target: DispatchTarget;
+  coordinator?: 'copilot';
+  role?: 'planning' | 'analysis' | 'research' | 'tests' | 'review';
+}
 
 export interface ComposerProps {
   projectId: string;
@@ -22,6 +33,10 @@ export interface ComposerProps {
   onSend: () => void;
   /** A Zero-Cota question is running. */
   busy: boolean;
+  orchestrator?: OrchestratorSelection | null;
+  followup?: OperationalAttempt | null;
+  onRun?: (run: OperationalAttempt) => void;
+  onResume?: (run: OperationalAttempt | null) => void;
 }
 
 const PLACEHOLDER: Record<DispatcherMode, MessageKey> = {
@@ -43,22 +58,97 @@ export function Composer({
   onDraftChange,
   onSend,
   busy,
+  orchestrator,
+  followup,
+  onRun,
+  onResume,
 }: ComposerProps) {
   const { t } = useT();
-  const reasonId = useId();
+  const client = useQueryClient();
   // The Direct target survives switching to another mode and back.
   const [provider, setProvider] = useState<ProviderId>('codex');
   const [target, setTarget] = useState<DispatchTarget | null>(null);
   const [resume, setResume] = useState<OperationalAttempt | null>(null);
 
-  const sends = mode === 'zero';
-  const canSend = sends && !busy && draft.trim().length > 0;
-  const unavailable = t('workspace.unavailable', { version: SESSIONS_VERSION });
+  const selected = mode === 'direct' ? target : orchestrator?.target;
+  const coordinator = mode === 'orchestrator' ? orchestrator?.coordinator : undefined;
+  const role = mode === 'orchestrator' ? orchestrator?.role : undefined;
+  const previous = mode === 'direct' ? (resume ?? followup) : followup;
+  const matching =
+    previous?.status === 'done' &&
+    previous.provider === selected?.provider &&
+    previous.model === selected?.model &&
+    (previous.coordinator ?? undefined) === coordinator &&
+    (previous.role ?? 'implementation') === (role ?? 'implementation')
+      ? previous
+      : null;
+  const checkpoint = mode === 'direct' && resume?.status !== 'done' ? resume : null;
+  const [preparedDraft, setPreparedDraft] = useState('');
+  const prepare = useMutation({
+    mutationFn: (existingTask?: string): Promise<OperationalProposal> => {
+      if (!selected?.effort) throw new Error(t('ops.selectTarget'));
+      return coreCall('dispatch.operation.prepare', {
+        projectId,
+        taskId: (matching ?? checkpoint)?.taskId ?? existingTask,
+        target: { ...selected, serviceTier: 'standard' },
+        prompt: draft,
+        access: 'read_only',
+        previousRunId: matching?.id,
+        checkpointId: checkpoint?.checkpointId ?? undefined,
+        role,
+        coordinator,
+      });
+    },
+  });
+  const confirm = useMutation({
+    mutationFn: (proposalId: string) =>
+      coreCall('dispatch.operation.confirm', { projectId, proposalId }),
+    onSuccess: (run) => {
+      onDraftChange('');
+      setResume(null);
+      onRun?.(run);
+      openRunInDock(run);
+      void client.invalidateQueries({ queryKey: runKey(projectId) });
+      void client.invalidateQueries({ queryKey: ['tasks', projectId] });
+      void client.invalidateQueries({ queryKey: ['sessions', 'list', projectId] });
+    },
+  });
+  const pending =
+    busy ||
+    prepare.isPending ||
+    confirm.isPending ||
+    (mode !== 'zero' && (followup?.status === 'running' || followup?.status === 'starting'));
+  const sends = mode === 'zero' || Boolean(selected?.effort);
+  const canSend = sends && !pending && draft.trim().length > 0;
+  const send = () => {
+    if (mode === 'zero') {
+      onSend();
+      return;
+    }
+    confirm.reset();
+    setPreparedDraft(draft);
+    prepare.mutate(
+      prepare.data?.target.provider === selected?.provider && preparedDraft === draft
+        ? prepare.data?.taskId
+        : undefined,
+    );
+  };
+  const proposal = prepare.data;
+  const prepared =
+    !confirm.isSuccess &&
+    proposal &&
+    mode !== 'zero' &&
+    preparedDraft === draft &&
+    proposal.target.provider === selected?.provider &&
+    proposal.target.model === selected?.model &&
+    proposal.target.effort === selected?.effort &&
+    proposal.coordinator === coordinator &&
+    (proposal.role ?? 'implementation') === (role ?? 'implementation');
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (canSend) {
-      onSend();
+      send();
     }
   };
 
@@ -66,7 +156,7 @@ export function Composer({
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && sends) {
       event.preventDefault();
       if (canSend) {
-        onSend();
+        send();
       }
     }
   };
@@ -89,7 +179,6 @@ export function Composer({
           rows={2}
           placeholder={t(PLACEHOLDER[mode])}
           aria-label={t('dispatcher.composer.label')}
-          aria-describedby={sends ? undefined : reasonId}
           className="block max-h-64 min-h-14 w-full resize-y bg-transparent px-3 py-2 text-sm text-fg placeholder:text-subtle focus:outline-none"
         />
 
@@ -101,6 +190,7 @@ export function Composer({
                 provider={provider}
                 onProviderChange={(choice) => {
                   setResume(null);
+                  onResume?.(null);
                   setProvider(choice);
                 }}
                 target={target}
@@ -110,7 +200,10 @@ export function Composer({
                 projectId={projectId}
                 provider={provider}
                 selected={resume}
-                onSelect={setResume}
+                onSelect={(run) => {
+                  setResume(run);
+                  onResume?.(run);
+                }}
               />
             </>
           )}
@@ -125,12 +218,10 @@ export function Composer({
             disabled={!canSend}
             className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {sends ? (
-              <Zap className="size-3.5" aria-hidden="true" />
-            ) : (
-              <Lock className="size-3.5" aria-hidden="true" />
-            )}
-            <span>{sends ? (busy ? t('chat.submitting') : t('chat.submit')) : unavailable}</span>
+            <Zap className="size-3.5" aria-hidden="true" />
+            <span>
+              {pending ? t('chat.submitting') : mode === 'zero' ? t('chat.submit') : t('ops.send')}
+            </span>
           </button>
         </div>
       </form>
@@ -143,16 +234,27 @@ export function Composer({
           resumeRun={resume}
         />
       )}
-      {mode === 'direct' && <DispatcherFixtures projectId={projectId} target={target} />}
-
-      {!sends && (
-        <p
-          id={reasonId}
-          role="status"
-          className="flex items-center gap-1.5 border-t border-line px-3 py-1.5 text-[11px] text-muted"
+      {prepared && (
+        <div
+          className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-xs"
+          aria-live="polite"
         >
-          <Send className="size-3 shrink-0" aria-hidden="true" />
-          {t(`dispatcher.reason.${mode}` as MessageKey)}
+          <span>{t(`ops.admission.${proposal.authorization}`)}</span>
+          {proposal.authorization === 'requires_confirmation' && (
+            <button
+              className={runButton}
+              type="button"
+              disabled={pending}
+              onClick={() => confirm.mutate(proposal.id)}
+            >
+              {t('ops.confirm')}
+            </button>
+          )}
+        </div>
+      )}
+      {(prepare.error || confirm.error) && (
+        <p role="alert" className="px-3 py-2 text-xs text-crit">
+          {coreErrorInfo(prepare.error ?? confirm.error).message}
         </p>
       )}
     </div>

@@ -72,6 +72,18 @@ export class DelegationQueue {
     return { ...decode(row), policyVersion: Number(row.policy_version) };
   }
 
+  dependenciesReady(ticket: DelegationRequest, projectId: string) {
+    return (ticket.dependsOn ?? []).every((id) => {
+      const dependency = this.get(projectId, id);
+      return (
+        dependency.taskId === ticket.taskId &&
+        dependency.state === 'started' &&
+        dependency.childRunId !== null &&
+        this.store.get(projectId, dependency.childRunId)?.status === 'done'
+      );
+    });
+  }
+
   update(
     projectId: string,
     id: string,
@@ -97,6 +109,7 @@ export class DelegationQueue {
         ticket.access === 'read_only' &&
         ticket.mode === 'semi_autonomous' &&
         this.automatic.has(ticket.parentRunId) &&
+        this.dependenciesReady(ticket, projectId) &&
         this.store.get(projectId, ticket.parentRunId)?.status === 'done',
     );
   }
@@ -147,6 +160,41 @@ export class DelegationQueue {
       return { artifactId, bytes };
     };
     return [
+      {
+        name: 'hs_peer_results',
+        description:
+          'Read recorded peer results in the current conversation. Review results are evidence only.',
+        inputSchema: z.toJSONSchema(noArgs),
+        call: (raw) => {
+          admit();
+          noArgs.parse(raw);
+          const ids = new Set(
+            this.store
+              .list(parent.projectId, parent.taskId)
+              .filter((run) => run.conversationId === parent.conversationId)
+              .map((run) => run.id),
+          );
+          return this.list(parent.projectId)
+            .filter(
+              (ticket) =>
+                ticket.taskId === parent.taskId &&
+                (ticket.parentRunId === parent.id || ids.has(ticket.parentRunId)),
+            )
+            .slice(0, 8)
+            .map((ticket) => {
+              const child = ticket.childRunId
+                ? this.store.get(parent.projectId, ticket.childRunId)
+                : null;
+              return {
+                id: ticket.id,
+                role: ticket.role,
+                status: child?.status ?? ticket.state,
+                dependsOn: ticket.dependsOn,
+                result: child?.status === 'done' ? child.result?.slice(0, 2048) : null,
+              };
+            });
+        },
+      },
       {
         name: 'hs_task_context',
         description: 'Read the active task and essential context scoped to this turn.',
@@ -258,6 +306,10 @@ export class DelegationQueue {
         call: (raw) => {
           admit();
           const input = DelegationRequestSchema.parse(raw);
+          for (const id of input.dependsOn ?? []) {
+            if (this.get(parent.projectId, id).taskId !== parent.taskId)
+              throw new Error('Dependency is outside the task.');
+          }
           if (input.target.speed !== 'standard' || input.target.serviceTier !== 'standard')
             throw new Error('Only standard coverage is allowed.');
           if ((input.role === 'implementation') !== (input.access === 'isolated_write'))

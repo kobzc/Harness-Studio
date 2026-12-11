@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { PlanIdSchema } from '@hs/protocol';
 import { z } from 'zod';
+import { composeCoverage } from '../../billing/compose-coverage.js';
 import { ClaudeTokenNormalizer } from '../../telemetry/normalize/claude.js';
 import { parseAntigravityUsagePayload } from '../../telemetry/quota/antigravity.js';
-import { executeAcp } from './acp.js';
+import { parseClaudeUsageOutput } from '../../telemetry/quota/claude.js';
+import { executeAcp, probeAcp } from './acp.js';
 import {
   type OperationalAdapter,
   type TurnRequest,
@@ -16,12 +19,17 @@ const AuthStatus = z.object({
   authMethod: z.string().nullish(),
   orgName: z.string().nullish(),
   subscriptionType: z.string().nullish(),
+  accountId: z.string().min(1).max(256).nullish(),
+  orgId: z.string().min(1).max(256).nullish(),
 });
 const ClaudeResult = z.object({
   type: z.literal('result'),
   session_id: z.string().max(256),
   is_error: z.boolean(),
   subtype: z.string().max(80).optional(),
+  terminal_reason: z.string().max(80).optional(),
+  api_error_status: z.number().nullish(),
+  usage: z.object({ service_tier: z.string().optional(), speed: z.string().optional() }).optional(),
   result: z.string().optional(),
   model_usage_since_last_result: z.record(z.string(), z.unknown()).optional(),
 });
@@ -35,7 +43,7 @@ export function claudeToolArgs(request: Pick<TurnRequest, 'access' | 'bridgeUrl'
         '--mcp-config',
         JSON.stringify({ mcpServers: { hs: { type: 'http', url: request.bridgeUrl } } }),
       ]
-    : [];
+    : ['--mcp-config', '{"mcpServers":{}}'];
   return [
     '--permission-mode',
     writes ? 'default' : 'plan',
@@ -53,6 +61,191 @@ export function claudeToolArgs(request: Pick<TurnRequest, 'access' | 'bridgeUrl'
         ]
       : []),
   ];
+}
+
+// M0 recorded Haiku requested in plan mode and Sonnet actually used.
+const approvedClaudePlanTargets: readonly string[] = [];
+export function claudePlanTargetApproved(model: string) {
+  return approvedClaudePlanTargets.includes(model);
+}
+
+const ClaudeFrame = z.object({
+  type: z.string(),
+  subtype: z.string().optional(),
+  session_id: z.string().optional(),
+  model: z.string().optional(),
+  permissionMode: z.string().optional(),
+  apiKeySource: z.string().optional(),
+  message: z
+    .object({
+      model: z.string().optional(),
+      content: z
+        .array(
+          z.object({
+            type: z.string(),
+            name: z.string().max(160).optional(),
+            text: z.string().optional(),
+            id: z.string().optional(),
+            tool_use_id: z.string().optional(),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  event: z
+    .object({
+      type: z.string(),
+      delta: z.object({ type: z.string(), text: z.string().optional() }).optional(),
+    })
+    .optional(),
+  rate_limit_info: z
+    .object({
+      status: z.string().optional(),
+      resetsAt: z.number().int().positive().max(4_102_444_800).optional(),
+      overageStatus: z.string().optional(),
+      isUsingOverage: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+export function claudeStreamReceiver(
+  cliVersion: string,
+  request: TurnRequest,
+  stopForQuota: () => void,
+) {
+  const usage = new ClaudeTokenNormalizer({ cliVersion });
+  const { signal, target } = request;
+  let sessionRef: string | null = null;
+  let text = '';
+  let streamed = false;
+  let initialized = false;
+  let sawOverage = false;
+  let violation = false;
+  let exhausted = false;
+  let retryAt: string | undefined;
+  let terminal: TurnResult | undefined;
+  const tools = new Set<string>();
+  const fail = (kind: 'billing' | 'target') => {
+    if (!violation) request.onPolicyViolation?.(kind);
+    violation = true;
+  };
+  const add = (chunk: string) => {
+    text = (text + chunk).slice(0, 1_000_000);
+    if (!violation) request.onEvent({ type: 'message', text: chunk });
+  };
+  function receive(raw: unknown) {
+    const parsed = ClaudeFrame.safeParse(raw);
+    if (!parsed.success) return;
+    const frame = parsed.data;
+    if (sessionRef && frame.session_id && frame.session_id !== sessionRef) {
+      fail('target');
+      return;
+    }
+    if (frame.type === 'system' && frame.subtype === 'init') {
+      sessionRef = frame.session_id ?? null;
+      initialized = sessionRef !== null;
+      if (frame.apiKeySource !== 'none') fail('billing');
+      if (
+        frame.model !== target.model ||
+        frame.permissionMode !== (request.access === 'isolated_write' ? 'default' : 'plan') ||
+        (request.resumeSession && sessionRef !== request.resumeSession)
+      )
+        fail('target');
+    }
+    if (frame.type === 'rate_limit_event') {
+      const rate = frame.rate_limit_info;
+      sawOverage = true;
+      if (rate?.isUsingOverage !== false || rate?.overageStatus !== 'rejected') fail('billing');
+      if (rate?.status === 'rejected' && !violation) {
+        exhausted = true;
+        if (rate.resetsAt) retryAt = new Date(rate.resetsAt * 1000).toISOString();
+        stopForQuota();
+      }
+    }
+    if (
+      frame.type === 'stream_event' &&
+      frame.event?.delta?.type === 'text_delta' &&
+      frame.event.delta.text
+    ) {
+      streamed = true;
+      add(frame.event.delta.text);
+    }
+    if (frame.type === 'assistant') {
+      const assistantModel = frame.message?.model;
+      if (assistantModel && assistantModel !== '<synthetic>' && assistantModel !== target.model)
+        fail('target');
+      for (const item of frame.message?.content ?? []) {
+        if (!streamed && item.type === 'text' && item.text) add(item.text);
+        if (item.type === 'tool_use' && item.id && !tools.has(item.id)) {
+          tools.add(item.id);
+          request.onEvent({ type: 'tool_started', id: item.id, tool: item.name });
+        }
+      }
+      streamed = false;
+    } else if (frame.type === 'user') {
+      for (const item of frame.message?.content ?? [])
+        if (item.type === 'tool_result' && item.tool_use_id && tools.delete(item.tool_use_id))
+          request.onEvent({ type: 'tool_finished', id: item.tool_use_id });
+    }
+    const result = ClaudeResult.safeParse(raw);
+    if (!result.success) return;
+    const body = result.data;
+    const cancelled = signal.aborted || body.terminal_reason === 'aborted_streaming';
+    const models = Object.keys(body.model_usage_since_last_result ?? {});
+    const matched =
+      models.length === 1 &&
+      models[0] === target.model &&
+      body.usage?.service_tier === 'standard' &&
+      body.usage?.speed === 'standard';
+    if (!cancelled && !body.is_error && (!matched || !initialized)) fail('target');
+    if (!cancelled && !body.is_error && !sawOverage && !violation) fail('billing');
+    let deltas: ReturnType<ClaudeTokenNormalizer['push']> = [];
+    if (matched && !violation) {
+      try {
+        deltas = usage.push(raw).filter((delta) => delta.verified);
+      } catch {}
+    }
+    terminal = {
+      status: violation
+        ? 'failed'
+        : exhausted
+          ? 'waiting_quota'
+          : cancelled
+            ? 'interrupted'
+            : body.is_error
+              ? 'failed'
+              : 'done',
+      sessionRef: body.session_id,
+      text: body.result ?? (text || null),
+      effectsUnknown: tools.size > 0,
+      usage: deltas,
+      retryAt,
+      failureCode: violation
+        ? 'effective_profile_mismatch'
+        : body.is_error
+          ? (body.terminal_reason ?? body.subtype)
+          : undefined,
+      ...(!violation && matched && !body.is_error ? { effectiveTarget: target } : {}),
+    };
+    return true;
+  }
+  return {
+    receive,
+    finish: (): TurnResult =>
+      terminal ?? {
+        status: violation
+          ? 'failed'
+          : exhausted
+            ? 'waiting_quota'
+            : signal.aborted
+              ? 'interrupted'
+              : 'failed',
+        sessionRef,
+        text: text || null,
+        retryAt,
+        effectsUnknown: tools.size > 0 || (!signal.aborted && !exhausted),
+      },
+  };
 }
 
 async function runClaude(
@@ -75,6 +268,7 @@ async function runClaude(
     '--output-format',
     'stream-json',
     '--verbose',
+    '--include-partial-messages',
     ...claudeToolArgs(request),
     '--model',
     target.model,
@@ -82,105 +276,116 @@ async function runClaude(
     target.effort,
   ];
   if (request.resumeSession) cli.push('--resume', z.uuid().parse(request.resumeSession));
-  const frame = {
-    type: 'user',
-    message: { role: 'user', content: [{ type: 'text', text: request.prompt }] },
-  };
-  let terminal: TurnResult | undefined;
-  const usage = new ClaudeTokenNormalizer({ cliVersion });
+  const frame = { type: 'user', message: { role: 'user', content: request.prompt } };
+  const quotaStop = new AbortController();
+  const receiver = claudeStreamReceiver(cliVersion, request, () => quotaStop.abort());
   await request.beforeSend();
-  const exit = await runStream(
+  await runStream(
     resolved,
     worktree,
     cli,
     `${JSON.stringify(frame)}\n`,
-    signal,
-    (value) => {
-      const stream = z
-        .object({
-          type: z.string(),
-          event: z
-            .object({
-              type: z.string(),
-              delta: z.object({ type: z.string(), text: z.string().optional() }).optional(),
-            })
-            .optional(),
-        })
-        .safeParse(value);
-      const delta = stream.success ? stream.data.event?.delta : undefined;
-      if (delta?.type === 'text_delta' && delta.text)
-        request.onEvent({ type: 'message', text: delta.text.slice(0, 500) });
-      const parsed = ClaudeResult.safeParse(value);
-      if (!parsed.success) return;
-      const result = parsed.data;
-      // The requested model and system/init can both disagree with actual execution.
-      const used = Object.keys(result.model_usage_since_last_result ?? {});
-      const matched = used.length === 1 && used[0] === target.model;
-      let counters: ReturnType<ClaudeTokenNormalizer['push']> = [];
-      if (result.model_usage_since_last_result) {
-        try {
-          counters = usage.push(value).filter((delta) => delta.verified);
-        } catch {
-          /* Unverified usage. */
-        }
-      }
-      terminal = {
-        status: signal.aborted ? 'interrupted' : result.is_error || !matched ? 'failed' : 'done',
-        sessionRef: result.session_id,
-        text: result.result?.slice(0, 6000) ?? null,
-        effectsUnknown:
-          result.is_error ||
-          !matched ||
-          Boolean(request.resumeSession && request.resumeSession !== result.session_id),
-        usage: counters,
-        ...(!matched
-          ? { failureCode: 'effective_model_mismatch' }
-          : result.subtype
-            ? { failureCode: result.subtype }
-            : {}),
-        ...(!result.is_error && matched ? { effectiveTarget: target } : {}),
-      };
-      return true;
-    },
-    `${JSON.stringify({ type: 'control_request', request_id: randomUUID(), request: { subtype: 'interrupt' } })}\n`,
+    AbortSignal.any([signal, quotaStop.signal]),
+    receiver.receive,
+    `${JSON.stringify({
+      type: 'control_request',
+      request_id: randomUUID(),
+      request: { subtype: 'interrupt' },
+    })}\n`,
   );
-  return (
-    (exit === 0 ? terminal : undefined) ?? {
-      status: signal.aborted ? 'interrupted' : 'failed',
-      sessionRef: null,
-      text: null,
-      effectsUnknown: true,
-    }
-  );
+  return receiver.finish();
 }
 
 export const claudeAdapter: OperationalAdapter = {
   provider: 'claude',
   runtime: 'claude-streamjson',
-  supportsReadOnlyAdmission: () => false,
+  composesCoverage: true,
+  supportsReadOnlyAdmission: (release) =>
+    release === '2.1.334' && approvedClaudePlanTargets.length > 0,
   async open(cwd) {
     const resolved = await resolveProviderCommand('claude');
     const cliVersion = await version(resolved, cwd);
     return {
-      async probe() {
+      async probe(scope) {
         const reply = await readCommand(resolved, cwd, ['auth', 'status']);
         const status = AuthStatus.parse(JSON.parse(reply.stdout));
+        const plan = PlanIdSchema.safeParse(
+          `claude:${status.subscriptionType?.toLowerCase()}`,
+        ).data;
+        const active =
+          reply.code === 0 &&
+          status.loggedIn &&
+          status.authMethod === 'claude.ai' &&
+          cliVersion === '2.1.334';
+        const activeId = status.accountId ?? status.orgId;
+        const usage = active
+          ? await readCommand(resolved, cwd, [
+              '-p',
+              '/usage',
+              '--output-format',
+              'json',
+              ...claudeToolArgs({ access: 'read_only' }),
+            ])
+          : null;
+        const report =
+          usage?.code === 0
+            ? z
+                .object({
+                  is_error: z.literal(false),
+                  num_turns: z.literal(0),
+                  duration_api_ms: z.literal(0),
+                  local_command: z.literal('usage'),
+                  result: z.string().startsWith('You are currently using your subscription'),
+                })
+                .safeParse(JSON.parse(usage.stdout)).data
+            : undefined;
+        const quota = report ? (await parseClaudeUsageOutput(report, { plan })).windows : [];
+        const connection = {
+          ...unchecked('claude', 'claude-streamjson'),
+          version: cliVersion,
+          observedAt: new Date().toISOString(),
+          state: status.loggedIn ? ('connected' as const) : ('sign_in_required' as const),
+          auth: active
+            ? ('subscription' as const)
+            : status.authMethod === 'api_key'
+              ? ('api_key' as const)
+              : ('unknown' as const),
+          workspaceName: status.orgName ?? null,
+          plan: status.subscriptionType ?? null,
+          accountObserved: !!activeId,
+          quota,
+          ordinaryUsageAllowed: report ? true : null,
+          models: approvedClaudePlanTargets.map((id) => ({
+            id,
+            efforts: ['low', 'medium', 'high'],
+            tier: null,
+          })),
+        };
+        const identity =
+          active && activeId && plan
+            ? {
+                nativeAccountId: activeId,
+                nativeWorkspaceId: status.orgId ?? null,
+                accountKind: status.orgId ? ('workspace' as const) : ('personal' as const),
+                mode: 'subscription' as const,
+                plan,
+                planRaw: status.subscriptionType ?? null,
+                source: 'claude auth status',
+                cliVersion,
+              }
+            : null;
         return {
-          connection: {
-            ...unchecked('claude', 'claude-streamjson'),
-            version: cliVersion,
-            observedAt: new Date().toISOString(),
-            state: status.loggedIn ? 'connected' : 'sign_in_required',
-            auth:
-              status.authMethod === 'claude.ai'
-                ? 'subscription'
-                : status.authMethod === 'api_key'
-                  ? 'api_key'
-                  : 'unknown',
-            workspaceName: status.orgName ?? null,
-            plan: status.subscriptionType ?? null,
-          },
-          authorization: null,
+          connection,
+          authorization: identity
+            ? {
+                identity,
+                evidence: composeCoverage(connection, identity, scope, {
+                  allowed: !!report,
+                  source: 'claude /usage',
+                  value: report ? 'subscription_zero_turns' : 'unavailable',
+                }),
+              }
+            : null,
         };
       },
       run: (request) => runClaude(resolved, cliVersion, request),
@@ -192,50 +397,90 @@ export const claudeAdapter: OperationalAdapter = {
 export const antigravityAdapter: OperationalAdapter = {
   provider: 'antigravity',
   runtime: 'agy-acp',
+  composesCoverage: true,
+  // Resume and the manual release gate still require the A1–A3 evidence.
   supportsReadOnlyAdmission: () => false,
   async open(cwd) {
     const resolved = await resolveProviderCommand('agy');
     const cliVersion = await version(resolved, cwd);
     return {
-      async probe() {
-        const [reply, modelList] = await Promise.all([
-          readCommand(resolved, cwd, ['usage', '--json']),
-          readCommand(resolved, cwd, ['models']).catch(() => null),
+      async probe(scope, preparedProfile) {
+        if (cliVersion !== '1.5.23')
+          return {
+            connection: {
+              ...unchecked('antigravity', 'agy-acp'),
+              version: cliVersion,
+              state: 'unsupported' as const,
+            },
+            authorization: null,
+          };
+        const [usage, credits, profile] = await Promise.all([
+          readCommand(resolved, cwd, ['-p', '/usage', '--output-format', 'json']),
+          readCommand(resolved, cwd, ['-p', '/credits', '--output-format', 'json']),
+          preparedProfile ?? probeAcp(resolved, cwd).catch(() => null),
         ]);
-        const payload: unknown = JSON.parse(reply.stdout);
-        const standalone = z.object({ groups: z.array(z.unknown()) }).safeParse(payload);
-        const normalized = await parseAntigravityUsagePayload(
-          standalone.success ? { command: { name: 'usage', data: standalone.data } } : payload,
+        const plan = profile?.tier === 'g1-pro-tier' ? 'antigravity:pro' : 'unknown';
+        const payload: unknown = JSON.parse(usage.stdout);
+        const usageReport = z
+          .object({ num_turns: z.literal(0), command: z.object({ name: z.literal('usage') }) })
+          .safeParse(payload);
+        const quota =
+          usage.code === 0 && usageReport.success
+            ? (await parseAntigravityUsagePayload(payload, { plan })).windows
+            : [];
+        const credit =
+          credits.code === 0
+            ? z
+                .object({
+                  num_turns: z.literal(0),
+                  command: z.object({
+                    name: z.literal('credits'),
+                    data: z.object({ remaining_credits: z.number().nonnegative() }),
+                  }),
+                })
+                .safeParse(JSON.parse(credits.stdout)).data?.command.data.remaining_credits
+            : undefined;
+        const goodQuota = quota.some(
+          (window) => window.bucket === 'gemini' && window.state === 'observed',
         );
-        const observed = normalized.windows.some((window) => window.state === 'observed');
-        const models = new Map<string, Set<string>>();
-        if (modelList?.code === 0) {
-          for (const line of modelList.stdout.split(/\r?\n/)) {
-            const native = /^\s*(?:[-*]\s+)?((?:gemini|claude|gpt)-[a-z0-9.-]+)(?=\s|[:,]|$)/i.exec(
-              line,
-            )?.[1];
-            if (!native) continue;
-            const effort = /-(low|medium|high|xhigh|max)$/.exec(native)?.[1];
-            const model = effort ? native.slice(0, -effort.length - 1) : native;
-            const efforts = models.get(model) ?? new Set<string>();
-            if (effort) efforts.add(effort);
-            models.set(model, efforts);
-          }
-        }
+        const connection = {
+          ...unchecked('antigravity', 'agy-acp'),
+          version: cliVersion,
+          observedAt: new Date().toISOString(),
+          state: goodQuota ? ('connected' as const) : ('unavailable' as const),
+          auth: goodQuota && plan !== 'unknown' ? ('subscription' as const) : ('unknown' as const),
+          quota,
+          plan: profile?.tier ?? null,
+          models: profile?.models ?? [],
+          ordinaryUsageAllowed: credit === 0 && goodQuota ? true : null,
+        };
+        const identity =
+          goodQuota && plan !== 'unknown'
+            ? {
+                nativeAccountId: `current-local-subscription:${plan}`,
+                nativeWorkspaceId: null,
+                accountKind: 'personal' as const,
+                identityKind: 'declared' as const,
+                mode: 'subscription' as const,
+                plan: 'antigravity:pro' as const,
+                planRaw: profile?.tier ?? null,
+                source: 'agy ACP session/new',
+                cliVersion,
+              }
+            : null;
         return {
-          connection: {
-            ...unchecked('antigravity', 'agy-acp'),
-            version: cliVersion,
-            state: normalized.windows.some((window) => window.reason === 'auth_required')
-              ? 'sign_in_required'
-              : observed
-                ? 'connected'
-                : 'unavailable',
-            quota: normalized.windows,
-            models: [...models].map(([id, efforts]) => ({ id, efforts: [...efforts], tier: null })),
-            observedAt: new Date().toISOString(),
-          },
-          authorization: null,
+          connection,
+          revokeBillingAttestation: credit !== undefined && credit > 0,
+          authorization: identity
+            ? {
+                identity,
+                evidence: composeCoverage(connection, identity, scope, {
+                  allowed: credit === 0,
+                  source: 'agy /credits',
+                  value: credit === undefined ? 'unavailable' : String(credit),
+                }),
+              }
+            : null,
         };
       },
       run: (request) => executeAcp(resolved, cliVersion, request),

@@ -1,4 +1,5 @@
-import type { ChatAnswer } from '@hs/protocol';
+import type { ChatAnswer, OperationalAttempt } from '@hs/protocol';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageSquare, RotateCcw, ServerOff, ShieldCheck, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
@@ -6,8 +7,10 @@ import { coreCall, restartCore } from '../../lib/core';
 import { useLayoutStore } from '../../store/layout';
 import { useUiStore } from '../../store/ui';
 import { DraftInbox } from '../runs/DraftInbox';
+import { openRunInDock, runKey } from '../runs/queries';
+import { runButton } from '../runs/RunDetails';
 import { AnswerCard } from './AnswerCard';
-import { Composer } from './Composer';
+import { Composer, type OrchestratorSelection } from './Composer';
 import { OrchestratorPanel } from './OrchestratorPanel';
 import { QuickChips } from './QuickChips';
 
@@ -94,6 +97,29 @@ export function ChatCentral() {
   const [input, setInput] = useState('');
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [orchestrator, setOrchestrator] = useState<OrchestratorSelection | null>(null);
+  const [conversation, setConversation] = useState<string | null>(null);
+  const client = useQueryClient();
+  const operations = useQuery({
+    queryKey: [...runKey(activeProjectId ?? ''), 'operational', undefined],
+    enabled: !!activeProjectId && coreState === 'ready' && mode !== 'zero',
+    queryFn: () => coreCall('operations.list', { projectId: activeProjectId ?? '' }),
+    refetchInterval: (query) =>
+      Array.isArray(query.state.data) &&
+      query.state.data.some((run) => run.status === 'running' || run.status === 'starting')
+        ? 850
+        : false,
+  });
+  const knownRuns = Array.isArray(operations.data) ? operations.data : [];
+  const thread = conversation
+    ? knownRuns.filter((run) => (run.conversationId ?? run.id) === conversation).reverse()
+    : [];
+  const latest = thread.at(-1);
+  const stop = useMutation({
+    mutationFn: (run: OperationalAttempt) =>
+      coreCall('operations.stop', { projectId: run.projectId, runId: run.id }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: runKey(activeProjectId ?? '') }),
+  });
   const prevProjectIdRef = useRef<string | null>(activeProjectId);
   const requestGenRef = useRef(0);
   const inFlightRef = useRef(false);
@@ -107,6 +133,8 @@ export function ChatCentral() {
       setIsSubmitting(false);
       setTurns([]);
       setInput('');
+      setConversation(null);
+      setOrchestrator(null);
     }
   }, [activeProjectId]);
 
@@ -228,57 +256,132 @@ export function ChatCentral() {
             }}
           />
           {mode === 'orchestrator' && (
-            <OrchestratorPanel projectId={activeProjectId} objective={input} />
+            <OrchestratorPanel
+              projectId={activeProjectId}
+              objective={input}
+              onSelection={setOrchestrator}
+            />
           )}
 
           <div
             className={`flex-1 space-y-4 overflow-y-auto pr-1 ${compact ? 'min-h-8' : 'min-h-12'}`}
           >
-            {turns.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-line bg-panel/40 p-6 text-center text-sm text-muted">
-                {t('chat.emptyThread')}
-              </div>
-            ) : (
-              turns.map((turn) => (
-                <div key={turn.id} className="space-y-2.5">
-                  <div className="flex justify-end">
-                    <div className="max-w-2xl rounded-2xl rounded-br-sm border border-accent/40 bg-accent-soft px-4 py-2 text-sm text-fg">
-                      {turn.question}
+            {mode !== 'zero' ? (
+              <>
+                <select
+                  className="max-w-full rounded border border-line bg-ground p-1.5 text-xs"
+                  aria-label={t('ops.conversation')}
+                  value={conversation ?? ''}
+                  onChange={(event) => setConversation(event.currentTarget.value || null)}
+                >
+                  <option value="">{t('ops.newConversation')}</option>
+                  {knownRuns
+                    .filter(
+                      (run, index) =>
+                        knownRuns.findIndex(
+                          (item) =>
+                            (item.conversationId ?? item.id) === (run.conversationId ?? run.id),
+                        ) === index,
+                    )
+                    .map((run) => (
+                      <option key={run.id} value={run.conversationId ?? run.id}>
+                        {run.model} · {(run.prompt ?? run.taskId).slice(0, 70)}
+                      </option>
+                    ))}
+                </select>
+                {thread.map((run) => (
+                  <article
+                    key={run.id}
+                    className="space-y-1.5 rounded-lg border border-line bg-panel px-3 py-2 text-sm"
+                  >
+                    {run.prompt && (
+                      <p className="whitespace-pre-wrap break-words font-medium">{run.prompt}</p>
+                    )}
+                    <p className="text-xs text-muted">
+                      {run.model} · {t(`ops.status.${run.status}`)}
+                    </p>
+                    {run.result && <p className="whitespace-pre-wrap break-words">{run.result}</p>}
+                    {run.error && (
+                      <p role="alert" className="text-xs text-crit">
+                        {run.failureDetail ?? run.error}
+                      </p>
+                    )}
+                    <div className="flex gap-2">
+                      <button
+                        className={runButton}
+                        type="button"
+                        onClick={() => openRunInDock(run)}
+                      >
+                        {t('ops.openRun')}
+                      </button>
+                      {(run.status === 'starting' || run.status === 'running') && (
+                        <button
+                          className={runButton}
+                          type="button"
+                          disabled={stop.isPending}
+                          onClick={() => stop.mutate(run)}
+                        >
+                          {t('ops.stop')}
+                        </button>
+                      )}
                     </div>
+                  </article>
+                ))}
+              </>
+            ) : null}
+            {turns.length === 0
+              ? mode === 'zero' && (
+                  <div className="rounded-xl border border-dashed border-line bg-panel/40 p-6 text-center text-sm text-muted">
+                    {t('chat.emptyThread')}
                   </div>
+                )
+              : turns.map((turn) => (
+                  <div key={turn.id} className="space-y-2.5">
+                    <div className="flex justify-end">
+                      <div className="max-w-2xl rounded-2xl rounded-br-sm border border-accent/40 bg-accent-soft px-4 py-2 text-sm text-fg">
+                        {turn.question}
+                      </div>
+                    </div>
 
-                  {turn.pending ? (
-                    <div className="rounded-xl border border-line bg-panel/60 p-4 text-xs text-muted">
-                      {t('chat.submitting')}
-                    </div>
-                  ) : turn.error ? (
-                    <div
-                      role="alert"
-                      className="rounded-xl border border-crit/40 bg-crit-soft p-4 text-xs text-fg"
-                    >
-                      {t('chat.errorPrefix')} {turn.error}
-                    </div>
-                  ) : turn.answer ? (
-                    <AnswerCard
-                      answer={turn.answer}
-                      disabled={isSubmitting || mode !== 'zero'}
-                      onAskSuggestion={handleChipSelect}
-                    />
-                  ) : null}
-                </div>
-              ))
-            )}
+                    {turn.pending ? (
+                      <div className="rounded-xl border border-line bg-panel/60 p-4 text-xs text-muted">
+                        {t('chat.submitting')}
+                      </div>
+                    ) : turn.error ? (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-crit/40 bg-crit-soft p-4 text-xs text-fg"
+                      >
+                        {t('chat.errorPrefix')} {turn.error}
+                      </div>
+                    ) : turn.answer ? (
+                      <AnswerCard
+                        answer={turn.answer}
+                        disabled={isSubmitting || mode !== 'zero'}
+                        onAskSuggestion={handleChipSelect}
+                      />
+                    ) : null}
+                  </div>
+                ))}
           </div>
 
           <Composer
             key={activeProjectId}
             projectId={activeProjectId}
             mode={mode}
-            onModeChange={setMode}
+            onModeChange={(next) => {
+              setMode(next);
+              setConversation(null);
+              setOrchestrator(null);
+            }}
             draft={input}
             onDraftChange={setInput}
             onSend={handleSend}
             busy={isSubmitting}
+            orchestrator={orchestrator}
+            followup={latest}
+            onRun={(run) => setConversation(run.conversationId ?? run.id)}
+            onResume={(run) => setConversation(run?.conversationId ?? run?.id ?? null)}
           />
         </>
       )}

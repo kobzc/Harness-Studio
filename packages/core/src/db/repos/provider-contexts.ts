@@ -5,6 +5,7 @@ import {
   type QuotaSnapshotValue,
   type QuotaWindow,
 } from '@hs/protocol';
+import { ATTESTATION_TTL_MS } from '../../billing/attestations.js';
 import {
   type ContextEvidence,
   ContextEvidenceSchema,
@@ -88,6 +89,18 @@ export class ProviderContextsRepo {
           ? ref('personal-scope', observation.nativeAccountId)
           : ref('workspace', observation.nativeWorkspaceId);
       const observedAt = this.now();
+      if (observation.mode !== 'unknown' || observation.source.endsWith(':signed_out'))
+        this.handle.db
+          .prepare(`DELETE FROM billing_attestations WHERE provider=?
+          AND NOT (account_ref IS ? AND workspace_ref IS ? AND plan=? AND auth_mode=? AND cli_version IS ?)`)
+          .run(
+            provider,
+            accountRef,
+            workspaceRef,
+            observation.plan,
+            observation.mode,
+            observation.cliVersion ?? null,
+          );
       const same =
         current !== null &&
         accountRef !== null &&
@@ -112,6 +125,7 @@ export class ProviderContextsRepo {
         plan: observation.plan,
         planRaw: observation.planRaw,
         source: observation.source,
+        cliVersion: observation.cliVersion,
         evidence: same ? current.evidence : NO_EVIDENCE,
         evidenceRevision: same ? current.evidenceRevision : null,
         revokedAttestations: same ? current.revokedAttestations : {},
@@ -139,9 +153,18 @@ export class ProviderContextsRepo {
       return null;
     const rows = this.handle.db
       .prepare(`SELECT a.project_id, p.root_path, a.name, a.value, a.attested_at
-      FROM contextual_attestations a JOIN projects p ON p.id = a.project_id
-      WHERE a.provider = ? AND a.generation = ? AND a.account_ref = ? AND a.workspace_ref = ?`)
-      .all(provider, latest.generation, latest.accountRef, latest.workspaceRef);
+      FROM billing_attestations a JOIN projects p ON p.id = a.project_id
+      WHERE a.provider=? AND a.account_ref=? AND a.workspace_ref=? AND a.plan=? AND a.auth_mode=?
+      AND a.expires_at>? AND a.cli_version IS ?`)
+      .all(
+        provider,
+        latest.accountRef,
+        latest.workspaceRef,
+        latest.plan,
+        latest.mode,
+        new Date(this.now()).toISOString(),
+        latest.cliVersion ?? null,
+      );
     const overlays = rows.flatMap((row) =>
       (['read_only_session', 'isolated_write_session'] as const).map((action) => ({
         projectId: String(row.project_id),
@@ -150,6 +173,7 @@ export class ProviderContextsRepo {
         name: String(row.name),
         value: row.value === 1,
         attestedAt: String(row.attested_at),
+        source: 'native_user_confirmation' as const,
       })),
     );
     return {
@@ -166,24 +190,31 @@ export class ProviderContextsRepo {
     if (!current?.accountRef || !current.workspaceRef || current.mode !== 'subscription')
       return false;
     this.handle.db
-      .prepare(`INSERT INTO contextual_attestations VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(project_id, provider, generation, name) DO UPDATE SET
-      value = excluded.value, attested_at = excluded.attested_at`)
+      .prepare(`INSERT INTO billing_attestations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(project_id,provider,account_ref,workspace_ref,plan,auth_mode,name) DO UPDATE SET
+      value=excluded.value, cli_version=excluded.cli_version,
+      attested_at=excluded.attested_at, expires_at=excluded.expires_at`)
       .run(
         projectId,
         provider,
-        current.generation,
         current.accountRef,
         current.workspaceRef,
+        current.plan,
+        current.mode,
+        current.cliVersion ?? null,
         name,
         Number(value),
         new Date(this.now()).toISOString(),
+        new Date(this.now() + ATTESTATION_TTL_MS).toISOString(),
       );
     return true;
   }
 
   revokeAttestation(provider: ProviderId, name: string): void {
     this.handle.transaction(() => {
+      this.handle.db
+        .prepare('DELETE FROM billing_attestations WHERE provider=? AND name=?')
+        .run(provider, name);
       const latest = this.latest(provider);
       if (!latest) return;
       this.persist({
@@ -194,6 +225,12 @@ export class ProviderContextsRepo {
         },
       });
     });
+  }
+
+  invalidate(provider: ProviderId) {
+    this.handle.db.prepare('DELETE FROM billing_attestations WHERE provider=?').run(provider);
+    this.verifiedHere.delete(provider);
+    this.beginDiscovery(provider);
   }
 
   /** Accepts a full snapshot produced under this discovery. lastValid only comes from this generation. */

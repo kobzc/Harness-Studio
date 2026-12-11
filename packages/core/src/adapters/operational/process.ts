@@ -1,7 +1,28 @@
 import { createInterface } from 'node:readline';
 import { buildChildEnv } from '../../proc/env.js';
 import { resolveCommand } from '../../proc/resolve-command.js';
-import { spawnSafe } from '../../proc/run.js';
+import { type SafeChild, spawnSafe } from '../../proc/run.js';
+
+export function watchProviderActivity(child: SafeChild, idleMs = 10 * 60_000) {
+  let idle = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const activity = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      idle = true;
+      void child.kill().catch(() => undefined);
+    }, idleMs);
+    timer.unref();
+  };
+  activity();
+  child.stdout?.on('data', activity);
+  const stop = () => {
+    clearTimeout(timer);
+    child.stdout?.off('data', activity);
+  };
+  void child.result.then(stop, stop);
+  return { stop, timedOut: () => idle };
+}
 
 const env = () => buildChildEnv(process.env);
 export async function resolveProviderCommand(name: string) {
@@ -74,9 +95,9 @@ export async function runStream(
     cwd,
     env: resolved.env,
     stdin: 'pipe',
-    timeoutMs: 180_000,
-    maxStdoutBytes: 4 * 1024 * 1024,
+    streamStdout: true,
   });
+  const activity = watchProviderActivity(child);
   const interrupt = () => {
     void child.kill().catch(() => undefined);
   };
@@ -104,17 +125,20 @@ export async function runStream(
         } catch {
           continue;
         }
-        if (receive(event) && child.stdin && !child.stdin.writableEnded) child.stdin.end();
+        if (receive(event) && child.stdin && !child.stdin.writableEnded) {
+          child.stdin.end();
+          grace ??= setTimeout(interrupt, 2500);
+        }
       }
     })();
     if (interruptFrame) child.stdin.write(input);
     else child.stdin.end(input);
     const [result] = await Promise.all([child.result, consuming]);
-    if (result.truncated || result.timedOut)
-      throw new Error('Provider did not complete within the stream bounds');
+    if (activity.timedOut()) throw new Error('Provider stopped producing output (idle timeout)');
     return result.code;
   } finally {
     clearTimeout(grace);
+    activity.stop();
     signal.removeEventListener('abort', cancel);
     child.stdin?.destroy();
     await child.kill();

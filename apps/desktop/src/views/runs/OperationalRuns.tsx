@@ -248,7 +248,7 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
       {row.result && <p className="whitespace-pre-wrap">{row.result}</p>}
       {row.error && (
         <p className="text-crit" role="alert">
-          {row.error}
+          {row.failureDetail ?? row.error}
         </p>
       )}
       {row.checkpointId && (
@@ -300,11 +300,15 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
       <ul className="space-y-1 text-muted">
         {events.data?.pages
           .flatMap((page) => page.events)
-          .map((event) => (
-            <li key={event.eventId}>
-              {new Date(event.ts).toLocaleTimeString(locale)} · {event.type}
-            </li>
-          ))}
+          .map((event) => {
+            const tool = (event.payload as { tool?: unknown } | null)?.tool;
+            return (
+              <li key={event.eventId}>
+                {new Date(event.ts).toLocaleTimeString(locale)} · {event.type}
+                {typeof tool === 'string' && ` · ${tool}`}
+              </li>
+            );
+          })}
       </ul>
       {events.hasNextPage && (
         <button

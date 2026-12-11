@@ -31,7 +31,8 @@ export interface ProviderConnection {
 }
 
 export const OperationalPrepareSchema = DispatchProjectSchema.extend({
-  taskId: z.string().min(1).max(80),
+  taskId: z.string().min(1).max(80).optional(),
+  previousRunId: z.string().min(1).max(80).optional(),
   target: DispatchTargetSchema,
   prompt: z.string().trim().min(1).max(10000),
   checkpointId: z.string().min(1).max(80).optional(),
@@ -59,6 +60,9 @@ export interface OperationalProposal {
   coordinator?: 'copilot' | 'semi_autonomous';
   authorization: 'awaiting_native_evidence' | 'requires_confirmation';
   expiresAt: string;
+  previousRunId?: string;
+  baselineExcludesChanges?: boolean;
+  coverageBasis?: { plan: string; source: 'observed' | 'declared'; attestationExpiresAt?: string };
 }
 
 export interface OperationalAttempt {
@@ -98,6 +102,11 @@ export interface OperationalAttempt {
   } | null;
   startedAt: string;
   endedAt: string | null;
+  prompt?: string | null;
+  conversationId?: string | null;
+  previousRunId?: string | null;
+  coordinator?: 'copilot' | 'semi_autonomous' | null;
+  failureDetail?: string | null;
 }
 
 export const OperationalCapsuleSchema = z.strictObject({
@@ -114,6 +123,8 @@ export const OperationalCapsuleSchema = z.strictObject({
   headSha: z.string().min(1),
   treeStateHash: z.string().regex(/^[a-f0-9]{64}$/),
   result: z.string().nullable(),
+  originalPrompt: z.string().optional(),
+  changedPaths: z.array(z.string()).optional(),
   eventId: z.string().min(1),
   capturedAt: z.iso.datetime(),
 });
@@ -124,6 +135,7 @@ export const DelegationRequestSchema = z.strictObject({
   access: z.enum(['read_only', 'isolated_write']).default('read_only'),
   target: DispatchTargetSchema,
   prompt: z.string().trim().min(1).max(2800),
+  dependsOn: z.array(z.ulid()).max(8).optional(),
 });
 export const DelegationKeySchema = DispatchProjectSchema.extend({ id: z.string().min(1).max(80) });
 export interface DelegationRequest extends z.infer<typeof DelegationRequestSchema> {

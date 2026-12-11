@@ -27,6 +27,7 @@ import {
 } from '../adapters/operational/contracts.js';
 import { runOfficialLogin } from '../adapters/operational/process.js';
 import { antigravityAdapter, claudeAdapter } from '../adapters/operational/stream-adapters.js';
+import { ATTESTATION_TTL_MS, REQUIRED_ATTESTATIONS } from '../billing/attestations.js';
 import { evaluateReadOnlyAdmission, type ReadOnlyAdmission } from '../billing/provider-context.js';
 import { ToolApprovals } from '../bridge/approvals.js';
 import { claudePermissionTool } from '../bridge/claude-permissions.js';
@@ -35,6 +36,7 @@ import { type BridgeTool, openMcpBridge } from '../bridge/mcp.js';
 import type { ProviderContextsRepo } from '../db/repos/provider-contexts.js';
 import { runGit, sameFilesystemPath } from '../git/git.js';
 import { createIsolatedWorktree } from '../git/isolated-worktree.js';
+import { getGitStatus } from '../git/status.js';
 import { fixtureTreeSnapshot } from '../git/tree-hash.js';
 import { listWorktrees } from '../git/worktrees.js';
 import { CommandNotFoundError } from '../proc/resolve-command.js';
@@ -70,7 +72,7 @@ export const existingOperationalAdapters = {
   claude: claudeAdapter,
   antigravity: antigravityAdapter,
 };
-const proposalLifetime = 120_000;
+const proposalLifetime = 300_000;
 const actionFor = (access: OperationalProposal['access']) =>
   access === 'isolated_write'
     ? ('isolated_write_session' as const)
@@ -91,6 +93,7 @@ interface Preparation {
   binding: ReadOnlyAdmission | null;
   policyVersion: number;
   transferContext?: string;
+  userPrompt: string;
   delegation?: { id: string; parentSessionId: string; policyVersion: number };
 }
 
@@ -148,7 +151,11 @@ export class OperationalService {
 
   canSchedule(provider: ProviderId) {
     const current = this.observed(provider)?.connection.version;
-    return !!current && this.adapters[provider].supportsReadOnlyAdmission(current);
+    return (
+      !!current &&
+      !this.adapters[provider].composesCoverage &&
+      this.adapters[provider].supportsReadOnlyAdmission(current)
+    );
   }
 
   loginState(provider: ProviderId): NativeLoginState {
@@ -172,7 +179,7 @@ export class OperationalService {
         'Wait for the current operation before switching accounts.',
       );
     this.cache.delete(provider);
-    this.store.repos.providerContexts.beginDiscovery(provider);
+    this.store.repos.providerContexts.invalidate(provider);
     const controller = new AbortController();
     const job: { state: NativeLoginState; controller: AbortController } = {
       state: 'running',
@@ -352,7 +359,10 @@ export class OperationalService {
     return operation;
   }
 
-  private async readProvider(provider: ProviderId) {
+  private async readProvider(
+    provider: ProviderId,
+    scope?: Parameters<ProviderTransport['probe']>[0],
+  ) {
     const adapter = this.adapters[provider];
     const discovery = this.store.repos.providerContexts.beginDiscovery(provider);
     let transport: ProviderTransport | undefined;
@@ -361,7 +371,7 @@ export class OperationalService {
       const cwd = join(this.dataDir, 'provider-discovery');
       await mkdir(cwd, { recursive: true });
       transport = await adapter.open(cwd);
-      observation = await transport.probe();
+      observation = await transport.probe(scope);
     } catch (error) {
       observation = {
         connection: {
@@ -387,14 +397,17 @@ export class OperationalService {
     observation: NativeObservation,
   ) {
     const repo = this.store.repos.providerContexts;
+    if (observation.revokeBillingAttestation)
+      for (const { name } of REQUIRED_ATTESTATIONS[discovery.provider])
+        repo.revokeAttestation(discovery.provider, name);
     const auth = observation.authorization;
     const identity = auth?.identity ?? {
       nativeAccountId: null,
       nativeWorkspaceId: null,
-      mode: 'unknown' as const,
+      mode: observation.connection.auth === 'api_key' ? ('api_key' as const) : ('unknown' as const),
       planRaw: null,
       plan: 'unknown' as const,
-      source: observation.connection.runtime,
+      source: `${observation.connection.runtime}${observation.connection.state === 'sign_in_required' ? ':signed_out' : ''}`,
     };
     // A weaker observation invalidates prior admission from this process.
     const context = repo.finishDiscovery(discovery, identity);
@@ -423,16 +436,16 @@ export class OperationalService {
       );
     }
     const access = request.access ?? 'read_only';
-    const resume = request.resume ?? 'capsule';
+    const resume = request.previousRunId ? 'native' : (request.resume ?? 'capsule');
     const role = request.role ?? 'implementation';
     if (role !== 'implementation' && (access !== 'read_only' || request.checkpointId))
       throw new OperationError(
         'OPERATION_ROUTE_DENIED',
         'A delegated analysis or review requires a new read-only session.',
       );
-    if (resume === 'native' && !request.checkpointId)
+    if (resume === 'native' && !request.checkpointId && !request.previousRunId)
       throw new OperationError('NATIVE_RESUME_UNAVAILABLE', 'A verified checkpoint is required.');
-    const route = guard(request.taskId, request.target, access, role);
+    const route = guard(task.id, request.target, access, role);
     const { quotaFloor } = route;
     if (
       request.coordinator &&
@@ -448,8 +461,22 @@ export class OperationalService {
         'COORDINATOR_UNAVAILABLE',
         'The active policy does not allow this coordinator.',
       );
+    const adapter = this.adapters[request.target.provider];
+    if (
+      adapter.composesCoverage &&
+      !this.closed &&
+      this.loginState(adapter.provider) !== 'running' &&
+      process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS !== '1'
+    ) {
+      await this.readProvider(adapter.provider, {
+        projectId: project.id,
+        projectRoot: project.rootPath,
+        target: request.target,
+      });
+    }
+    const context = this.store.repos.providerContexts.current(request.target.provider);
     const admission = evaluateReadOnlyAdmission(
-      this.store.repos.providerContexts.current(request.target.provider),
+      context,
       project,
       request.target,
       quotaFloor,
@@ -461,12 +488,28 @@ export class OperationalService {
     const approved =
       admission.allowed &&
       !!version &&
-      supports(this.adapters[request.target.provider], version, access);
+      supports(adapter, version, access) &&
+      !(
+        adapter.composesCoverage &&
+        (access !== 'read_only' || request.coordinator === 'semi_autonomous')
+      ) &&
+      !this.store.db.db
+        .prepare(
+          'SELECT 1 FROM operational_model_blocks WHERE provider=? AND cli_version=? AND target_json=?',
+        )
+        .get(request.target.provider, version, JSON.stringify(request.target));
+    const attestation = context?.evidence.attestations.find(
+      (item) =>
+        item.projectId === project.id && item.value && item.source === 'native_user_confirmation',
+    );
     const source = request.checkpointId
       ? this.store
           .list(project.id, task.id)
           .find(
-            (attempt) => attempt.checkpointId === request.checkpointId && !attempt.continuedByRunId,
+            (attempt) =>
+              attempt.checkpointId === request.checkpointId &&
+              !attempt.continuedByRunId &&
+              attempt.status !== 'reconciliation_required',
           )
       : undefined;
     if (request.checkpointId && !source)
@@ -504,7 +547,7 @@ export class OperationalService {
     const prompt =
       continuation?.context ??
       [redact(request.prompt), transfer, policyUpdate].filter(Boolean).join('\n\n');
-    if (prompt.length > 4800) {
+    if (prompt.length > 80_000) {
       throw new OperationError(
         'OPERATION_CONTEXT_TOO_LARGE',
         'Review the prompt in Prompt Lab before preparing a turn.',
@@ -522,6 +565,25 @@ export class OperationalService {
       target: request.target,
       prompt,
       checkpointId: request.checkpointId ?? null,
+      ...(request.previousRunId ? { previousRunId: request.previousRunId } : {}),
+      baselineExcludesChanges:
+        !source && !request.previousRunId && (await getGitStatus(project.rootPath)).length > 0,
+      ...(context?.evidence.composition
+        ? {
+            coverageBasis: {
+              source:
+                request.target.provider === 'codex' ? ('observed' as const) : ('declared' as const),
+              plan: context.plan,
+              ...(attestation
+                ? {
+                    attestationExpiresAt: new Date(
+                      Date.parse(attestation.attestedAt) + ATTESTATION_TTL_MS,
+                    ).toISOString(),
+                  }
+                : {}),
+            },
+          }
+        : {}),
       access,
       resume,
       role,
@@ -539,6 +601,7 @@ export class OperationalService {
       headSha,
       binding: approved && !waitingForReset ? admission.binding : null,
       policyVersion: route.policyVersion,
+      userPrompt: queued?.capsule?.originalPrompt ?? redact(request.prompt).slice(0, 10_000),
       ...(transfer ? { transferContext: transfer } : {}),
     });
     return proposal;
@@ -576,6 +639,7 @@ export class OperationalService {
       task.projectId !== project.id ||
       parent.status !== 'done' ||
       ticket.state !== 'pending' ||
+      !this.delegations.dependenciesReady(ticket, project.id) ||
       current.policyVersion !== ticket.policyVersion
     )
       throw new OperationError(
@@ -686,13 +750,34 @@ export class OperationalService {
     const awaitingCheckpoint = history.find(
       (attempt) => attempt.checkpointId && !attempt.continuedByRunId,
     );
-    const source =
+    const checkpointSource =
       proposal.checkpointId && awaitingCheckpoint?.checkpointId === proposal.checkpointId
         ? awaitingCheckpoint
         : null;
+    const selectedTurn = proposal.previousRunId
+      ? this.store.get(projectId, proposal.previousRunId)
+      : null;
+    const previous =
+      selectedTurn &&
+      selectedTurn.taskId === proposal.taskId &&
+      selectedTurn.status === 'done' &&
+      selectedTurn.coordinator === (proposal.coordinator ?? null) &&
+      (selectedTurn.role ?? 'implementation') === proposal.role &&
+      !history.some((run) => run.previousRunId === selectedTurn.id)
+        ? selectedTurn
+        : null;
+    if (proposal.previousRunId && (!previous?.worktree || awaitingCheckpoint))
+      throw new OperationError(
+        'NATIVE_RESUME_UNAVAILABLE',
+        'Resume the latest completed turn of this conversation.',
+      );
+    const source = checkpointSource ?? previous;
     if (
       proposal.checkpointId &&
-      (!source?.worktree || !source.capsule || source.queue?.state === 'expired_needs_review')
+      (!source?.worktree ||
+        !source.capsule ||
+        source.queue?.state === 'expired_needs_review' ||
+        source.status === 'reconciliation_required')
     ) {
       throw new OperationError(
         'CHECKPOINT_UNAVAILABLE',
@@ -791,6 +876,9 @@ export class OperationalService {
         binding,
         role: proposal.role,
         parentSessionId: draft.delegation?.parentSessionId,
+        previousRunId: proposal.previousRunId,
+        prompt: draft.userPrompt,
+        coordinator: proposal.coordinator,
       });
       if (
         draft.delegation &&
@@ -826,9 +914,13 @@ export class OperationalService {
     let activeBinding: ReadOnlyAdmission | undefined;
     let progressCount = 0;
     let lastNotification = 0;
+    let partial = '';
     let baseline: Awaited<ReturnType<typeof fixtureTreeSnapshot>> | null = null;
     let result: TurnResult | null = null;
     let failure = 'admission_failed';
+    let failureDetail: string | undefined;
+    let invalidated = false;
+    let closeFailed = false;
     let queueReset: string | undefined;
     try {
       if (source) {
@@ -951,12 +1043,16 @@ export class OperationalService {
         resumeSession: native,
         signal,
         prompt: proposal.prompt,
-        beforeSend: async () => {
+        beforeSend: async (profile) => {
           this.assertWritable?.();
           if (this.loginState(attempt.provider) === 'running')
             throw new Error('Provider login in progress');
           const discovery = this.store.repos.providerContexts.beginDiscovery(attempt.provider);
-          const now = await provider.probe();
+          const now = await provider.probe(
+            { projectId: project.id, projectRoot: project.rootPath, target: proposal.target },
+            profile,
+          );
+          const context = this.ingest(discovery, now);
           if (
             this.closed ||
             this.loginState(attempt.provider) === 'running' ||
@@ -966,7 +1062,6 @@ export class OperationalService {
             !supports(this.adapters[attempt.provider], now.connection.version, proposal.access)
           )
             throw new Error('Coverage unavailable');
-          const context = this.ingest(discovery, now);
           const { policyVersion: currentVersion, quotaFloor } = guard(
             proposal.taskId,
             proposal.target,
@@ -1006,11 +1101,29 @@ export class OperationalService {
           )
             throw new Error('Transfer context changed before launch');
           queueReset = context?.evidence.quota
-            .filter((item) => item.state === 'observed' && item.resetsAt)
+            .filter(
+              (item) =>
+                item.state === 'observed' &&
+                item.resetsAt &&
+                (item.remainingFraction === 0 || item.usedPct === 100),
+            )
             .map((item) => item.resetsAt as string)
             .sort()
             .at(-1);
           const record = this.store.db.transaction(() => {
+            if (baseline)
+              this.store.rememberAdmission(attempt.id, baseline.treeStateHash, {
+                target: proposal.target,
+                policyVersion,
+                coverage: context?.evidence.composition,
+                accountRef: context?.accountRef,
+                plan: context?.plan,
+                mode: context?.mode,
+                quota: context?.evidence.quota.map(({ rawRef: _raw, ...window }) => window),
+                attestations: context?.evidence.attestations.filter(
+                  (item) => item.projectId === project.id,
+                ),
+              });
             this.store.turnStarted(attempt, source);
             return this.store.append(attempt, 'operation.started', {
               policyVersion,
@@ -1025,8 +1138,36 @@ export class OperationalService {
           sent = true;
           this.notify(record);
         },
+        onPolicyViolation: (kind) => {
+          invalidated = true;
+          if (kind === 'billing') {
+            for (const { name } of REQUIRED_ATTESTATIONS[attempt.provider])
+              this.store.repos.providerContexts.revokeAttestation(attempt.provider, name);
+          } else {
+            const version = this.observed(attempt.provider)?.connection.version;
+            if (version)
+              this.store.db.db
+                .prepare('INSERT OR REPLACE INTO operational_model_blocks VALUES (?, ?, ?, ?, ?)')
+                .run(
+                  attempt.provider,
+                  version,
+                  JSON.stringify(proposal.target),
+                  'effective_target_mismatch',
+                  new Date().toISOString(),
+                );
+          }
+          worker.abort();
+        },
         onEvent: (event) => {
-          if (this.closed || !sent || ++progressCount > 300) return;
+          if (this.closed || !sent) return;
+          if (event.type === 'message') {
+            partial = (partial + event.text).slice(0, 1_000_000);
+            if (Date.now() - lastNotification < 250) return;
+            // Publish only a redacted prefix. Retain the trailing fragment to handle split tokens.
+            const boundary = partial.lastIndexOf('\n');
+            if (boundary > 0)
+              this.store.rememberPartial(attempt.id, redact(partial.slice(0, boundary)));
+          } else if (++progressCount > 3000) return;
           const recorded = this.store.db.transaction(() =>
             this.store.recordProgress(attempt, event),
           );
@@ -1039,7 +1180,8 @@ export class OperationalService {
         approveTool,
       });
       failure = 'provider_reported_failure';
-    } catch {
+    } catch (error) {
+      failureDetail = redact(error instanceof Error ? error.message : String(error)).slice(0, 1600);
       failure = signal.aborted
         ? 'operation_cancelled'
         : sent
@@ -1047,7 +1189,9 @@ export class OperationalService {
           : 'preflight_refused';
     } finally {
       bridge?.close();
-      await transport?.close().catch(() => undefined);
+      await transport?.close().catch(() => {
+        closeFailed = true;
+      });
     }
     if (this.closed) return;
     const snapshot = baseline ? await fixtureTreeSnapshot(worktree).catch(() => null) : null;
@@ -1059,20 +1203,82 @@ export class OperationalService {
       (result?.status === 'done' ||
         result?.status === 'interrupted' ||
         result?.status === 'waiting_quota');
-    const uncertain = sent && ((changed && !permittedChange) || !result || result.effectsUnknown);
+    const uncertain =
+      sent &&
+      (closeFailed ||
+        (changed && !permittedChange) ||
+        (!result && proposal.access === 'isolated_write') ||
+        (!!result?.effectsUnknown && proposal.access === 'isolated_write') ||
+        !snapshot);
+    if (
+      sent &&
+      !invalidated &&
+      !signal.aborted &&
+      this.adapters[attempt.provider].composesCoverage &&
+      (!result ||
+        result.status === 'failed' ||
+        (result.status === 'waiting_quota' && !result.retryAt))
+    ) {
+      const refreshed = await this.readProvider(attempt.provider).catch(() => null);
+      const identified = this.store.repos.providerContexts.current(attempt.provider);
+      if (
+        identified?.accountRef === binding.accountRef &&
+        identified.workspaceRef === binding.workspaceRef
+      ) {
+        const saturated =
+          refreshed?.quota.filter(
+            (window) =>
+              window.state === 'observed' &&
+              window.bucket ===
+                (attempt.provider === 'antigravity' ? 'gemini' : attempt.provider) &&
+              (window.remainingFraction === 0 || window.usedPct === 100),
+          ) ?? [];
+        if (saturated.length) {
+          queueReset = saturated
+            .flatMap((window) => (window.resetsAt ? [window.resetsAt] : []))
+            .sort()
+            .at(-1);
+          result = {
+            effectsUnknown: result?.effectsUnknown ?? proposal.access === 'isolated_write',
+            sessionRef: result?.sessionRef ?? null,
+            text: result?.text ?? null,
+            status: 'waiting_quota',
+            retryAt: result?.retryAt,
+          };
+        }
+      }
+    }
     const status = uncertain
       ? 'reconciliation_required'
-      : (result?.status ?? (signal.aborted ? 'interrupted' : 'failed'));
+      : invalidated
+        ? 'failed'
+        : (result?.status ?? (signal.aborted ? 'interrupted' : 'failed'));
+    const checkpoint =
+      !!snapshot && !uncertain && (status === 'waiting_quota' || status === 'interrupted');
+    const changedPaths =
+      checkpoint && proposal.access === 'isolated_write'
+        ? (await getGitStatus(worktree).catch(() => []))
+            .map(({ path }) => redact(path))
+            .slice(0, 100)
+        : [];
     const { event, impasse } = this.store.db.transaction(() => {
       const recorded = this.store.complete(attempt, {
         status,
         snapshot,
         sessionRef: result?.sessionRef ?? null,
-        text: result?.text ? redact(result.text) : null,
+        text:
+          result?.text || partial ? redact((result?.text ?? partial).slice(0, 1_000_000)) : null,
         error:
-          status === 'done' ? null : status === 'waiting_quota' ? 'quota_unavailable' : failure,
-        checkpoint:
-          !!snapshot && !uncertain && (status === 'waiting_quota' || status === 'interrupted'),
+          status === 'done'
+            ? null
+            : status === 'waiting_quota'
+              ? 'quota_unavailable'
+              : invalidated
+                ? 'provider_policy_violation'
+                : (result?.failureCode ?? failure),
+        failureDetail,
+        checkpoint,
+        changedPaths,
         effectiveTarget: status === 'done' ? result?.effectiveTarget : undefined,
         usage: result?.usage,
       });
@@ -1080,7 +1286,7 @@ export class OperationalService {
         this.store.queue(
           attempt,
           binding,
-          queueReset ?? new Date(Date.now() + 300_000).toISOString(),
+          result?.retryAt ?? queueReset ?? new Date(Date.now() + 300_000).toISOString(),
         );
       if (recorded && result?.contextUsedFraction !== undefined && !uncertain)
         this.store.append(attempt, 'context.pressure', { fraction: result.contextUsedFraction });

@@ -11,6 +11,7 @@ import { ModelRecommendations } from '../runs/Intelligence';
 import { OperationalLaunch } from '../runs/OperationalRuns';
 import { openRunInDock, runKey } from '../runs/queries';
 import { runButton } from '../runs/RunDetails';
+import type { OrchestratorSelection } from './Composer';
 
 /**
  * What the coordinator will see before delegating (ADR-0021 §7). Disabled structure: the chips
@@ -51,9 +52,11 @@ function PeersStrip() {
 export function OrchestratorPanel({
   projectId,
   objective,
+  onSelection,
 }: {
   projectId: string;
   objective: string;
+  onSelection?: (selection: OrchestratorSelection | null) => void;
 }) {
   const { t } = useT();
   const [role, setRole] = useState<
@@ -93,6 +96,7 @@ export function OrchestratorPanel({
             onChange={(event) => {
               setRole(event.currentTarget.value as typeof role);
               setTarget(null);
+              onSelection?.(null);
             }}
           >
             {(['planning', 'analysis', 'research', 'tests', 'review'] as const).map((item) => (
@@ -103,7 +107,22 @@ export function OrchestratorPanel({
             <option value="coordinator">{t('bridge.coordinator')}</option>
           </select>
         </label>
-        <ModelRecommendations projectId={projectId} role={delegatedRole} onSelect={setTarget} />
+        <ModelRecommendations
+          projectId={projectId}
+          role={delegatedRole}
+          onSelect={(selection) => {
+            setTarget(selection);
+            if (role === 'coordinator') {
+              onSelection?.(
+                coordinator?.mode === 'copilot' &&
+                  selection.provider === coordinator.provider &&
+                  selection.model === coordinator.model
+                  ? { target: selection, coordinator: 'copilot' }
+                  : null,
+              );
+            } else onSelection?.({ target: selection, role });
+          }}
+        />
         {target && (
           <p className="text-muted">
             {formatProviderName(target.provider)} · {target.model} · {target.effort ?? '—'}

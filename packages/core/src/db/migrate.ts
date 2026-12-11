@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, renameSync } from 'node:fs';
 import { MIGRATION_001_SQL } from './migrations/001_init.js';
 import { MIGRATION_002_SQL } from './migrations/002_projects_recent.js';
 import { MIGRATION_003_SQL } from './migrations/003_provider_contexts.js';
@@ -10,6 +12,7 @@ import { MIGRATION_009_SQL } from './migrations/009_backlog.js';
 import { MIGRATION_010_SQL } from './migrations/010_continuity.js';
 import { MIGRATION_011_SQL } from './migrations/011_manual_turns.js';
 import { MIGRATION_012_SQL } from './migrations/012_storage.js';
+import { MIGRATION_013_SQL } from './migrations/013_operational_conversations.js';
 import type { DatabaseHandle } from './sqlite.js';
 
 export {
@@ -25,6 +28,7 @@ export {
   MIGRATION_010_SQL,
   MIGRATION_011_SQL,
   MIGRATION_012_SQL,
+  MIGRATION_013_SQL,
 };
 
 export interface Migration {
@@ -63,6 +67,7 @@ export const CORE_MIGRATIONS: readonly Migration[] = [
   { version: 10, name: '010_continuity', sql: MIGRATION_010_SQL },
   { version: 11, name: '011_manual_turns', sql: MIGRATION_011_SQL },
   { version: 12, name: '012_storage', sql: MIGRATION_012_SQL },
+  { version: 13, name: '013_operational_conversations', sql: MIGRATION_013_SQL },
 ];
 
 function hasSchemaMigrationsTable(handle: DatabaseHandle): boolean {
@@ -117,6 +122,24 @@ export function migrate(
   }
 
   const appliedVersions: number[] = [];
+  const previous = getSchemaVersion(handle);
+  const latest = sorted.at(-1)?.version ?? 0;
+  if (previous > latest) {
+    throw new Error('Database schema is newer than this Harness Studio version.');
+  }
+  if (
+    previous > 0 &&
+    previous < latest &&
+    !handle.path.startsWith('file:') &&
+    handle.path !== ':memory:'
+  ) {
+    const backup = `${handle.path}.before-v${latest}.sqlite`;
+    if (!existsSync(backup)) {
+      const stage = `${backup}.${randomUUID()}.tmp`;
+      handle.db.prepare('VACUUM INTO ?').run(stage);
+      renameSync(stage, backup);
+    }
+  }
 
   for (const migration of sorted) {
     if (existingVersions.has(migration.version)) {

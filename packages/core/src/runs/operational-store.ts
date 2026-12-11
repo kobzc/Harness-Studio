@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises';
 import {
   type DispatchTarget,
   type OperationalAttempt,
@@ -11,7 +12,11 @@ import type { TurnEvent } from '../adapters/operational/contracts.js';
 import type { ReadOnlyAdmission } from '../billing/provider-context.js';
 import type { Repositories } from '../db/repos/index.js';
 import type { DatabaseHandle } from '../db/sqlite.js';
+import { isPathInsideRoot, sameFilesystemPath } from '../git/git.js';
+import { fixtureTreeSnapshot } from '../git/tree-hash.js';
+import { listWorktrees } from '../git/worktrees.js';
 import { activePriceVersion } from '../pricing/sync.js';
+import { redact } from '../raw/redact.js';
 import type { NormalizedTokenDelta } from '../telemetry/shared.js';
 
 const query = `SELECT a.*, r.provider, r.runtime_id, r.model_ref_json, r.started_at, r.ended_at, r.status, r.permission_profile,
@@ -24,6 +29,14 @@ const query = `SELECT a.*, r.provider, r.runtime_id, r.model_ref_json, r.started
   LEFT JOIN continuation_consent c ON c.run_id = a.run_id
   LEFT JOIN operational_attempts successor ON successor.continues_checkpoint_id = a.checkpoint_id`;
 type DbRow = import('../db/repos/shared.js').DbRow;
+
+export function summarizeOperationalRun(run: OperationalAttempt): OperationalAttempt {
+  return {
+    ...run,
+    result: run.result?.slice(0, 24_000) ?? null,
+    capsule: run.capsule ? { ...run.capsule, result: null, originalPrompt: undefined } : null,
+  };
+}
 function project(row: DbRow): OperationalAttempt {
   return {
     id: String(row.run_id),
@@ -43,6 +56,11 @@ function project(row: DbRow): OperationalAttempt {
     status: row.status as OperationalAttempt['status'],
     result: row.result as string | null,
     error: row.error as string | null,
+    prompt: (row.prompt as string | null) ?? null,
+    conversationId: (row.conversation_id as string | null) ?? null,
+    previousRunId: (row.previous_run_id as string | null) ?? null,
+    coordinator: (row.coordinator as OperationalAttempt['coordinator']) ?? null,
+    failureDetail: (row.failure_detail as string | null) ?? null,
     startedAt: String(row.started_at),
     endedAt: row.ended_at as string | null,
     checkpointId: row.checkpoint_id as string | null,
@@ -124,6 +142,9 @@ export class OperationalStore {
     binding?: ReadOnlyAdmission;
     role?: RoutingRole;
     parentSessionId?: string;
+    prompt?: string;
+    coordinator?: OperationalAttempt['coordinator'];
+    previousRunId?: string;
   }) {
     const {
       id,
@@ -184,6 +205,16 @@ export class OperationalStore {
         binding?.generation ?? null,
         activePriceVersion(this.repos),
       );
+    this.db.db
+      .prepare(`UPDATE operational_attempts SET prompt=?,conversation_id=?,previous_run_id=?,coordinator=?
+      WHERE run_id=?`)
+      .run(
+        input.prompt ?? null,
+        source?.conversationId ?? source?.id ?? id,
+        input.previousRunId ?? null,
+        input.coordinator ?? null,
+        id,
+      );
     this.transition(projectId, session.id, 'queued', 0, 'starting');
     if (role === 'implementation')
       this.repos.tasks.updateStatus({
@@ -203,8 +234,9 @@ export class OperationalStore {
     const row = this.db.db
       .prepare(`SELECT r.native_session_ref FROM runs r JOIN operational_attempts a ON a.run_id = r.id
       WHERE r.id = ? AND a.project_id = ? AND r.provider = ? AND r.runtime_id = ?
-      AND a.account_ref = ? AND a.workspace_ref = ? AND a.context_generation = ? AND r.model_ref_json = ?
-      AND r.permission_profile = ? AND r.status IN ('interrupted', 'waiting_quota')`)
+      AND a.account_ref = ? AND a.workspace_ref = ? AND (a.context_generation = ? OR r.status = 'done')
+      AND r.model_ref_json = ?
+      AND r.permission_profile = ? AND r.status IN ('done', 'interrupted', 'waiting_quota')`)
       .get(
         source.id,
         binding.projectId,
@@ -306,8 +338,25 @@ export class OperationalStore {
     return this.append(
       attempt,
       `operation.${event.type}`,
-      event.type === 'message' ? { characters: event.text.length } : event,
+      event.type === 'message'
+        ? { characters: event.text.length }
+        : event.type === 'progress'
+          ? { item: redact(event.item).slice(0, 240) }
+          : {
+              id: redact(event.id).slice(0, 160),
+              tool: event.tool ? redact(event.tool).slice(0, 160) : null,
+            },
     );
+  }
+
+  rememberPartial(runId: string, text: string) {
+    this.db.db.prepare('UPDATE operational_attempts SET result=? WHERE run_id=?').run(text, runId);
+  }
+
+  rememberAdmission(runId: string, hash: string, evidence: unknown) {
+    this.db.db
+      .prepare('UPDATE operational_attempts SET baseline_hash=?,admission_json=? WHERE run_id=?')
+      .run(hash, JSON.stringify(evidence), runId);
   }
 
   complete(
@@ -318,6 +367,8 @@ export class OperationalStore {
       text: string | null;
       sessionRef: string | null;
       error: string | null;
+      failureDetail?: string;
+      changedPaths?: string[];
       checkpoint: boolean;
       effectiveTarget?: DispatchTarget;
       usage?: NormalizedTokenDelta[];
@@ -345,13 +396,14 @@ export class OperationalStore {
     const checkpointId = result.checkpoint ? ulid() : null;
     this.db.db
       .prepare(`UPDATE operational_attempts SET head_sha = ?, tree_state_hash = ?, result = coalesce(?, result),
-      error = ?, checkpoint_id = ? WHERE run_id = ?`)
+      error = ?, checkpoint_id = ?, failure_detail = ? WHERE run_id = ?`)
       .run(
         result.snapshot?.headSha ?? null,
         result.snapshot?.treeStateHash ?? null,
         result.text,
         result.error,
         checkpointId,
+        result.failureDetail ?? null,
         current.id,
       );
     this.db.db
@@ -404,11 +456,13 @@ export class OperationalStore {
         sourceSessionId: current.sessionId,
         provider: current.provider,
         objective: task.title,
+        ...(current.prompt ? { originalPrompt: current.prompt } : {}),
+        ...(result.changedPaths?.length ? { changedPaths: result.changedPaths } : {}),
         specRef: task.specRef,
         worktree: current.worktree,
         baseSha: current.baseSha,
         ...result.snapshot,
-        result: result.text ?? current.result,
+        result: (result.text ?? current.result)?.slice(0, 24_000) ?? null,
         eventId: event.eventId,
         capturedAt: event.ts,
       });
@@ -456,23 +510,36 @@ export class OperationalStore {
       .run(new Date().toISOString());
   }
 
-  recover() {
-    this.db.transaction(() => {
-      const active = this.db.db
-        .prepare(`${query} WHERE r.status IN ('starting', 'running')`)
-        .all()
-        .map(project);
-      for (const run of active) {
+  async recover(dataDir?: string) {
+    const active = this.db.db
+      .prepare(`${query} WHERE r.status IN ('starting', 'running')`)
+      .all()
+      .map(project);
+    for (const run of active) {
+      let snapshot: Awaited<ReturnType<typeof fixtureTreeSnapshot>> | null = null;
+      const project = this.repos.projects.getById(run.projectId);
+      if (dataDir && run.worktree && project && isPathInsideRoot(dataDir, run.worktree)) {
+        const location = run.worktree;
+        try {
+          const registered = await listWorktrees(project.rootPath);
+          if (
+            sameFilesystemPath(await realpath(location), location) &&
+            registered.some((tree) => !tree.isMain && sameFilesystemPath(tree.path, location))
+          )
+            snapshot = await fixtureTreeSnapshot(location);
+        } catch {}
+      }
+      this.db.transaction(() => {
         this.complete(run, {
           status: 'reconciliation_required',
-          snapshot: null,
+          snapshot,
           text: null,
           sessionRef: null,
-          checkpoint: false,
+          checkpoint: snapshot !== null,
           error: 'core_restarted_before_final_observation',
         });
-      }
-      this.expireQueue();
-    });
+      });
+    }
+    this.expireQueue();
   }
 }

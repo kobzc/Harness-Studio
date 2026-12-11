@@ -13,6 +13,7 @@ pub enum Access<'a> {
     ConfirmWorkspace { project_id: &'a str },
     ConfirmContinuation { project_id: &'a str },
     ConfirmProviderLogin,
+    ConfirmAttestation,
     ConfirmTool,
     ConfirmRewind,
     ConfirmStorage,
@@ -246,6 +247,7 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
                 "target",
                 "prompt",
                 "checkpointId",
+                "previousRunId",
                 "access",
                 "resume",
                 "role",
@@ -305,7 +307,7 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         ),
         "routing.studio.apply" => (Access::Workspace, &["projectId", "policy", "baseVersion"]),
         "chat.ask" => (Access::Workspace, &["projectId", "text", "locale"]),
-        "attestations.set" => (Access::Workspace, &["provider", "name", "value"]),
+        "attestations.set" => (Access::ConfirmAttestation, &["provider", "name", "value"]),
         "quota.refresh" => (Access::Workspace, &["provider"]),
         "verify.run" => {
             if params

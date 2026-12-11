@@ -12,7 +12,7 @@ import type { NormalizedTokenDelta } from '../../telemetry/shared.js';
 export type TurnEvent =
   | { type: 'progress'; item: string }
   | { type: 'message'; text: string }
-  | { type: 'tool_started' | 'tool_finished'; id: string };
+  | { type: 'tool_started' | 'tool_finished'; id: string; tool?: string };
 
 export interface TurnResult {
   status: 'done' | 'failed' | 'interrupted' | 'waiting_quota';
@@ -21,6 +21,7 @@ export interface TurnResult {
   /** Ambiguous effects require reconciliation before using a checkpoint. */
   effectsUnknown: boolean;
   failureCode?: string;
+  retryAt?: string;
   contextUsedFraction?: number;
   effectiveTarget?: DispatchTarget;
   usage?: NormalizedTokenDelta[];
@@ -39,18 +40,30 @@ export interface TurnRequest {
     detail?: string,
   ) => Promise<boolean>;
   signal: AbortSignal;
-  beforeSend: () => Promise<void>;
+  beforeSend: (profile?: PreparedProfile) => Promise<void>;
   onEvent: (event: TurnEvent) => void;
+  onPolicyViolation?: (kind: 'billing' | 'target') => void;
+}
+
+export interface AuthorizationScope {
+  projectId: string;
+  projectRoot: string;
+  target: DispatchTarget;
+}
+export interface PreparedProfile {
+  tier?: string;
+  models: ProviderConnection['models'];
 }
 
 export interface NativeObservation {
   connection: ProviderConnection;
+  revokeBillingAttestation?: boolean;
   /** Only an authenticated native source can supply the scoped, exact evidence. */
   authorization: { identity: ProviderIdentity; evidence: ContextEvidence } | null;
 }
 
 export interface ProviderTransport {
-  probe(): Promise<NativeObservation>;
+  probe(scope?: AuthorizationScope, profile?: PreparedProfile): Promise<NativeObservation>;
   run(request: TurnRequest): Promise<TurnResult>;
   close(): Promise<void>;
 }
@@ -60,6 +73,7 @@ export interface OperationalAdapter {
   runtime: RuntimeId;
   supportsReadOnlyAdmission(version: string): boolean;
   supportsWriteAdmission?(version: string): boolean;
+  composesCoverage?: boolean;
   open(cwd: string): Promise<ProviderTransport>;
 }
 

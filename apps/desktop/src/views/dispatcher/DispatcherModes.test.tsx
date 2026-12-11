@@ -9,7 +9,7 @@ import { type FakeCore, installFakeCore, renderWithQuery } from '../../workspace
 import { ChatCentral } from './ChatCentral';
 
 const PROJECT_ID = 'p1';
-const UNAVAILABLE = 'Indisponível nesta fase · v0.2';
+const PROVIDER_SEND = 'Enviar ao provedor';
 
 const ANSWER: ChatAnswer = {
   intent: 'changes',
@@ -74,6 +74,7 @@ function setup(
     locale?: 'pt-BR' | 'en' | 'es';
     mode?: 'zero' | 'direct' | 'orchestrator';
     answer?: ChatAnswer;
+    handlers?: NonNullable<Parameters<typeof installFakeCore>[0]>['handlers'];
   } = {},
 ) {
   useLayoutStore.getState().reset();
@@ -94,6 +95,7 @@ function setup(
         accepted: false,
         alternatives: [],
       }),
+      ...options.handlers,
     },
   });
   return renderWithQuery(<ChatCentral />);
@@ -197,16 +199,62 @@ describe('Direto mode', () => {
     setCoreTransport(null);
   });
 
-  it('disables sending with the phase label, explains why, and Ctrl+Enter does nothing', async () => {
+  it('prepares from the composer and invokes the separate native confirmation only on explicit click', async () => {
+    const user = userEvent.setup();
+    setup({
+      mode: 'direct',
+      handlers: {
+        'operations.list': () => [],
+        'dispatch.operation.prepare': (input) => ({
+          ...input,
+          id: 'proposal',
+          taskId: 'new-task',
+          role: 'implementation',
+          authorization: 'requires_confirmation',
+        }),
+        'dispatch.operation.confirm': () => ({
+          id: 'op_test',
+          projectId: PROJECT_ID,
+          taskId: 'new-task',
+          sessionId: 'session',
+          provider: 'codex',
+          model: 'sol',
+          status: 'starting',
+          conversationId: 'op_test',
+        }),
+      },
+    });
+    await screen.findByRole('radio', { name: 'Codex CLI' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Modelo' }), 'sol');
+    const efforts = screen.getByRole('combobox', { name: 'Esforço' });
+    await user.selectOptions(
+      efforts,
+      within(efforts).getByRole('option', { name: 'high · Não verificado' }),
+    );
+    await user.type(composer(), 'Leia o arquivo.');
+    await user.click(sendButton(PROVIDER_SEND));
+    await waitFor(() =>
+      expect(core.calls('dispatch.operation.prepare')).toMatchObject([
+        { projectId: PROJECT_ID, prompt: 'Leia o arquivo.', access: 'read_only' },
+      ]),
+    );
+    expect(core.calls('dispatch.operation.confirm')).toEqual([]);
+    const confirm = await screen.findByRole('button', { name: /confirmar/i });
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(core.calls('dispatch.operation.confirm')).toEqual([
+        { projectId: PROJECT_ID, proposalId: 'proposal' },
+      ]),
+    );
+  });
+
+  it('waits for an explicit target before preparing a turn', async () => {
     const user = userEvent.setup();
     setup();
     await user.click(modeRadio('Direto'));
     await user.type(composer(), 'faça algo');
-    const send = sendButton(UNAVAILABLE);
+    const send = sendButton(PROVIDER_SEND);
     expect(send).toBeDisabled();
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'A fixture roda localmente. Enviar a um provedor exige autorização.',
-    );
     await user.keyboard('{Control>}{Enter}{/Control}');
     expect(core.calls('chat.ask')).toEqual([]);
     expect(composer()).toHaveValue('faça algo');
@@ -270,13 +318,11 @@ describe('Orquestrador mode', () => {
     expect(within(peers).getByTestId('quota-orb-claude')).toBeInTheDocument();
     expect(peers).toHaveAttribute('aria-disabled', 'true');
 
-    expect(sendButton(UNAVAILABLE)).toBeDisabled();
+    expect(sendButton(PROVIDER_SEND)).toBeDisabled();
     await user.type(composer(), 'objetivo');
     await user.keyboard('{Control>}{Enter}{/Control}');
     expect(core.calls('chat.ask')).toEqual([]);
-    expect(screen.getByRole('status')).toHaveTextContent(
-      /O Orquestrador delega para sessões reais/,
-    );
+    expect(core.calls('dispatch.operation.prepare')).toEqual([]);
   });
 });
 

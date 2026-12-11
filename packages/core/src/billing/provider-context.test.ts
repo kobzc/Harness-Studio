@@ -1,6 +1,7 @@
 import type { DispatchTarget, Project, QuotaWindow } from '@hs/protocol';
 import { describe, expect, it } from 'vitest';
 import { migrate } from '../db/migrate.js';
+import { createRepositories } from '../db/repos/index.js';
 import { ProviderContextsRepo } from '../db/repos/provider-contexts.js';
 import { openDatabase } from '../db/sqlite.js';
 import {
@@ -11,6 +12,37 @@ import {
 } from './provider-context.js';
 
 const now = Date.parse('2026-12-08T23:20:00Z');
+it('keeps a native attestation across restart and expires or revokes it in its own scope', () => {
+  const db = openDatabase(':memory:');
+  try {
+    migrate(db);
+    const project = createRepositories(db).projects.add({ rootPath: process.cwd() });
+    const name = 'usage_credits_off';
+    const observed = { ...identity, cliVersion: '2.1.334' };
+    let clock = now;
+    const first = new ProviderContextsRepo(db, () => clock);
+    first.finishDiscovery(first.beginDiscovery('claude'), observed);
+    expect(first.attest(project.id, 'claude', name, true)).toBe(true);
+    clock += 86_400_000;
+    const restarted = new ProviderContextsRepo(db, () => clock);
+    expect(restarted.current('claude')).toBeNull();
+    restarted.finishDiscovery(restarted.beginDiscovery('claude'), observed);
+    expect(restarted.current('claude')?.evidence.attestations[0]).toMatchObject({
+      name,
+      projectId: project.id,
+      source: 'native_user_confirmation',
+    });
+    restarted.revokeAttestation('claude', name);
+    expect(restarted.current('claude')?.evidence.attestations).toEqual([]);
+    clock += 1;
+    expect(restarted.attest(project.id, 'claude', name, true)).toBe(true);
+    clock += 31 * 86_400_000;
+    restarted.finishDiscovery(restarted.beginDiscovery('claude'), observed);
+    expect(restarted.current('claude')?.evidence.attestations).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
 const identity: ProviderIdentity = {
   nativeAccountId: 'native-account-one',
   nativeWorkspaceId: 'native-workspace-one',

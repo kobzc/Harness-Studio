@@ -32,7 +32,8 @@ export function ResumePicker({
   const options = (Array.isArray(runs.data) ? runs.data : []).filter(
     (run) =>
       run.provider === provider &&
-      run.checkpointId &&
+      ((run.status === 'done' && !runs.data?.some((child) => child.previousRunId === run.id)) ||
+        (run.checkpointId && run.status !== 'reconciliation_required')) &&
       !run.continuedByRunId &&
       run.queue?.state !== 'expired_needs_review',
   );

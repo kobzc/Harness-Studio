@@ -58,6 +58,7 @@ pub async fn core_call(
             confirm_continuation(&state, &window, project_id, &params).await
         }
         Access::ConfirmProviderLogin => confirm_provider_login(&state, &window, &params).await,
+        Access::ConfirmAttestation => confirm_attestation(&state, &window, params).await,
         Access::ConfirmTool => confirm_tool(&state, &window, params).await,
         Access::ConfirmStorage => confirm_storage(&state, &window, &method, params).await,
         Access::PerfSnapshot => {
@@ -104,6 +105,54 @@ pub async fn core_call(
             Ok(result)
         }
     }
+}
+
+async fn confirm_attestation(
+    state: &AppState,
+    window: &WebviewWindow,
+    mut params: Value,
+) -> Result<Value, CoreCallError> {
+    let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+    let revision = *state.selection.revision.lock().await;
+    let scope = call_core(state, "attestations.describe", params.clone()).await?;
+    if params["value"].as_bool() != Some(false) {
+        let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
+        let description = match (locale.as_str(), params["name"].as_str()) {
+            (Some("en"), Some("usage_credits_off")) => "I confirm Extra Usage is off for the Claude Code account signed in now.",
+            (Some("es"), Some("usage_credits_off")) => "Confirmo que el uso adicional está desactivado en la cuenta actual de Claude Code.",
+            (_, Some("usage_credits_off")) => "Confirmo que o uso extra está desativado na conta atual do Claude Code.",
+            (Some("en"), Some("ai_credit_overages_never")) => "I confirm AI Credit Overages is set to Never for the Antigravity account signed in now.",
+            (Some("es"), Some("ai_credit_overages_never")) => "Confirmo que AI Credit Overages está en Never para la cuenta actual de Antigravity.",
+            (_, Some("ai_credit_overages_never")) => "Confirmo que AI Credit Overages está em Never na conta atual do Antigravity.",
+            _ => return Err(denied()),
+        };
+        let (send, receive) = oneshot::channel();
+        window
+            .dialog()
+            .message(format!(
+                "{description}\n\n{}\n{}",
+                scope["plan"].as_str().unwrap_or_default(),
+                scope["projectRoot"].as_str().unwrap_or_default()
+            ))
+            .title("Harness Studio")
+            .parent(window)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancel)
+            .show(move |answer| {
+                let _ = send.send(answer);
+            });
+        if !receive.await.unwrap_or(false) {
+            return Err(denied());
+        }
+    }
+    let selection = state.selection.current(revision).await.ok_or_else(denied)?;
+    params["nativeRevision"] = scope["revision"].clone();
+    let call = state
+        .pipe_client
+        .begin_call("attestations.set", params)
+        .await?;
+    drop(selection);
+    call.wait().await.map_err(CoreCallError::from)
 }
 
 async fn confirm_storage(
@@ -768,6 +817,31 @@ async fn confirm_operation(
     let provider = target["provider"].as_str().ok_or_else(denied)?;
     let model = target["model"].as_str().ok_or_else(denied)?;
     let effort = target["effort"].as_str().ok_or_else(denied)?;
+    let basis = &proposal["coverageBasis"];
+    let coverage = match (locale.as_str(), basis["source"].as_str()) {
+        (Some("en"), Some("observed")) => "Observed coverage",
+        (Some("en"), Some("declared")) => "Declared coverage",
+        (Some("es"), Some("observed")) => "Cobertura observada",
+        (Some("es"), Some("declared")) => "Cobertura declarada",
+        (_, Some("observed")) => "Cobertura observada",
+        (_, Some("declared")) => "Cobertura declarada",
+        _ => "",
+    };
+    let plan = basis["plan"].as_str().unwrap_or_default();
+    let expiry = basis["attestationExpiresAt"].as_str().unwrap_or_default();
+    let dirty_warning = if proposal["baselineExcludesChanges"].as_bool() == Some(true) {
+        match locale.as_str() {
+            Some("en") => {
+                "\nThe agent sees the committed baseline. Local uncommitted changes are excluded.\n"
+            }
+            Some("es") => {
+                "\nEl agente ve la base confirmada. Los cambios locales sin commit quedan fuera.\n"
+            }
+            _ => "\nO agente vê a base commitada. Alterações locais sem commit ficam de fora.\n",
+        }
+    } else {
+        ""
+    };
     let title = proposal["taskTitle"].as_str().ok_or_else(denied)?;
     let prompt = proposal["prompt"].as_str().ok_or_else(denied)?;
     let access = match proposal["access"].as_str() {
@@ -788,7 +862,7 @@ async fn confirm_operation(
     window
         .dialog()
         .message(format!(
-            "{heading}\n\n{}\n{provider} · {model} · {effort}\n{access} · {resume} · {role}{coordinator}\n{title}\n\n{prompt}",
+            "{heading}\n\n{}\n{provider} · {model} · {effort}\n{access} · {resume} · {role}{coordinator}\n{coverage} {plan} {expiry}{dirty_warning}\n{title}\n\n{prompt}",
             project.root_path
         ))
         .title("Harness Studio")

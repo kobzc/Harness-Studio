@@ -13,6 +13,10 @@ import {
   type OperationalAdapter,
   unchecked,
 } from '../adapters/operational/contracts.js';
+import {
+  claudePlanTargetApproved,
+  claudeStreamReceiver,
+} from '../adapters/operational/stream-adapters.js';
 import { migrate } from '../db/migrate.js';
 import { createRepositories } from '../db/repos/index.js';
 import { ProjectContextRepo } from '../db/repos/project-context.js';
@@ -574,6 +578,204 @@ describe('native provider control boundary', () => {
       'model/list',
       'account/rateLimits/read',
     ]);
+  });
+
+  it('composes Codex coverage from the M0 quota response and streams two operational turns on one native thread', async () => {
+    const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
+    const task = store.repos.tasks.create({
+      projectId: project.id,
+      title: 'Read the project',
+      baseSha: 'fixture',
+    });
+    const recording = await readFile(
+      new URL('../../../../fixtures/codex/0.173.0/quota-read/stream.ndjson', import.meta.url),
+      'utf8',
+    );
+    const limits = recording
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => JSON.parse(line))
+      .filter(({ dir }) => dir === 'in')
+      .map(({ line }) => JSON.parse(line))
+      .find(({ result }) => result?.ordinaryUsageAllowed === true).result;
+    const methods: string[] = [];
+    const seenThreads: string[] = [];
+    let emitted = 0;
+    let charged = false;
+    const adapter: OperationalAdapter = {
+      provider: 'codex',
+      runtime: 'codex-appserver',
+      composesCoverage: true,
+      supportsReadOnlyAdmission: (version) => version === '0.173.0',
+      async open(cwd) {
+        let onMessage: NotificationHandler | undefined;
+        const peer = {
+          request: async (method: string, params: { threadId?: string }) => {
+            methods.push(method);
+            switch (method) {
+              case 'account/read':
+                return { userId: 'qa-id', account: { type: 'chatgpt', planType: 'team' } };
+              case 'model/list':
+                return {
+                  data: [
+                    {
+                      model: target.model,
+                      supportedReasoningEfforts: [{ reasoningEffort: 'low' }],
+                    },
+                  ],
+                };
+              case 'account/rateLimits/read': {
+                const response = structuredClone(limits);
+                for (const reading of [response.rateLimits, response.rateLimitsByLimitId.codex]) {
+                  reading.primary.resetsAt = Math.floor(Date.now() / 1000) + 600;
+                  reading.secondary.resetsAt = Math.floor(Date.now() / 1000) + 3600;
+                  reading.credits.hasCredits = charged;
+                }
+                return response;
+              }
+              case 'thread/read':
+                return { thread: { id: 'native-thread', cwd, status: { type: 'idle' } } };
+              case 'thread/start':
+              case 'thread/resume':
+                return {
+                  thread: { id: 'native-thread' },
+                  cwd,
+                  model: target.model,
+                  modelProvider: 'openai',
+                  serviceTier: 'default',
+                  approvalPolicy: 'never',
+                  sandbox: { type: 'readOnly', networkAccess: false },
+                };
+              case 'turn/start': {
+                const turnId = `turn-${++emitted}`;
+                seenThreads.push(params.threadId ?? '');
+                setTimeout(
+                  () =>
+                    onMessage?.('item/agentMessage/delta', {
+                      threadId: 'native-thread',
+                      turnId,
+                      delta: 'Working on the project.\nStill reading.',
+                    }),
+                  10,
+                );
+                setTimeout(
+                  () =>
+                    onMessage?.('turn/completed', {
+                      threadId: 'native-thread',
+                      turn: { id: turnId, status: 'completed' },
+                    }),
+                  350,
+                );
+                return { turn: { id: turnId } };
+              }
+            }
+            throw new Error(method);
+          },
+          onNotification(listener: NotificationHandler) {
+            onMessage = listener;
+            return () => {
+              onMessage = undefined;
+            };
+          },
+          onServerRequest: () => () => undefined,
+        } as unknown as CodexPeer;
+        return {
+          probe: (scope) => observeCodex(peer, '0.173.0', scope),
+          run: (request) => runCodex(peer, request),
+          close: async () => undefined,
+        };
+      },
+    };
+    service = new OperationalService(store, folder, () => undefined, {
+      codex: adapter,
+      claude: adapter,
+      antigravity: adapter,
+    });
+    const input = { projectId: project.id, taskId: task.id, target, prompt: 'Read source.txt.' };
+    const first = await service.prepare(input, project, task, guard);
+    expect(first).toMatchObject({
+      authorization: 'requires_confirmation',
+      coverageBasis: { plan: 'codex:team', source: 'observed' },
+    });
+    const run = await service.confirm(project.id, first.id, guard);
+    await vi.waitFor(
+      () =>
+        expect(store.get(project.id, run.id)).toMatchObject({
+          status: 'running',
+          result: 'Working on the project.',
+        }),
+      { interval: 10, timeout: 5000 },
+    );
+    await vi.waitFor(() => expect(store.get(project.id, run.id)?.status).toBe('done'), {
+      timeout: 5000,
+    });
+    const next = await service.prepare(
+      { ...input, prompt: 'Explain that line.', previousRunId: run.id },
+      project,
+      task,
+      guard,
+    );
+    const follow = await service.confirm(project.id, next.id, guard);
+    await vi.waitFor(
+      () =>
+        expect(store.get(project.id, follow.id)).toMatchObject({
+          status: 'done',
+          conversationId: run.conversationId,
+          previousRunId: run.id,
+          prompt: 'Explain that line.',
+        }),
+      { timeout: 5000 },
+    );
+    expect(seenThreads).toEqual(['native-thread', 'native-thread']);
+    expect(methods).toContain('thread/resume');
+    charged = true;
+    const denied = await service.prepare(input, project, task, guard);
+    expect(denied.authorization).toBe('awaiting_native_evidence');
+    await expect(service.confirm(project.id, denied.id, guard)).rejects.toThrow(
+      'Authenticated coverage',
+    );
+    expect(emitted).toBe(2);
+  });
+
+  it('replays the Claude M0 model mismatch and stops on an explicit exhausted window', async () => {
+    const file = new URL(
+      '../../../../fixtures/claude/2.1.334/single-turn/stream.ndjson',
+      import.meta.url,
+    );
+    const onPolicyViolation = vi.fn();
+    const stop = vi.fn();
+    const request = {
+      target: { ...claudeTarget, model: 'claude-haiku-5-5' },
+      worktree: root,
+      prompt: 'Fixture',
+      signal: new AbortController().signal,
+      beforeSend: async () => undefined,
+      onEvent: vi.fn(),
+      onPolicyViolation,
+    };
+    const replay = claudeStreamReceiver('2.1.334', request, stop);
+    for (const line of (await readFile(file, 'utf8')).trim().split(/\r?\n/)) {
+      const frame = JSON.parse(line);
+      if (frame.dir === 'in') replay.receive(JSON.parse(frame.line));
+    }
+    expect(claudePlanTargetApproved(request.target.model)).toBe(false);
+    expect(onPolicyViolation).toHaveBeenCalledWith('target');
+    expect(replay.finish()).toMatchObject({ status: 'failed' });
+    const quota = claudeStreamReceiver('2.1.334', request, stop);
+    quota.receive({
+      type: 'rate_limit_event',
+      rate_limit_info: {
+        status: 'rejected',
+        resetsAt: 1796431200,
+        overageStatus: 'rejected',
+        isUsingOverage: false,
+      },
+    });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(quota.finish()).toMatchObject({
+      status: 'waiting_quota',
+      retryAt: new Date(1796431200 * 1000).toISOString(),
+    });
   });
 
   it('does not send turn/start until exact sandbox, target and admission agree', async () => {

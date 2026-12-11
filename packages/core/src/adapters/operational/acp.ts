@@ -1,23 +1,43 @@
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { sameFilesystemPath } from '../../git/git.js';
-import { JsonlPeer, type JsonlPeerLike } from '../../proc/jsonl-peer.js';
+import { JsonlPeer, type JsonlPeerLike, JsonRpcRemoteError } from '../../proc/jsonl-peer.js';
 import { spawnSafe } from '../../proc/run.js';
 import { AntigravityTokenNormalizer } from '../../telemetry/normalize/antigravity.js';
 import type { TurnRequest, TurnResult } from './contracts.js';
-import type { resolveProviderCommand } from './process.js';
+import { type resolveProviderCommand, watchProviderActivity } from './process.js';
 
 const id = z.string().min(1).max(256);
 const initSchema = z.object({
   protocolVersion: z.literal(1),
+  agentInfo: z.object({ version: id }).optional(),
   agentCapabilities: z.object({ loadSession: z.boolean().optional() }).optional(),
 });
 const configSchema = z.object({
   configOptions: z
-    .array(z.object({ id, category: z.string().optional(), currentValue: id }))
+    .array(
+      z.object({
+        id,
+        category: z.string().optional(),
+        currentValue: id,
+        options: z.array(z.object({ value: id })).optional(),
+      }),
+    )
     .max(100),
 });
-const sessionSchema = configSchema.extend({ sessionId: id.optional() });
+const sessionSchema = configSchema.extend({
+  sessionId: id.optional(),
+  _meta: z.object({ antigravity: z.object({ tier: z.object({ id }) }).optional() }).optional(),
+});
+export function readAcpProfile(raw: unknown) {
+  const session = sessionSchema.parse(raw);
+  const option = (category: string) =>
+    session.configOptions.find((item) => (item.category ?? item.id) === category);
+  const efforts = option('thought_level')?.options?.map(({ value }) => value) ?? [];
+  const models =
+    option('model')?.options?.map(({ value }) => ({ id: value, efforts, tier: null })) ?? [];
+  return { tier: session._meta?.antigravity?.tier?.id, models };
+}
 const updateSchema = z.object({
   sessionId: id,
   update: z.object({
@@ -26,6 +46,10 @@ const updateSchema = z.object({
     toolCallId: id.optional(),
     status: id.optional(),
     kind: id.optional(),
+    title: z.string().max(240).optional(),
+    configOptions: configSchema.shape.configOptions.optional(),
+    used: z.number().nonnegative().optional(),
+    size: z.number().positive().optional(),
   }),
 });
 const terminalSchema = z.object({ stopReason: id });
@@ -129,6 +153,8 @@ export async function runAcp(
     return { outcome: { outcome: 'selected', optionId: choice.optionId } };
   });
   let resultText = '';
+  let contextUsedFraction: number | undefined;
+  let prompted = false;
   const pending = new Set<string>();
   const removeEvents = peer.onNotification((method, raw) => {
     if (method !== 'session/update') return;
@@ -136,9 +162,25 @@ export async function runAcp(
     if (!parsed.success || parsed.data.sessionId !== sessionId) return;
     const update = parsed.data.update;
     if (update.sessionUpdate === 'agent_message_chunk' && update.content?.text) {
-      resultText = (resultText + update.content.text).slice(-6000);
-      request.onEvent({ type: 'message', text: update.content.text.slice(0, 500) });
+      resultText = (resultText + update.content.text).slice(0, 1_000_000);
+      request.onEvent({ type: 'message', text: update.content.text });
     }
+    if (update.sessionUpdate === 'usage_update' && update.used !== undefined && update.size)
+      contextUsedFraction = Math.min(1, update.used / update.size);
+    if (
+      prompted &&
+      update.sessionUpdate === 'config_option_update' &&
+      update.configOptions?.some((item) => {
+        const expected: Record<string, string | null> = {
+          model: target.model,
+          thought_level: target.effort,
+          mode: writes ? 'default' : 'plan',
+        };
+        const category = item.category ?? item.id;
+        return category in expected && expected[category] !== item.currentValue;
+      })
+    )
+      request.onPolicyViolation?.('target');
     if (!update.toolCallId) return;
     if (update.kind && ['edit', 'delete', 'move'].includes(update.kind)) {
       if (observedEdits.size >= 256) unexpectedWrite = true;
@@ -153,10 +195,10 @@ export async function runAcp(
         unexpectedWrite = true;
       observedEdits.delete(update.toolCallId);
       pending.delete(update.toolCallId);
-      request.onEvent({ type: 'tool_finished', id: update.toolCallId });
+      request.onEvent({ type: 'tool_finished', id: update.toolCallId, tool: update.kind });
     } else {
       pending.add(update.toolCallId);
-      request.onEvent({ type: 'tool_started', id: update.toolCallId });
+      request.onEvent({ type: 'tool_started', id: update.toolCallId, tool: update.kind });
     }
   });
   const interrupt = () => {
@@ -222,12 +264,27 @@ export async function runAcp(
       current('thought_level') !== target.effort
     )
       throw new Error('ACP effective profile differs from the verified target.');
-    await request.beforeSend();
+    await request.beforeSend(readAcpProfile(session));
     signal.throwIfAborted();
-    const raw = await peer.request('session/prompt', {
-      sessionId,
-      prompt: [{ type: 'text', text: request.prompt }],
-    });
+    prompted = true;
+    const raw = await peer
+      .request('session/prompt', {
+        sessionId,
+        prompt: [{ type: 'text', text: request.prompt }],
+      })
+      .catch((error: unknown) => {
+        const status =
+          error instanceof JsonRpcRemoteError
+            ? z
+                .object({
+                  status: z.enum(['RESOURCE_EXHAUSTED', 'QUOTA_EXHAUSTED']),
+                  retryAt: z.iso.datetime({ offset: true }).optional(),
+                })
+                .safeParse(error.data)
+            : null;
+        if (!status?.success) throw error;
+        return { stopReason: 'quota_exhausted', retryAt: status.data.retryAt };
+      });
     const result = terminalSchema.parse(raw);
     const normalizer = new AntigravityTokenNormalizer({ cliVersion, defaultModel: target.model });
     try {
@@ -240,12 +297,17 @@ export async function runAcp(
       failureCode: result.stopReason,
       text: resultText || null,
       status:
-        result.stopReason === 'end_turn'
-          ? 'done'
-          : result.stopReason === 'cancelled'
-            ? 'interrupted'
-            : 'failed',
+        result.stopReason === 'quota_exhausted' || result.stopReason === 'rate_limit_exceeded'
+          ? 'waiting_quota'
+          : result.stopReason === 'end_turn'
+            ? 'done'
+            : result.stopReason === 'cancelled'
+              ? 'interrupted'
+              : 'failed',
       effectsUnknown: pending.size !== 0 || unexpectedWrite,
+      contextUsedFraction,
+      retryAt: z.object({ retryAt: z.iso.datetime({ offset: true }).optional() }).safeParse(raw)
+        .data?.retryAt,
       ...(result.stopReason === 'end_turn' ? { effectiveTarget: target } : {}),
       usage: normalizer.getDeltas().filter((delta) => delta.verified),
     };
@@ -253,6 +315,41 @@ export async function runAcp(
     signal.removeEventListener('abort', interrupt);
     removeEvents();
     removePermission();
+  }
+}
+
+export async function probeAcp(
+  resolved: Awaited<ReturnType<typeof resolveProviderCommand>>,
+  cwd: string,
+) {
+  const child = spawnSafe(resolved.command, ['acp', '--stdio', '--sandbox'], {
+    cwd,
+    env: resolved.env,
+    stdin: 'pipe',
+    timeoutMs: 7500,
+    streamStdout: true,
+  });
+  const { stdin, stdout } = child;
+  if (!stdin || !stdout) {
+    await child.kill();
+    throw new Error('ACP transport streams are unavailable.');
+  }
+  const peer = new JsonlPeer({ input: stdout, output: stdin });
+  try {
+    const response = initSchema.parse(
+      await peer.request('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: {},
+        clientInfo: { name: 'harness-studio', version: '0.1.0' },
+      }),
+    );
+    if (response.agentInfo?.version !== '1.5.24')
+      throw new Error('ACP version has not been validated.');
+    return readAcpProfile(await peer.request('session/new', { cwd, mcpServers: [] }));
+  } finally {
+    peer.close();
+    await child.kill();
+    await child.result.catch(() => undefined);
   }
 }
 
@@ -266,8 +363,7 @@ export async function executeAcp(
     cwd: request.worktree,
     env: resolved.env,
     stdin: 'pipe',
-    timeoutMs: 180_000,
-    maxStdoutBytes: 4 * 1024 * 1024,
+    streamStdout: true,
   });
   const { stdin, stdout } = child;
   if (!stdin || !stdout) {
@@ -275,6 +371,7 @@ export async function executeAcp(
     throw new Error('ACP transport streams are unavailable.');
   }
   const peer = new JsonlPeer({ input: stdout, output: stdin });
+  const activity = watchProviderActivity(child);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const interrupt = () => {
     timer = setTimeout(() => {
@@ -284,11 +381,18 @@ export async function executeAcp(
   };
   request.signal.addEventListener('abort', interrupt, { once: true });
   try {
-    return await runAcp(peer, request, cliVersion);
+    return await Promise.race([
+      runAcp(peer, request, cliVersion),
+      child.result.then(() => {
+        throw new Error(activity.timedOut() ? 'ACP idle timeout' : 'ACP process exited');
+      }),
+    ]);
   } finally {
     clearTimeout(timer);
+    activity.stop();
     request.signal.removeEventListener('abort', interrupt);
     peer.close();
     await child.kill();
+    await child.result.catch(() => undefined);
   }
 }
