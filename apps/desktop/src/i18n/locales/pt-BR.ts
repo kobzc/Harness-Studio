@@ -637,6 +637,41 @@ export const ptBR: Record<MessageKey, string> = {
   'dispatcher.reason.direct': 'A fixture roda localmente. Enviar a um provedor exige autorização.',
   'dispatcher.reason.orchestrator':
     'O Orquestrador delega para sessões reais de agentes, que chegam na v0.2. Nada é enviado nesta fase.',
+  'direct.open': 'Conversar',
+  'direct.send': 'Enviar',
+  'direct.placeholder': 'Escreva uma mensagem',
+  'direct.refresh': 'Verificar conexão',
+  'direct.discovering': 'Verificando a CLI…',
+  'direct.history': 'Histórico da conversa',
+  'direct.turn': 'Turno da conversa',
+  'direct.historyError': 'Não foi possível carregar as conversas.',
+  'direct.files': 'Arquivos',
+  'direct.files.none': 'Sem arquivos',
+  'direct.files.read': 'Ler a pasta',
+  'direct.files.write': 'Editar a pasta',
+  'direct.reason.provider_unavailable':
+    'A CLI está indisponível. Verifique a instalação e a conexão.',
+  'direct.reason.profile_unavailable':
+    'A combinação de versão, modelo e esforço ainda não está liberada. Verifique a conexão.',
+  'direct.reason.account_changed': 'A conta ou assinatura mudou. Inicie uma nova conversa.',
+  'direct.reason.coverage_unverified':
+    'A assinatura ainda não pôde ser verificada. Consulte a CLI e confirme que está autenticado com a assinatura.',
+  'direct.reason.billing_blocked':
+    'A cobrança extra não pôde ser descartada. Revise a configuração de cobrança da conta.',
+  'direct.reason.quota_unverified':
+    'A CLI não retornou uma cota atual. Verifique a conexão e tente novamente.',
+  'direct.reason.quota_floor':
+    'A cota disponível está abaixo do piso de segurança. Aguarde a renovação ou escolha outro harness.',
+  'direct.reason.quota_exhausted':
+    'A cota desta assinatura acabou. Aguarde a renovação ou escolha outro harness.',
+  'direct.reason.folder_unavailable':
+    'A pasta selecionada mudou ou está indisponível. Abra a pasta novamente.',
+  'direct.reason.conversation_unavailable':
+    'A sessão anterior não pode ser retomada com estas permissões. Inicie uma nova conversa.',
+  'direct.reason.busy': 'Já existe uma resposta em andamento.',
+  'direct.reason.turn_failed':
+    'O provedor não concluiu a resposta. Verifique a conexão antes de tentar novamente.',
+  'direct.reason.cancelled': 'Envio cancelado.',
   'dispatcher.target.group': 'Alvo do modo Direto',
   'dispatcher.target.harness': 'Harness',
   'dispatcher.target.model': 'Modelo',

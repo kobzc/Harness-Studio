@@ -1,23 +1,13 @@
-import type {
-  DispatchTarget,
-  OperationalAttempt,
-  OperationalProposal,
-  ProviderId,
-} from '@hs/protocol';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { DispatchTarget, OperationalAttempt, OperationalProposal } from '@hs/protocol';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Zap } from 'lucide-react';
 import { type FormEvent, type KeyboardEvent, useState } from 'react';
 import { type MessageKey, useT } from '../../i18n';
 import { coreCall, coreErrorInfo } from '../../lib/core';
 import type { DispatcherMode } from '../../store/layout';
-import { useUiStore } from '../../store/ui';
-import { OperationalLaunch } from '../runs/OperationalRuns';
 import { openRunInDock, runKey } from '../runs/queries';
 import { runButton } from '../runs/RunDetails';
-import { DispatchSetup } from './DispatchSetup';
 import { ModeSwitch } from './ModeSwitch';
-import { ResumePicker } from './ResumePicker';
-import { TargetPicker } from './TargetPicker';
 
 export interface OrchestratorSelection {
   target: DispatchTarget;
@@ -27,7 +17,7 @@ export interface OrchestratorSelection {
 
 export interface ComposerProps {
   projectId: string;
-  mode: DispatcherMode;
+  mode: Exclude<DispatcherMode, 'direct'>;
   onModeChange: (mode: DispatcherMode) => void;
   draft: string;
   onDraftChange: (draft: string) => void;
@@ -38,12 +28,10 @@ export interface ComposerProps {
   orchestrator?: OrchestratorSelection | null;
   followup?: OperationalAttempt | null;
   onRun?: (run: OperationalAttempt) => void;
-  onResume?: (run: OperationalAttempt | null) => void;
 }
 
-const PLACEHOLDER: Record<DispatcherMode, MessageKey> = {
+const PLACEHOLDER: Record<ComposerProps['mode'], MessageKey> = {
   zero: 'chat.inputPlaceholder',
-  direct: 'dispatcher.composer.placeholder.direct',
   orchestrator: 'dispatcher.composer.placeholder.orchestrator',
 };
 
@@ -58,33 +46,13 @@ export function Composer({
   orchestrator,
   followup,
   onRun,
-  onResume,
 }: ComposerProps) {
   const { t } = useT();
   const client = useQueryClient();
-  // The Direct target survives switching to another mode and back.
-  const [provider, setProvider] = useState<ProviderId>('codex');
-  const [target, setTarget] = useState<DispatchTarget | null>(null);
-  const [resume, setResume] = useState<OperationalAttempt | null>(null);
-  const ready = useUiStore((state) => state.coreStatus.state === 'ready');
-  const setup = useQuery({
-    queryKey: ['dispatch', projectId, 'setup'],
-    queryFn: () => coreCall('dispatch.setup', { projectId }),
-    enabled: ready && mode !== 'zero',
-    staleTime: 15_000,
-  });
-  const setupState = setup.data;
-  const setupPending = setupState?.baseline && setupState.baseline !== 'ready';
-  const chooseProvider = (choice: ProviderId) => {
-    setResume(null);
-    onResume?.(null);
-    setProvider(choice);
-  };
-
-  const selected = mode === 'direct' ? target : orchestrator?.target;
-  const coordinator = mode === 'orchestrator' ? orchestrator?.coordinator : undefined;
-  const role = mode === 'orchestrator' ? orchestrator?.role : undefined;
-  const previous = mode === 'direct' ? (resume ?? followup) : followup;
+  const selected = orchestrator?.target;
+  const coordinator = orchestrator?.coordinator;
+  const role = orchestrator?.role;
+  const previous = followup;
   const matching =
     previous?.status === 'done' &&
     previous.provider === selected?.provider &&
@@ -93,19 +61,17 @@ export function Composer({
     (previous.role ?? 'implementation') === (role ?? 'implementation')
       ? previous
       : null;
-  const checkpoint = mode === 'direct' && resume?.status !== 'done' ? resume : null;
   const [preparedDraft, setPreparedDraft] = useState('');
   const prepare = useMutation({
     mutationFn: (existingTask?: string): Promise<OperationalProposal> => {
       if (!selected?.effort) throw new Error(t('ops.selectTarget'));
       return coreCall('dispatch.operation.prepare', {
         projectId,
-        taskId: (matching ?? checkpoint)?.taskId ?? existingTask,
+        taskId: matching?.taskId ?? existingTask,
         target: { ...selected, serviceTier: 'standard' },
         prompt: draft,
         access: 'read_only',
         previousRunId: matching?.id,
-        checkpointId: checkpoint?.checkpointId ?? undefined,
         role,
         coordinator,
       });
@@ -116,7 +82,6 @@ export function Composer({
       coreCall('dispatch.operation.confirm', { projectId, proposalId }),
     onSuccess: (run) => {
       onDraftChange('');
-      setResume(null);
       onRun?.(run);
       openRunInDock(run);
       void client.invalidateQueries({ queryKey: runKey(projectId) });
@@ -129,7 +94,7 @@ export function Composer({
     prepare.isPending ||
     confirm.isPending ||
     (mode !== 'zero' && (followup?.status === 'running' || followup?.status === 'starting'));
-  const sends = mode === 'zero' || (Boolean(selected?.effort) && !setupPending);
+  const sends = mode === 'zero' || Boolean(selected?.effort);
   const canSend = sends && !pending && draft.trim().length > 0;
   const send = () => {
     if (mode === 'zero') {
@@ -182,28 +147,6 @@ export function Composer({
         </span>
       </div>
 
-      {mode !== 'zero' && setupState && (
-        <DispatchSetup
-          projectId={projectId}
-          setup={setupState}
-          onTarget={(profile) => {
-            chooseProvider(profile.provider);
-            setTarget(profile);
-            if (mode !== 'direct') onModeChange('direct');
-          }}
-        />
-      )}
-      {mode !== 'zero' && setup.isLoading && (
-        <p role="status" className="px-3 py-2 text-xs text-muted">
-          {t('dispatcher.preview.loading')}
-        </p>
-      )}
-      {mode !== 'zero' && setup.isError && (
-        <p role="alert" className="px-3 py-2 text-xs text-crit">
-          {t('dispatcher.setup.loadError')}
-        </p>
-      )}
-
       <form onSubmit={handleSubmit}>
         <textarea
           value={draft}
@@ -216,27 +159,6 @@ export function Composer({
         />
 
         <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
-          {mode === 'direct' && (
-            <>
-              <TargetPicker
-                projectId={projectId}
-                provider={provider}
-                onProviderChange={chooseProvider}
-                target={target}
-                onTargetChange={setTarget}
-                blockReason={prepared ? proposal.blockReason : undefined}
-              />
-              <ResumePicker
-                projectId={projectId}
-                provider={provider}
-                selected={resume}
-                onSelect={(run) => {
-                  setResume(run);
-                  onResume?.(run);
-                }}
-              />
-            </>
-          )}
           <span className="flex-1" />
           {sends && (
             <span className="hidden text-[11px] text-subtle @xl:inline">
@@ -255,15 +177,6 @@ export function Composer({
           </button>
         </div>
       </form>
-      {mode === 'direct' && (
-        <OperationalLaunch
-          key={resume?.id ?? 'fresh'}
-          projectId={projectId}
-          target={target}
-          prompt={draft}
-          resumeRun={resume}
-        />
-      )}
       {prepared && (
         <div
           className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-xs"

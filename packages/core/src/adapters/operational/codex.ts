@@ -18,6 +18,7 @@ import {
   unchecked,
 } from './contracts.js';
 import { resolveProviderCommand, version, watchProviderActivity } from './process.js';
+import { APPROVED_READ_ONLY, supportsApprovedReadOnly } from './profiles.js';
 
 const Id = z.string().min(1).max(256);
 const Account = z.object({
@@ -237,7 +238,7 @@ export async function observeCodex(
   } satisfies NativeObservation['connection'];
   const plan = PlanIdSchema.safeParse(`codex:${response.account.planType}`).data;
   const identity =
-    response.userId && accountId && plan && cliVersion === '0.173.0'
+    response.userId && accountId && plan && cliVersion === APPROVED_READ_ONLY.codex.version
       ? {
           nativeAccountId: JSON.stringify([response.userId, accountId]),
           nativeWorkspaceId: null,
@@ -270,7 +271,14 @@ export async function observeCodex(
 
 type ThreadRequest = Pick<
   TurnRequest,
-  'target' | 'worktree' | 'access' | 'signal' | 'resumeSession' | 'bridgeUrl' | 'approveTool'
+  | 'target'
+  | 'worktree'
+  | 'access'
+  | 'signal'
+  | 'resumeSession'
+  | 'bridgeUrl'
+  | 'approveTool'
+  | 'directChat'
 >;
 
 async function prepareCodexThread(peer: CodexPeer, request: ThreadRequest, ephemeral = false) {
@@ -284,6 +292,7 @@ async function prepareCodexThread(peer: CodexPeer, request: ThreadRequest, ephem
     throw new Error('Only an explicit standard tier and effort can be prepared for Codex');
   }
   const config = {
+    ...(request.directChat ? { 'features.shell_tool': false } : {}),
     'features.multi_agent': false,
     'features.hooks': false,
     'features.apps': false,
@@ -590,11 +599,6 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
   }
 }
 
-// X1 and X2 reviewed by the product owner under ADR-0024 on 2026-12-11.
-const approvedReadOnlyProfiles = [
-  { version: '0.173.0', model: 'gpt-6-luna', effort: 'low' },
-] as const;
-
 export async function openCodex(cwd: string) {
   const resolved = await resolveProviderCommand('codex');
   const cliVersion = await version(resolved, cwd);
@@ -644,7 +648,7 @@ export async function openCodex(cwd: string) {
     return {
       probe,
       async inspectReadOnly(target: TurnRequest['target']) {
-        if (cliVersion !== '0.173.0')
+        if (cliVersion !== APPROVED_READ_ONLY.codex.version)
           throw new Error('Codex runtime schema has not been validated');
         const signal = AbortSignal.timeout(7000);
         const thread = await Promise.race([
@@ -662,7 +666,7 @@ export async function openCodex(cwd: string) {
         };
       },
       run: (request: TurnRequest) => {
-        if (cliVersion !== '0.173.0')
+        if (cliVersion !== APPROVED_READ_ONLY.codex.version)
           throw new Error('Codex runtime schema has not been validated');
         return Promise.race([
           runCodex(peer, request),
@@ -684,14 +688,6 @@ export const codexAdapter: OperationalAdapter = {
   runtime: 'codex-appserver',
   composesCoverage: true,
   supportsReadOnlyAdmission: (release, target) =>
-    approvedReadOnlyProfiles.some(
-      (profile) =>
-        release === profile.version &&
-        (!target ||
-          (target.model === profile.model &&
-            target.effort === profile.effort &&
-            target.serviceTier === 'standard' &&
-            target.speed === 'standard')),
-    ),
+    supportsApprovedReadOnly('codex', release, target),
   open: openCodex,
 };

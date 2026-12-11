@@ -11,6 +11,8 @@ import { openRunInDock, runKey } from '../runs/queries';
 import { runButton } from '../runs/RunDetails';
 import { AnswerCard } from './AnswerCard';
 import { Composer, type OrchestratorSelection } from './Composer';
+import { DirectConversation } from './DirectConversation';
+import { ModeSwitch } from './ModeSwitch';
 import { OrchestratorPanel } from './OrchestratorPanel';
 import { QuickChips } from './QuickChips';
 
@@ -102,7 +104,7 @@ export function ChatCentral() {
   const client = useQueryClient();
   const operations = useQuery({
     queryKey: [...runKey(activeProjectId ?? ''), 'operational', undefined],
-    enabled: !!activeProjectId && coreState === 'ready' && mode !== 'zero',
+    enabled: !!activeProjectId && coreState === 'ready' && mode === 'orchestrator',
     queryFn: () => coreCall('operations.list', { projectId: activeProjectId ?? '' }),
     refetchInterval: (query) =>
       Array.isArray(query.state.data) &&
@@ -222,10 +224,12 @@ export function ChatCentral() {
               </span>
             )}
           </div>
-          <p className="text-sm text-muted">{t('view.dispatcher.description')}</p>
+          {mode !== 'direct' && (
+            <p className="text-sm text-muted">{t('view.dispatcher.description')}</p>
+          )}
         </div>
 
-        {turns.length > 0 ? (
+        {mode === 'zero' && turns.length > 0 ? (
           <button
             type="button"
             disabled={isSubmitting}
@@ -241,9 +245,18 @@ export function ChatCentral() {
       {coreState !== 'ready' ? (
         // Remounts on every status change so a stale restart outcome is forgotten.
         <CoreUnavailable key={`${coreState}:${coreDetail ?? ''}`} state={coreState} />
+      ) : mode === 'direct' ? (
+        <DirectConversation
+          key={activeProjectId ?? 'no-project'}
+          projectId={activeProjectId}
+          draft={input}
+          onDraft={setInput}
+          onModeChange={setMode}
+        />
       ) : !activeProjectId ? (
-        <div className="rounded-xl border border-line bg-panel/60 p-6 text-sm text-fg">
-          {t('chat.noActiveProject')}
+        <div className="space-y-3 rounded-xl border border-line bg-panel/60 p-4 text-sm text-fg">
+          <ModeSwitch value={mode} onChange={setMode} />
+          <p>{t('chat.noActiveProject')}</p>
         </div>
       ) : (
         <>
@@ -383,7 +396,6 @@ export function ChatCentral() {
             orchestrator={orchestrator}
             followup={latest}
             onRun={(run) => setConversation(run.conversationId ?? run.id)}
-            onResume={(run) => setConversation(run?.conversationId ?? run?.id ?? null)}
           />
         </>
       )}

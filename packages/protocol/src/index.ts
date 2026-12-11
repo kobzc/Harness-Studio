@@ -1,4 +1,5 @@
 export * from './capability.js';
+export * from './direct-chat.js';
 export * from './dispatch.js';
 export * from './events.js';
 export * from './ids.js';

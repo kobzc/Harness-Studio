@@ -1,32 +1,15 @@
 import {
-  DEFAULT_POLICY_YAML,
   type DispatchSetupProfile,
   type DispatchTarget,
-  PROVIDER_IDS,
   type ProviderId,
   ROUTING_ROLES,
   type RoutingChoice,
   type RoutingPolicyV2,
 } from '@hs/protocol';
-import { parseRoutingYaml } from '@hs/scripts';
+import { approvedReadOnlyTargets } from '../adapters/operational/profiles.js';
 import type { RouteContext } from './decision.js';
 
-const initialRow = parseRoutingYaml(DEFAULT_POLICY_YAML).classes.N1;
-
-export const readOnlySetupTargets: DispatchTarget[] = PROVIDER_IDS.flatMap((provider) => {
-  const target = initialRow?.[provider];
-  return target
-    ? [
-        {
-          model: target.model,
-          effort: target.effort,
-          provider,
-          speed: 'standard',
-          serviceTier: 'standard',
-        },
-      ]
-    : [];
-});
+export const readOnlySetupTargets = approvedReadOnlyTargets;
 
 export function configuredForChat({ project, policy }: RouteContext, target: DispatchTarget) {
   const row = policy.roles.implementation.N1;

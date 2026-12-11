@@ -7,6 +7,9 @@ import {
   CatalogPreferenceSchema,
   ContinuationSchema,
   DelegationKeySchema,
+  DirectScopeSchema,
+  DirectSendSchema,
+  DirectTurnKeySchema,
   type DispatchCheck,
   DispatchCheckSchema,
   DispatchPreviewSchema,
@@ -113,6 +116,7 @@ import {
 import { recommend } from '../routing/recommend.js';
 import { RoutingService, RoutingServiceError } from '../routing/service.js';
 import { canPrepareContinuation, continuationPlan } from '../runs/continuation.js';
+import type { DirectChatService } from '../runs/direct-chat.js';
 import {
   antigravityCreditPreview,
   type OperationalService,
@@ -197,6 +201,7 @@ export interface CoreMethodDeps {
   tasks?: TasksService;
   runs?: FixtureRunService;
   operations?: OperationalService;
+  direct?: DirectChatService;
   interactive?: InteractiveSessions;
   routing?: RoutingService;
   scriptRegistry?: ScriptRegistry;
@@ -1856,6 +1861,48 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       return deps.repos.drafts.updateStatus(id, 'promoted');
     },
   });
+  const direct = deps.direct;
+  if (direct) {
+    const desktopChat = (ctx: RpcCallContext) => {
+      if (!ctx.supervised)
+        throw new RpcError(
+          RPC_ERROR_CODES.UNAUTHORIZED,
+          'Direct conversations require the supervised desktop.',
+        );
+    };
+    registry.register('direct.providers', {
+      paramsSchema: EmptyParamsSchema,
+      handler: (_raw, ctx) => {
+        desktopChat(ctx);
+        return direct.providers();
+      },
+    });
+    registry.register('direct.history', {
+      paramsSchema: DirectScopeSchema,
+      handler: (raw, ctx) => {
+        desktopChat(ctx);
+        return direct.history((raw as z.output<typeof DirectScopeSchema>).projectId);
+      },
+    });
+    const NativeDirectSend = DirectSendSchema.extend({ nativeTicket: z.uuid().optional() });
+    registry.register('direct.send', {
+      paramsSchema: NativeDirectSend,
+      handler: (raw, ctx) => {
+        desktopChat(ctx);
+        const { nativeTicket, ...request } = raw as z.output<typeof NativeDirectSend>;
+        return direct.send(request, nativeTicket);
+      },
+    });
+    registry.register('direct.stop', {
+      paramsSchema: DirectTurnKeySchema,
+      handler: (raw, ctx) => {
+        desktopChat(ctx);
+        const { projectId, turnId } = raw as z.output<typeof DirectTurnKeySchema>;
+        direct.stop(projectId, turnId);
+        return {};
+      },
+    });
+  }
   const operations = deps.operations;
   if (operations) {
     const active = (projectId: string, context: RpcCallContext) => {

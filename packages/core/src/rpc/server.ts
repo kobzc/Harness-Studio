@@ -14,6 +14,7 @@ import { ProjectsService } from '../projects/service.js';
 import { ProviderRegistry } from '../providers/registry.js';
 import { redact } from '../raw/redact.js';
 import { RoutingService } from '../routing/service.js';
+import { DirectChatService } from '../runs/direct-chat.js';
 import { existingOperationalAdapters, OperationalService } from '../runs/operational.js';
 import { OperationalStore } from '../runs/operational-store.js';
 import { FixtureRunService } from '../runs/service.js';
@@ -237,8 +238,10 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
   const storage =
     schemaVersion >= 12 && !options.registry
       ? new StorageService(repos, paths.dataDir, (signal) => {
-          if (signal.code === 'enospc' || signal.code === 'recording_required')
+          if (signal.code === 'enospc' || signal.code === 'recording_required') {
             operations?.stopForStorage();
+            direct?.stopAll();
+          }
           broadcast('storage.pressure', signal);
         })
       : undefined;
@@ -305,6 +308,13 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
         },
         storage ? () => storage.pressure.assertWritable() : undefined,
       );
+  const direct = operations
+    ? new DirectChatService(
+        operations,
+        paths.dataDir,
+        storage ? () => storage.pressure.assertWritable() : undefined,
+      )
+    : undefined;
   const registry =
     options.registry ??
     createCoreMethodRegistry({
@@ -315,6 +325,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       routing,
       runs,
       operations,
+      direct,
       interactive: options.supervision ? new InteractiveSessions(repos, paths.dataDir) : undefined,
       scriptRegistry,
       scriptRunner,
@@ -677,6 +688,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       closed = true;
       runs?.close();
       operations?.close();
+      direct?.close();
       clearInterval(retentionTimer);
       await sweep;
       unsubscribeQuota?.();

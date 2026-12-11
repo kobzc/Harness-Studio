@@ -48,10 +48,14 @@ export async function readCommand(
   return result;
 }
 
-export async function runOfficialLogin(name: 'codex' | 'claude', cwd: string, signal: AbortSignal) {
+export async function runOfficialLogin(
+  name: 'codex' | 'claude' | 'agy',
+  cwd: string,
+  signal: AbortSignal,
+) {
   const resolved = await resolveProviderCommand(name);
   signal.throwIfAborted();
-  const child = spawnSafe(resolved.command, name === 'codex' ? ['login'] : ['auth', 'login'], {
+  const child = spawnSafe(resolved.command, name === 'claude' ? ['auth', 'login'] : ['login'], {
     cwd,
     env: resolved.env,
     timeoutMs: 180_000,

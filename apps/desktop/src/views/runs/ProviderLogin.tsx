@@ -30,6 +30,7 @@ export function ProviderLogin({ provider, ready }: { provider: ProviderId; ready
         void client.invalidateQueries({ queryKey: ['provider-connections'] });
         void client.invalidateQueries({ queryKey: ['catalog-status'] });
         void client.invalidateQueries({ queryKey: ['dispatch'] });
+        void client.invalidateQueries({ queryKey: ['direct', 'providers'] });
       })
       .catch(() => undefined);
   }, [provider, client, status.data]);

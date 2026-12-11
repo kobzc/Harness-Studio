@@ -10,6 +10,7 @@ pub enum Access<'a> {
     Workspace,
     ConfirmVerify { project_id: &'a str },
     ConfirmGitBaseline { project_id: &'a str },
+    DirectSend,
     ConfirmOperation { project_id: &'a str },
     ConfirmWorkspace { project_id: &'a str },
     ConfirmContinuation { project_id: &'a str },
@@ -93,6 +94,13 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         // Loading Studio may persist a migration within the already registered project.
         "routing.studio.get" => (Access::Workspace, &["projectId"]),
         "dispatch.setup" => (Access::Read, &["projectId"]),
+        "direct.providers" => (Access::Read, &[]),
+        "direct.history" => (Access::Read, &["projectId"]),
+        "direct.stop" => (Access::Workspace, &["projectId", "turnId"]),
+        "direct.send" => (
+            Access::DirectSend,
+            &["projectId", "conversationId", "target", "files", "prompt"],
+        ),
         "dispatch.setup.apply" => (
             Access::Workspace,
             &["projectId", "baseVersion", "providers"],

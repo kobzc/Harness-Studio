@@ -25,6 +25,7 @@ import {
   claudeAdapter,
   claudePlanTargetApproved,
   claudeStreamReceiver,
+  claudeToolArgs,
 } from '../adapters/operational/stream-adapters.js';
 import { COVERAGE_CATALOG_VERSION } from '../billing/compose-coverage.js';
 import { migrate } from '../db/migrate.js';
@@ -179,6 +180,16 @@ afterEach(async () => {
   service?.close();
   db?.close();
   await rm(folder, { recursive: true, force: true });
+});
+
+it('preapproves only the scoped MCP server for a Claude direct conversation with files', () => {
+  const chat = { access: 'read_only', directChat: true } as const;
+  const noFiles = claudeToolArgs(chat);
+  expect(noFiles).not.toContain('--allowedTools');
+  const withFiles = claudeToolArgs({ ...chat, bridgeUrl: 'http://127.0.0.1:9999/mcp' });
+  expect(withFiles.slice(-2)).toEqual(['--allowedTools', 'mcp__hs__*']);
+  expect(withFiles[withFiles.indexOf('--tools') + 1]).toBe('');
+  expect(withFiles[withFiles.indexOf('--permission-mode') + 1]).toBe('plan');
 });
 
 it('admits only the homologated Claude plan model, effort and release', () => {

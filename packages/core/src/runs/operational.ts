@@ -202,6 +202,39 @@ export class OperationalService {
     return !!version && this.adapters[target.provider].supportsReadOnlyAdmission(version, target);
   }
 
+  async openDirectTransport(provider: ProviderId, cwd: string) {
+    if (
+      this.closed ||
+      this.loginState(provider) === 'running' ||
+      process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS === '1'
+    ) {
+      throw new OperationError('NATIVE_UNAVAILABLE', 'The provider is unavailable.');
+    }
+    return this.adapters[provider].open(cwd);
+  }
+
+  async observeDirectTransport(
+    transport: ProviderTransport,
+    scope: NonNullable<Parameters<ProviderTransport['probe']>[0]>,
+    profile?: Parameters<ProviderTransport['probe']>[1],
+  ) {
+    const provider = scope.target.provider;
+    const discovery = this.store.repos.providerContexts.beginDiscovery(provider);
+    try {
+      const observation = await transport.probe(scope, profile);
+      if (this.closed) return null;
+      this.cache.set(provider, observation);
+      return this.ingest(discovery, observation);
+    } catch (error) {
+      if (!this.closed)
+        this.ingest(discovery, {
+          connection: unchecked(provider, this.adapters[provider].runtime),
+          authorization: null,
+        });
+      throw error;
+    }
+  }
+
   needsAccountConfirmation(provider: ProviderId) {
     return provider === 'antigravity' && this.adapters[provider].composesCoverage === true;
   }
@@ -227,11 +260,7 @@ export class OperationalService {
   }
 
   beginLogin(provider: ProviderId): NativeLoginState {
-    if (
-      provider === 'antigravity' ||
-      this.closed ||
-      process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS === '1'
-    )
+    if (this.closed || process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS === '1')
       throw new OperationError(
         'NATIVE_LOGIN_UNAVAILABLE',
         'Use the official provider application for authentication.',
@@ -253,7 +282,7 @@ export class OperationalService {
     const { signal } = controller;
     const cwd = join(this.dataDir, 'provider-discovery');
     void mkdir(cwd, { recursive: true })
-      .then(() => runOfficialLogin(provider, cwd, signal))
+      .then(() => runOfficialLogin(provider === 'antigravity' ? 'agy' : provider, cwd, signal))
       .then((ok) => {
         job.state = signal.aborted ? 'cancelled' : ok ? 'complete' : 'failed';
       })

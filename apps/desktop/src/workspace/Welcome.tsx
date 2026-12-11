@@ -1,6 +1,7 @@
-import { FolderOpen } from 'lucide-react';
+import { FolderOpen, MessageSquare } from 'lucide-react';
 import { useT } from '../i18n';
 import { useProjectActions, useRecentProjects } from '../lib/projects';
+import { useLayoutStore } from '../store/layout';
 import { useUiStore } from '../store/ui';
 import { ProjectErrorAlert } from './ProjectErrorAlert';
 import { RecentProjectsList } from './RecentProjectsList';
@@ -12,6 +13,8 @@ export function Welcome() {
   const recents = useRecentProjects();
   const error = useUiStore((s) => s.projectError);
   const setError = useUiStore((s) => s.setProjectError);
+  const focusDispatcher = useLayoutStore((s) => s.focusDispatcher);
+  const setMode = useLayoutStore((s) => s.setDispatcherMode);
 
   return (
     <section
@@ -27,11 +30,22 @@ export function Welcome() {
           <p className="text-sm text-muted">{t('welcome.body')}</p>
         </div>
 
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('direct');
+              focusDispatcher();
+            }}
+            className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 font-head text-sm font-semibold text-accent-fg transition-opacity hover:opacity-80"
+          >
+            <MessageSquare className="size-4" aria-hidden="true" />
+            {t('direct.open')}
+          </button>
           <button
             type="button"
             onClick={() => void actions.openFolder()}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 font-head text-sm font-semibold text-accent-fg transition-opacity hover:opacity-90"
+            className="inline-flex items-center gap-2 rounded-md border border-line-strong bg-panel px-4 py-2 font-head text-sm font-semibold text-fg transition-colors hover:bg-hover"
           >
             <FolderOpen className="size-4" aria-hidden="true" />
             {t('project.openFolder')}

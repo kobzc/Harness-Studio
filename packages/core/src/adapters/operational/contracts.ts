@@ -37,6 +37,7 @@ export interface TurnRequest {
   prompt: string;
   resumeSession?: string;
   access?: 'read_only' | 'isolated_write';
+  directChat?: boolean;
   bridgeUrl?: string;
   approveTool?: (
     operation: ToolApproval['operation'],

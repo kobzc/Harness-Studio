@@ -1,6 +1,15 @@
 import type { z } from 'zod';
 import type { Capability, CapabilityKey } from './capability.js';
 import type {
+  DirectConversation,
+  DirectProvider,
+  DirectScopeSchema,
+  DirectSendResult,
+  DirectSendSchema,
+  DirectTurn,
+  DirectTurnKeySchema,
+} from './direct-chat.js';
+import type {
   DispatchOption,
   DispatchPreview,
   DispatchPreviewSchema,
@@ -457,6 +466,13 @@ export interface RpcMethods {
   'runs.events': { params: z.input<typeof FixtureEventsSchema>; result: FixtureEventPage };
   'runs.stop': { params: z.input<typeof FixtureStopSchema>; result: FixtureRunSummary };
   'dispatch.options': { params: { projectId: string }; result: DispatchOption[] };
+  'direct.providers': { params: Record<string, never>; result: DirectProvider[] };
+  'direct.history': {
+    params: z.input<typeof DirectScopeSchema>;
+    result: { conversations: DirectConversation[]; turns: DirectTurn[] };
+  };
+  'direct.send': { params: z.input<typeof DirectSendSchema>; result: DirectSendResult };
+  'direct.stop': { params: z.input<typeof DirectTurnKeySchema>; result: Record<string, never> };
   'dispatch.setup': { params: { projectId: string }; result: DispatchSetup };
   'dispatch.setup.apply': {
     params: z.input<typeof DispatchSetupApplySchema>;

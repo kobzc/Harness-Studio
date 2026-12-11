@@ -631,6 +631,41 @@ export const en = {
     'The fixture runs locally. Sending to a provider requires authorization.',
   'dispatcher.reason.orchestrator':
     'The Orchestrator delegates to real agent sessions, which arrive in v0.2. Nothing is sent in this phase.',
+  'direct.open': 'Start a chat',
+  'direct.send': 'Send',
+  'direct.placeholder': 'Write a message',
+  'direct.refresh': 'Check connection',
+  'direct.discovering': 'Checking the CLI…',
+  'direct.history': 'Conversation history',
+  'direct.turn': 'Conversation turn',
+  'direct.historyError': 'Could not load conversations.',
+  'direct.files': 'Files',
+  'direct.files.none': 'No files',
+  'direct.files.read': 'Read folder',
+  'direct.files.write': 'Edit folder',
+  'direct.reason.provider_unavailable':
+    'The CLI is unavailable. Check its installation and connection.',
+  'direct.reason.profile_unavailable':
+    'This CLI version, model and effort combination is not approved. Check the connection.',
+  'direct.reason.account_changed': 'The account or subscription changed. Start a new conversation.',
+  'direct.reason.coverage_unverified':
+    'The subscription could not be verified. Check the CLI and sign in with your subscription.',
+  'direct.reason.billing_blocked':
+    'Extra billing could not be ruled out. Review billing settings for the account.',
+  'direct.reason.quota_unverified':
+    'The CLI did not provide a current quota. Check the connection and try again.',
+  'direct.reason.quota_floor':
+    'Remaining quota is below the safety floor. Wait for it to reset or choose another harness.',
+  'direct.reason.quota_exhausted':
+    'This subscription is out of quota. Wait for it to reset or choose another harness.',
+  'direct.reason.folder_unavailable':
+    'The selected folder changed or is unavailable. Open it again.',
+  'direct.reason.conversation_unavailable':
+    'This conversation cannot resume with the current permissions. Start a new conversation.',
+  'direct.reason.busy': 'A response is already in progress.',
+  'direct.reason.turn_failed':
+    'The provider did not finish responding. Check the connection before trying again.',
+  'direct.reason.cancelled': 'Send cancelled.',
   'dispatcher.target.group': 'Direct target',
   'dispatcher.target.harness': 'Harness',
   'dispatcher.target.model': 'Model',

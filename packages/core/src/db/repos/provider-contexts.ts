@@ -242,6 +242,9 @@ export class ProviderContextsRepo {
       this.handle.db
         .prepare('DELETE FROM billing_attestations WHERE provider=? AND name=?')
         .run(provider, name);
+      this.handle.db
+        .prepare('DELETE FROM direct_billing_attestations WHERE provider=?')
+        .run(provider);
       const latest = this.latest(provider);
       if (!latest) return;
       this.persist({
@@ -258,6 +261,9 @@ export class ProviderContextsRepo {
     this.handle.transaction(() => {
       this.clearIdentity(provider);
       this.handle.db.prepare('DELETE FROM billing_attestations WHERE provider=?').run(provider);
+      this.handle.db
+        .prepare('DELETE FROM direct_billing_attestations WHERE provider=?')
+        .run(provider);
     });
     this.verifiedHere.delete(provider);
     this.beginDiscovery(provider);

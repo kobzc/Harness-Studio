@@ -1,4 +1,4 @@
-import type { ChatAnswer, DispatchOption } from '@hs/protocol';
+import type { ChatAnswer, DirectProvider, DispatchOption } from '@hs/protocol';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import { ChatCentral } from './ChatCentral';
 
 const PROJECT_ID = 'p1';
 const PROVIDER_SEND = 'Enviar ao provedor';
+const DIRECT_SEND = 'Enviar';
 
 const ANSWER: ChatAnswer = {
   intent: 'changes',
@@ -67,11 +68,38 @@ const OPTIONS: DispatchOption[] = [
   },
 ];
 
+const directTarget = {
+  provider: 'codex',
+  model: 'gpt-6-luna',
+  effort: 'low',
+  speed: 'standard',
+  serviceTier: 'standard',
+} as const;
+const directProvider: DirectProvider = {
+  targets: [directTarget],
+  connection: {
+    provider: 'codex',
+    runtime: 'codex-appserver',
+    version: '0.173.0',
+    state: 'connected',
+    auth: 'subscription',
+    accountObserved: true,
+    stableWorkspaceObserved: true,
+    workspaceName: null,
+    plan: 'Team',
+    models: [{ id: 'gpt-6-luna', efforts: ['low'], tier: null }],
+    ordinaryUsageAllowed: true,
+    quota: [],
+    observedAt: null,
+    coverage: 'unverified',
+  },
+};
 let core: FakeCore;
 
 function setup(
   options: {
     locale?: 'pt-BR' | 'en' | 'es';
+    projectId?: string | null;
     mode?: 'zero' | 'direct' | 'orchestrator';
     answer?: ChatAnswer;
     handlers?: NonNullable<Parameters<typeof installFakeCore>[0]>['handlers'];
@@ -82,10 +110,14 @@ function setup(
   useUiStore.getState().reset();
   useUiStore.getState().setLocale(options.locale ?? 'pt-BR');
   useUiStore.getState().setCoreStatus({ state: 'ready' });
-  useUiStore.getState().setActiveProjectId(PROJECT_ID);
+  useUiStore
+    .getState()
+    .setActiveProjectId(options.projectId === undefined ? PROJECT_ID : options.projectId);
   core = installFakeCore({
     handlers: {
       'chat.ask': () => options.answer ?? ANSWER,
+      'direct.providers': () => [directProvider],
+      'direct.history': () => ({ conversations: [], turns: [] }),
       'dispatch.options': () => OPTIONS,
       'dispatch.preview': ({ target }) => ({
         target:
@@ -139,8 +171,9 @@ describe('Dispatcher composer: 3 modes', () => {
     setup();
     await user.type(composer(), 'rascunho');
     await user.click(modeRadio('Direto'));
-    await user.click(await screen.findByRole('radio', { name: 'Claude Code' }));
-    await user.click(screen.getByRole('radio', { name: 'Antigravity' }));
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Harness' }), 'claude');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Harness' }), 'antigravity');
+    expect(core.calls('direct.send')).toEqual([]);
     await user.click(modeRadio('Orquestrador'));
     await user.click(modeRadio('Zero-Cota'));
     expect(core.calls('chat.ask')).toEqual([]);
@@ -199,103 +232,68 @@ describe('Direto mode', () => {
     setCoreTransport(null);
   });
 
-  it('prepares from the composer and invokes the separate native confirmation only on explicit click', async () => {
+  it('sends from a fresh profile without a project or a second send button', async () => {
+    const user = userEvent.setup();
+    setup({
+      mode: 'direct',
+      projectId: null,
+      handlers: {
+        'direct.send': () => ({ kind: 'started', conversationId: 'conversation', turnId: 'turn' }),
+      },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Modelo' })).toHaveValue('gpt-6-luna'),
+    );
+    expect(screen.queryByRole('combobox', { name: 'Arquivos' })).not.toBeInTheDocument();
+    await user.type(composer(), 'Olá{Enter}');
+    await waitFor(() =>
+      expect(core.calls('direct.send')).toEqual([
+        {
+          projectId: null,
+          target: directTarget,
+          files: 'none',
+          prompt: 'Olá',
+          conversationId: undefined,
+        },
+      ]),
+    );
+    expect(core.calls('dispatch.operation.prepare')).toEqual([]);
+    expect(core.calls('routing.studio.get')).toEqual([]);
+    expect(core.calls('tasks.create')).toEqual([]);
+    expect(screen.queryByRole('button', { name: /confirmar/i })).not.toBeInTheDocument();
+  });
+
+  it('offers the folder as a specific permission without requiring routing or Git', async () => {
     const user = userEvent.setup();
     setup({
       mode: 'direct',
       handlers: {
-        'operations.list': () => [],
-        'dispatch.operation.prepare': (input) => ({
-          ...input,
-          id: 'proposal',
-          taskId: 'new-task',
-          role: 'implementation',
-          authorization: 'requires_confirmation',
-        }),
-        'dispatch.operation.confirm': () => ({
-          id: 'op_test',
-          projectId: PROJECT_ID,
-          taskId: 'new-task',
-          sessionId: 'session',
-          provider: 'codex',
-          model: 'sol',
-          status: 'starting',
-          conversationId: 'op_test',
-        }),
+        'direct.send': () => ({ kind: 'blocked', reason: 'quota_floor' }),
       },
     });
-    await screen.findByRole('radio', { name: 'Codex CLI' });
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Modelo' }), 'sol');
-    const efforts = screen.getByRole('combobox', { name: 'Esforço' });
-    await user.selectOptions(
-      efforts,
-      within(efforts).getByRole('option', { name: 'high · Não verificado' }),
-    );
-    await user.type(composer(), 'Leia o arquivo.');
-    await user.click(sendButton(PROVIDER_SEND));
-    await waitFor(() =>
-      expect(core.calls('dispatch.operation.prepare')).toMatchObject([
-        { projectId: PROJECT_ID, prompt: 'Leia o arquivo.', access: 'read_only' },
-      ]),
-    );
-    expect(core.calls('dispatch.operation.confirm')).toEqual([]);
-    const confirm = await screen.findByRole('button', { name: /confirmar/i });
-    await user.click(confirm);
-    await waitFor(() =>
-      expect(core.calls('dispatch.operation.confirm')).toEqual([
-        { projectId: PROJECT_ID, proposalId: 'proposal' },
-      ]),
-    );
+    const files = screen.getByRole('combobox', { name: 'Arquivos' });
+    expect(files).toHaveValue('none');
+    await user.selectOptions(files, 'write');
+    await user.type(composer(), 'Edite um arquivo.');
+    await user.click(sendButton(DIRECT_SEND));
+    expect(await screen.findByRole('alert')).toHaveTextContent('abaixo do piso de segurança');
+    expect(core.calls('direct.send')).toMatchObject([{ projectId: PROJECT_ID, files: 'write' }]);
+    expect(core.calls('dispatch.options')).toEqual([]);
+    expect(composer()).toHaveValue('Edite um arquivo.');
   });
 
-  it('waits for an explicit target before preparing a turn', async () => {
+  it('keeps the prompt when the CLI offers no approved target', async () => {
     const user = userEvent.setup();
-    setup();
-    await user.click(modeRadio('Direto'));
-    await user.type(composer(), 'faça algo');
-    const send = sendButton(PROVIDER_SEND);
-    expect(send).toBeDisabled();
-    await user.keyboard('{Control>}{Enter}{/Control}');
-    expect(core.calls('chat.ask')).toEqual([]);
-    expect(composer()).toHaveValue('faça algo');
-  });
-
-  it('starts with a new session while there are no eligible checkpoints', async () => {
-    const user = userEvent.setup();
-    setup();
-    await user.click(modeRadio('Direto'));
-    const resume = screen.getByRole('combobox', { name: /Nova sessão \(padrão\) ▸ Retomar…/ });
-    expect(resume).toBeDisabled();
-    expect(resume).toHaveValue('');
-  });
-
-  it('previews the exact model and effort selected, and never sends the draft', async () => {
-    const user = userEvent.setup();
-    setup({ mode: 'direct' });
-    expect(await screen.findByRole('radio', { name: 'Codex CLI' })).toBeChecked();
-    expect(screen.getByRole('radio', { name: 'Antigravity' })).toBeInTheDocument();
-    const model = screen.getByRole('combobox', { name: 'Modelo' });
-    await user.selectOptions(model, 'sol');
-    const effort = screen.getByRole('combobox', { name: 'Esforço' });
-    expect(
-      within(effort).getByRole('option', { name: 'medium · Não verificado' }),
-    ).toBeInTheDocument();
-    await user.selectOptions(
-      effort,
-      within(effort).getByRole('option', { name: 'high · Não verificado' }),
-    );
-    expect(
-      await screen.findByText(
-        'A cobertura da conta e do workspace atuais ainda não foi verificada.',
-      ),
-    ).toBeInTheDocument();
-    expect(core.calls('dispatch.preview')).toEqual([
-      { projectId: PROJECT_ID, taskClass: 'N1', scope: 'localized', target: OPTIONS[0]?.target },
-    ]);
-    expect(core.calls('chat.ask')).toEqual([]);
-    await user.click(screen.getByRole('radio', { name: 'Claude Code' }));
-    expect(model).toHaveValue('');
-    expect(effort).toBeDisabled();
+    setup({
+      mode: 'direct',
+      handlers: {
+        'direct.providers': () => [{ ...directProvider, targets: [] }],
+      },
+    });
+    await user.type(composer(), 'rascunho{Enter}');
+    expect(sendButton(DIRECT_SEND)).toBeDisabled();
+    expect(core.calls('direct.send')).toEqual([]);
+    expect(composer()).toHaveValue('rascunho');
   });
 });
 
@@ -362,9 +360,7 @@ describe('Composer form hardening', () => {
     expect(core.calls('chat.ask')).toHaveLength(1);
 
     await user.click(modeRadio('Direto'));
-    const inert = screen.getByRole('button', suggestionName);
-    expect(inert).toBeDisabled();
-    await user.click(inert);
+    expect(screen.queryByRole('button', suggestionName)).not.toBeInTheDocument();
     expect(core.calls('chat.ask')).toHaveLength(1);
     expect(suggestion).toBeDefined();
   });

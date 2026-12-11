@@ -51,6 +51,7 @@ pub async fn core_call(
         Access::ConfirmGitBaseline { project_id } => {
             confirm_git_baseline(&state, &window, project_id).await
         }
+        Access::DirectSend => direct_send(&state, &window, params).await,
         Access::ConfirmOperation { project_id } => {
             confirm_operation(&state, &window, project_id, &params).await
         }
@@ -761,6 +762,75 @@ async fn registered_project(
         .ok_or_else(denied)
 }
 
+async fn direct_send(
+    state: &AppState,
+    window: &WebviewWindow,
+    mut params: Value,
+) -> Result<Value, CoreCallError> {
+    let revision = *state.selection.revision.lock().await;
+    let reply = call_core(state, "direct.send", params.clone()).await?;
+    if reply["kind"].as_str() != Some("confirmation") {
+        return Ok(reply);
+    }
+    let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+    let ticket = reply["ticket"].as_str().ok_or_else(denied)?;
+    let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
+    let mut lines = Vec::new();
+    if let Some(root) = reply["folder"].as_str() {
+        let access = match (locale.as_str(), reply["files"].as_str()) {
+            (Some("en"), Some("write")) => "Allow this conversation to read and edit text files in this folder? Changes apply directly to the project.",
+            (Some("es"), Some("write")) => "¿Permitir que esta conversación lea y edite archivos de texto en esta carpeta? Los cambios se aplican al proyecto.",
+            (_, Some("write")) => "Permitir que esta conversa leia e edite arquivos de texto nesta pasta? As alterações são gravadas no projeto.",
+            (Some("en"), _) => "Allow this conversation to read text files in this folder?",
+            (Some("es"), _) => "¿Permitir que esta conversación lea archivos de texto en esta carpeta?",
+            _ => "Permitir que esta conversa leia arquivos de texto nesta pasta?",
+        };
+        lines.push(format!("{access}\n{root}"));
+    }
+    if reply["billing"].as_bool() == Some(true) {
+        let bill = match (locale.as_str(), reply["provider"].as_str()) {
+            (Some("en"), Some("claude")) => "Confirm that Extra Usage is off for the signed-in Claude Code account.",
+            (Some("es"), Some("claude")) => "Confirma que el uso adicional esté desactivado en la cuenta activa de Claude Code.",
+            (_, Some("claude")) => "Confirme que o uso extra está desativado na conta autenticada no Claude Code.",
+            (Some("en"), Some("antigravity")) => "Confirm that AI Credit Overages is set to Never for the signed-in Antigravity account.",
+            (Some("es"), Some("antigravity")) => "Confirma que AI Credit Overages esté en Never para la cuenta activa de Antigravity.",
+            (_, Some("antigravity")) => "Confirme que AI Credit Overages está em Never na conta autenticada no Antigravity.",
+            _ => return Err(denied()),
+        };
+        lines.push(bill.to_string());
+    }
+    if reply["zeroCredits"].as_bool() == Some(true) {
+        let zero = match locale.as_str() {
+            Some("en") => "Confirm that Google One showed exactly 0 AI credits within the last five minutes for the same Antigravity account.",
+            Some("es") => "Confirma que Google One mostró exactamente 0 créditos de IA en los últimos cinco minutos para la misma cuenta de Antigravity.",
+            _ => "Confirme que o Google One mostrou exatamente 0 créditos de IA nos últimos cinco minutos para a mesma conta do Antigravity.",
+        };
+        lines.push(format!("{zero}\nhttps://one.google.com/ai/activity"));
+    }
+    if lines.is_empty() {
+        return Err(denied());
+    }
+    let (send, receive) = oneshot::channel();
+    window
+        .dialog()
+        .message(lines.join("\n\n"))
+        .title("Harness Studio")
+        .parent(window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |accepted| {
+            let _ = send.send(accepted);
+        });
+    if !receive.await.unwrap_or(false) {
+        return Ok(json!({"kind":"blocked","reason":"cancelled"}));
+    }
+    let selection = state.selection.current(revision).await.ok_or_else(denied)?;
+    params["nativeTicket"] = Value::String(ticket.to_string());
+    let pending = state.pipe_client.begin_call("direct.send", params).await?;
+    drop(selection);
+    pending.wait().await.map_err(CoreCallError::from)
+}
+
 async fn confirm_git_baseline(
     state: &AppState,
     window: &WebviewWindow,
@@ -1008,6 +1078,7 @@ async fn confirm_provider_login(
     let name = match params["provider"].as_str() {
         Some("codex") => "Codex CLI",
         Some("claude") => "Claude Code",
+        Some("antigravity") => "Antigravity",
         _ => return Err(denied()),
     };
     let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;

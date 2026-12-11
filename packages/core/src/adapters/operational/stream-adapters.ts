@@ -28,6 +28,7 @@ import {
   unchecked,
 } from './contracts.js';
 import { readCommand, resolveProviderCommand, runStream, version } from './process.js';
+import { APPROVED_READ_ONLY, supportsApprovedReadOnly } from './profiles.js';
 
 const AuthStatus = z.object({
   loggedIn: z.boolean(),
@@ -61,7 +62,9 @@ async function readClaudeAuth(resolved: Resolved, cwd: string) {
 function sameClaudeIdentity(first: z.infer<typeof AuthStatus>, second: z.infer<typeof AuthStatus>) {
   return first.orgId === second.orgId && first.subscriptionType === second.subscriptionType;
 }
-export function claudeToolArgs(request: Pick<TurnRequest, 'access' | 'bridgeUrl'>): string[] {
+export function claudeToolArgs(
+  request: Pick<TurnRequest, 'access' | 'bridgeUrl' | 'directChat'>,
+): string[] {
   const writes = request.access === 'isolated_write';
   if (writes && !request.bridgeUrl)
     throw new Error('Claude write approval transport is unavailable.');
@@ -77,8 +80,9 @@ export function claudeToolArgs(request: Pick<TurnRequest, 'access' | 'bridgeUrl'
     '--restricted',
     '--strict-mcp-config',
     '--tools',
-    writes ? 'Read,Grep,Glob,Edit,Write' : 'Read,Grep,Glob',
+    request.directChat ? '' : writes ? 'Read,Grep,Glob,Edit,Write' : 'Read,Grep,Glob',
     ...bridge,
+    ...(request.directChat && request.bridgeUrl ? ['--allowedTools', 'mcp__hs__*'] : []),
     ...(writes
       ? [
           '--settings',
@@ -91,7 +95,7 @@ export function claudeToolArgs(request: Pick<TurnRequest, 'access' | 'bridgeUrl'
 }
 
 // C2/C3 confirmed Sonnet in plan mode. M0 recorded a substitution when requesting Haiku.
-const approvedClaudePlanModel = 'claude-sonnet-5-5';
+const approvedClaudePlanModel = APPROVED_READ_ONLY.claude.model;
 export function claudePlanTargetApproved(model: string) {
   return model === approvedClaudePlanModel;
 }
@@ -329,12 +333,7 @@ export const claudeAdapter: OperationalAdapter = {
   runtime: 'claude-streamjson',
   composesCoverage: true,
   supportsReadOnlyAdmission: (release, target) =>
-    release === '2.1.334' &&
-    (!target ||
-      (claudePlanTargetApproved(target.model) &&
-        target.effort === 'low' &&
-        target.speed === 'standard' &&
-        target.serviceTier === 'standard')),
+    supportsApprovedReadOnly('claude', release, target),
   async open(cwd) {
     const resolved = await resolveProviderCommand('claude');
     const cliVersion = await version(resolved, cwd);
@@ -344,7 +343,7 @@ export const claudeAdapter: OperationalAdapter = {
         const plan = PlanIdSchema.safeParse(
           `claude:${status.subscriptionType?.toLowerCase()}`,
         ).data;
-        const active = subscription && cliVersion === '2.1.334';
+        const active = subscription && cliVersion === APPROVED_READ_ONLY.claude.version;
         const orgId = status.orgId;
         const usage =
           active && orgId && plan
@@ -387,7 +386,15 @@ export const claudeAdapter: OperationalAdapter = {
           stableWorkspaceObserved: confirmed && !!orgId,
           quota,
           ordinaryUsageAllowed: report ? true : null,
-          models: active ? [{ id: approvedClaudePlanModel, efforts: ['low'], tier: null }] : [],
+          models: active
+            ? [
+                {
+                  id: approvedClaudePlanModel,
+                  efforts: [APPROVED_READ_ONLY.claude.effort],
+                  tier: null,
+                },
+              ]
+            : [],
         };
         const identity =
           active && confirmed && orgId && plan
@@ -428,12 +435,7 @@ export const antigravityAdapter: OperationalAdapter = {
   composesCoverage: true,
   // A2/A3 and the Google One declaration were accepted by the product owner on 2026-12-11.
   supportsReadOnlyAdmission: (release, target) =>
-    release === AGY_DECLARED_CREDITS_VERSION &&
-    (!target ||
-      (target.model === 'gemini-4-hydrogen' &&
-        target.effort === 'low' &&
-        target.speed === 'standard' &&
-        target.serviceTier === 'standard')),
+    supportsApprovedReadOnly('antigravity', release, target),
   async open(cwd) {
     const resolved = await resolveProviderCommand('agy');
     const cliVersion = await version(resolved, cwd);
@@ -448,6 +450,18 @@ export const antigravityAdapter: OperationalAdapter = {
             },
             authorization: null,
           };
+        const auth = await readCommand(resolved, cwd, ['login', '--status']);
+        if (auth.code !== 0) {
+          return {
+            connection: {
+              ...unchecked('antigravity', 'agy-acp'),
+              version: cliVersion,
+              state: auth.code === 1 ? ('sign_in_required' as const) : ('unavailable' as const),
+              observedAt: new Date().toISOString(),
+            },
+            authorization: null,
+          };
+        }
         const [usage, credits, profile] = await Promise.all([
           readCommand(resolved, cwd, [...ANTIGRAVITY_USAGE_ARGS]),
           cliVersion === AGY_JSON_CREDITS_VERSION

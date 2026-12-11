@@ -642,6 +642,40 @@ export const es: Record<MessageKey, string> = {
     'La fixture se ejecuta localmente. Enviar a un proveedor requiere autorización.',
   'dispatcher.reason.orchestrator':
     'El Orquestador delega en sesiones reales de agentes, que llegan en la v0.2. No se envía nada en esta fase.',
+  'direct.open': 'Iniciar conversación',
+  'direct.send': 'Enviar',
+  'direct.placeholder': 'Escribe un mensaje',
+  'direct.refresh': 'Verificar conexión',
+  'direct.discovering': 'Verificando la CLI…',
+  'direct.history': 'Historial de la conversación',
+  'direct.turn': 'Turno de la conversación',
+  'direct.historyError': 'No se pudieron cargar las conversaciones.',
+  'direct.files': 'Archivos',
+  'direct.files.none': 'Sin archivos',
+  'direct.files.read': 'Leer carpeta',
+  'direct.files.write': 'Editar carpeta',
+  'direct.reason.provider_unavailable':
+    'La CLI no está disponible. Verifica su instalación y conexión.',
+  'direct.reason.profile_unavailable':
+    'La combinación de versión, modelo y esfuerzo aún no está aprobada. Verifica la conexión.',
+  'direct.reason.account_changed': 'La cuenta o suscripción cambió. Inicia otra conversación.',
+  'direct.reason.coverage_unverified':
+    'No se pudo verificar la suscripción. Consulta la CLI y entra con tu suscripción.',
+  'direct.reason.billing_blocked':
+    'No se pudo descartar la facturación adicional. Revisa la configuración de la cuenta.',
+  'direct.reason.quota_unverified':
+    'La CLI no informó una cuota actual. Verifica la conexión e inténtalo de nuevo.',
+  'direct.reason.quota_floor':
+    'La cuota restante está por debajo del mínimo. Espera a que se renueve o elige otro harness.',
+  'direct.reason.quota_exhausted':
+    'Se agotó la cuota. Espera a que se renueve o elige otro harness.',
+  'direct.reason.folder_unavailable': 'La carpeta cambió o no está disponible. Vuelve a abrirla.',
+  'direct.reason.conversation_unavailable':
+    'La conversación no se puede reanudar con estos permisos. Inicia otra conversación.',
+  'direct.reason.busy': 'Ya hay una respuesta en curso.',
+  'direct.reason.turn_failed':
+    'El proveedor no terminó de responder. Verifica la conexión antes de reintentar.',
+  'direct.reason.cancelled': 'Envío cancelado.',
   'dispatcher.target.group': 'Destino del modo Directo',
   'dispatcher.target.harness': 'Harness',
   'dispatcher.target.model': 'Modelo',

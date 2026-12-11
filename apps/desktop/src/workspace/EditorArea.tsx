@@ -23,6 +23,7 @@ export function EditorArea({ preferencesLoaded }: { preferencesLoaded: boolean }
   const hasProject = projectId !== null;
   const tabs = useLayoutStore((s) => s.editor.tabs);
   const activeTabId = useLayoutStore((s) => s.editor.activeTabId);
+  const direct = useLayoutStore((s) => s.dispatcherMode === 'direct');
   const dispatcherInTab = useLayoutStore((s) => s.dispatcherLocation === 'tab');
   const mounted = useLayoutStore(useShallow(selectMountedTabIds));
   const activeKind = useLayoutStore(
@@ -30,7 +31,11 @@ export function EditorArea({ preferencesLoaded }: { preferencesLoaded: boolean }
   );
   // No project: Welcome fills the editor area (Settings stays reachable). It waits for the
   // persisted active project to be read, so a project being reopened never flashes it.
-  const showWelcome = preferencesLoaded && !hasProject && activeKind !== 'settings';
+  const showWelcome =
+    preferencesLoaded &&
+    !hasProject &&
+    activeKind !== 'settings' &&
+    (activeKind !== 'dispatcher' || !direct);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface-2 @container">
