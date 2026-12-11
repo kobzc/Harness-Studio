@@ -1,4 +1,5 @@
 import { realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   type DispatchTarget,
   type OperationalAttempt,
@@ -13,6 +14,7 @@ import type { ReadOnlyAdmission } from '../billing/provider-context.js';
 import type { Repositories } from '../db/repos/index.js';
 import type { DatabaseHandle } from '../db/sqlite.js';
 import { isPathInsideRoot, sameFilesystemPath } from '../git/git.js';
+import { getGitStatus } from '../git/status.js';
 import { fixtureTreeSnapshot } from '../git/tree-hash.js';
 import { listWorktrees } from '../git/worktrees.js';
 import { activePriceVersion } from '../pricing/sync.js';
@@ -22,11 +24,12 @@ import type { NormalizedTokenDelta } from '../telemetry/shared.js';
 const query = `SELECT a.*, r.provider, r.runtime_id, r.model_ref_json, r.started_at, r.ended_at, r.status, r.permission_profile,
   successor.run_id AS continued_by,
   q.state AS queue_state, q.next_check_at, q.expires_at, q.observed_eligible,
-  c.state AS consent_state, s.effective_model, s.role
+  c.state AS consent_state, s.effective_model, s.role, w.state AS worktree_retention
   FROM operational_attempts a JOIN runs r ON r.id = a.run_id
   JOIN sessions s ON s.id = a.session_id
   LEFT JOIN operational_queue q ON q.run_id = a.run_id
   LEFT JOIN continuation_consent c ON c.run_id = a.run_id
+  LEFT JOIN retained_worktrees w ON w.path=a.worktree AND w.project_id=a.project_id
   LEFT JOIN operational_attempts successor ON successor.continues_checkpoint_id = a.checkpoint_id`;
 type DbRow = import('../db/repos/shared.js').DbRow;
 
@@ -49,7 +52,10 @@ function project(row: DbRow): OperationalAttempt {
     role: row.role as RoutingRole,
     effectiveModel: row.effective_model as string | null,
     access: row.permission_profile === 'workspace-write' ? 'isolated_write' : 'read_only',
-    worktree: row.worktree as string | null,
+    worktree:
+      row.worktree_retention === 'removed' || row.worktree_retention === 'pending'
+        ? null
+        : (row.worktree as string | null),
     baseSha: String(row.base_sha),
     headSha: row.head_sha as string | null,
     treeStateHash: row.tree_state_hash as string | null,
@@ -59,6 +65,7 @@ function project(row: DbRow): OperationalAttempt {
     prompt: (row.prompt as string | null) ?? null,
     conversationId: (row.conversation_id as string | null) ?? null,
     previousRunId: (row.previous_run_id as string | null) ?? null,
+    stepId: (row.plan_step_id as string | null) ?? null,
     coordinator: (row.coordinator as OperationalAttempt['coordinator']) ?? null,
     failureDetail: (row.failure_detail as string | null) ?? null,
     startedAt: String(row.started_at),
@@ -145,6 +152,7 @@ export class OperationalStore {
     prompt?: string;
     coordinator?: OperationalAttempt['coordinator'];
     previousRunId?: string;
+    stepId?: string;
   }) {
     const {
       id,
@@ -206,13 +214,15 @@ export class OperationalStore {
         activePriceVersion(this.repos),
       );
     this.db.db
-      .prepare(`UPDATE operational_attempts SET prompt=?,conversation_id=?,previous_run_id=?,coordinator=?
+      .prepare(`UPDATE operational_attempts SET prompt=?,conversation_id=?,previous_run_id=?,coordinator=?,identity_epoch=?,plan_step_id=?
       WHERE run_id=?`)
       .run(
         input.prompt ?? null,
         source?.conversationId ?? source?.id ?? id,
         input.previousRunId ?? null,
         input.coordinator ?? null,
+        binding?.identityEpoch ?? null,
+        input.stepId ?? source?.stepId ?? null,
         id,
       );
     this.transition(projectId, session.id, 'queued', 0, 'starting');
@@ -231,10 +241,11 @@ export class OperationalStore {
     binding: ReadOnlyAdmission,
     runtime: RuntimeId,
   ): string | undefined {
+    if (!binding.identityEpoch) return undefined;
     const row = this.db.db
       .prepare(`SELECT r.native_session_ref FROM runs r JOIN operational_attempts a ON a.run_id = r.id
       WHERE r.id = ? AND a.project_id = ? AND r.provider = ? AND r.runtime_id = ?
-      AND a.account_ref = ? AND a.workspace_ref = ? AND (a.context_generation = ? OR r.status = 'done')
+      AND a.account_ref = ? AND a.workspace_ref = ? AND a.identity_epoch = ?
       AND r.model_ref_json = ?
       AND r.permission_profile = ? AND r.status IN ('done', 'interrupted', 'waiting_quota')`)
       .get(
@@ -244,7 +255,7 @@ export class OperationalStore {
         runtime,
         binding.accountRef,
         binding.workspaceRef,
-        binding.generation,
+        binding.identityEpoch,
         JSON.stringify(binding.target),
         binding.action === 'isolated_write_session' ? 'workspace-write' : 'read-only',
       );
@@ -274,6 +285,13 @@ export class OperationalStore {
     }
     this.transition(attempt.projectId, attempt.sessionId, 'starting', 1, 'running');
     this.db.db.prepare("UPDATE runs SET status = 'running' WHERE id = ?").run(attempt.id);
+  }
+
+  rememberNativeSession(runId: string, sessionRef: string) {
+    this.db.db
+      .prepare(`UPDATE runs SET native_session_ref=?
+      WHERE id=? AND status='running' AND native_session_ref IS NULL`)
+      .run(sessionRef, runId);
   }
 
   append(attempt: OperationalAttempt, type: string, payload: unknown) {
@@ -407,7 +425,9 @@ export class OperationalStore {
         current.id,
       );
     this.db.db
-      .prepare('UPDATE runs SET status = ?, native_session_ref = ?, ended_at = ? WHERE id = ?')
+      .prepare(
+        'UPDATE runs SET status = ?, native_session_ref = coalesce(?, native_session_ref), ended_at = ? WHERE id = ?',
+      )
       .run(result.status, result.sessionRef, new Date().toISOString(), current.id);
     for (const delta of result.usage ?? []) {
       if (
@@ -445,6 +465,13 @@ export class OperationalStore {
       checkpointId,
       error: result.error,
     });
+    if (current.stepId && result.status === 'done')
+      this.repos.taskPlans.recordEvent(
+        current.projectId,
+        current.taskId,
+        current.stepId,
+        event.eventId,
+      );
     if (checkpointId && result.snapshot && current.worktree) {
       const task = this.repos.tasks.getById(current.taskId);
       if (!task) throw new Error('Checkpoint task unavailable');
@@ -484,7 +511,7 @@ export class OperationalStore {
     const expiresAt = new Date(Date.now() + 7 * 86400_000).toISOString();
     this.db.db
       .prepare(`INSERT INTO operational_queue (run_id, state, account_ref, workspace_ref, generation,
-      next_check_at, expires_at) VALUES (?, 'waiting', ?, ?, ?, ?, ?)`)
+      next_check_at, expires_at, identity_epoch) VALUES (?, 'waiting', ?, ?, ?, ?, ?, ?)`)
       .run(
         attempt.id,
         binding.accountRef,
@@ -492,14 +519,18 @@ export class OperationalStore {
         binding.generation,
         nextCheckAt,
         expiresAt,
+        binding.identityEpoch ?? null,
       );
   }
 
   queueMatches(runId: string, binding: ReadOnlyAdmission): boolean {
-    return !!this.db.db
-      .prepare(`SELECT 1 FROM operational_queue
-      WHERE run_id = ? AND account_ref = ? AND workspace_ref = ? AND generation = ?`)
-      .get(runId, binding.accountRef, binding.workspaceRef, binding.generation);
+    return (
+      !!binding.identityEpoch &&
+      !!this.db.db
+        .prepare(`SELECT 1 FROM operational_queue
+      WHERE run_id = ? AND account_ref = ? AND workspace_ref = ? AND identity_epoch = ?`)
+        .get(runId, binding.accountRef, binding.workspaceRef, binding.identityEpoch)
+    );
   }
 
   expireQueue() {
@@ -507,6 +538,10 @@ export class OperationalStore {
       .prepare(
         "UPDATE operational_queue SET state = 'expired_needs_review' WHERE state = 'waiting' AND expires_at <= ?",
       )
+      .run(new Date().toISOString());
+    this.db.db
+      .prepare(`UPDATE continuation_consent SET state='revoked' WHERE state='granted'
+      AND (expires_at<=? OR EXISTS (SELECT 1 FROM operational_queue q WHERE q.run_id=continuation_consent.run_id AND q.state!='waiting'))`)
       .run(new Date().toISOString());
   }
 
@@ -517,16 +552,29 @@ export class OperationalStore {
       .map(project);
     for (const run of active) {
       let snapshot: Awaited<ReturnType<typeof fixtureTreeSnapshot>> | null = null;
+      let changedPaths: string[] = [];
       const project = this.repos.projects.getById(run.projectId);
-      if (dataDir && run.worktree && project && isPathInsideRoot(dataDir, run.worktree)) {
+      if (
+        dataDir &&
+        run.worktree &&
+        project &&
+        isPathInsideRoot(join(dataDir, 'worktrees'), run.worktree)
+      ) {
         const location = run.worktree;
         try {
           const registered = await listWorktrees(project.rootPath);
           if (
             sameFilesystemPath(await realpath(location), location) &&
-            registered.some((tree) => !tree.isMain && sameFilesystemPath(tree.path, location))
-          )
+            registered.some(
+              (tree) => !tree.isMain && tree.detached && sameFilesystemPath(tree.path, location),
+            )
+          ) {
             snapshot = await fixtureTreeSnapshot(location);
+            if (run.access === 'isolated_write')
+              changedPaths = (await getGitStatus(location))
+                .map(({ path }) => redact(path))
+                .slice(0, 100);
+          }
         } catch {}
       }
       this.db.transaction(() => {
@@ -536,6 +584,7 @@ export class OperationalStore {
           text: null,
           sessionRef: null,
           checkpoint: snapshot !== null,
+          changedPaths,
           error: 'core_restarted_before_final_observation',
         });
       });

@@ -81,10 +81,18 @@ const supports = (
   adapter: OperationalAdapter,
   version: string,
   access: OperationalProposal['access'],
-) =>
-  access === 'isolated_write'
+  coordinator?: OperationalProposal['coordinator'],
+) => {
+  if (
+    adapter.composesCoverage &&
+    coordinator === 'semi_autonomous' &&
+    adapter.supportsSemiAutonomousAdmission?.(version) !== true
+  )
+    return false;
+  return access === 'isolated_write'
     ? adapter.supportsWriteAdmission?.(version) === true
     : adapter.supportsReadOnlyAdmission(version);
+};
 
 interface Preparation {
   proposal: OperationalProposal;
@@ -92,6 +100,7 @@ interface Preparation {
   headSha: string;
   binding: ReadOnlyAdmission | null;
   policyVersion: number;
+  planRevision: number;
   transferContext?: string;
   userPrompt: string;
   delegation?: { id: string; parentSessionId: string; policyVersion: number };
@@ -151,11 +160,27 @@ export class OperationalService {
 
   canSchedule(provider: ProviderId) {
     const current = this.observed(provider)?.connection.version;
-    return (
-      !!current &&
-      !this.adapters[provider].composesCoverage &&
-      this.adapters[provider].supportsReadOnlyAdmission(current)
-    );
+    return !!current && this.adapters[provider].supportsReadOnlyAdmission(current);
+  }
+
+  needsAccountConfirmation(provider: ProviderId) {
+    return provider === 'antigravity' && this.adapters[provider].composesCoverage === true;
+  }
+
+  async probeTarget(project: Project, target: DispatchTarget) {
+    if (
+      !this.adapters[target.provider].composesCoverage ||
+      this.closed ||
+      this.loginState(target.provider) === 'running' ||
+      process.env.HARNESS_STUDIO_DISABLE_PROVIDER_READS === '1'
+    )
+      return this.probe(target.provider);
+    await this.probes.get(target.provider);
+    return this.readProvider(target.provider, {
+      projectId: project.id,
+      projectRoot: project.rootPath,
+      target,
+    });
   }
 
   loginState(provider: ProviderId): NativeLoginState {
@@ -447,6 +472,23 @@ export class OperationalService {
       throw new OperationError('NATIVE_RESUME_UNAVAILABLE', 'A verified checkpoint is required.');
     const route = guard(task.id, request.target, access, role);
     const { quotaFloor } = route;
+    const taskPlan = this.store.repos.taskPlans.get(project.id, task.id);
+    const step = request.stepId
+      ? taskPlan.steps.find((item) => item.id === request.stepId)
+      : undefined;
+    if (
+      request.stepId &&
+      (!step ||
+        step.state === 'done' ||
+        step.state === 'blocked' ||
+        step.dependencies.some(
+          (id) => taskPlan.steps.find((item) => item.id === id)?.state !== 'done',
+        ))
+    )
+      throw new OperationError(
+        'PLAN_STEP_NOT_READY',
+        'The plan step or one of its dependencies is unavailable.',
+      );
     if (
       request.coordinator &&
       (role !== 'implementation' ||
@@ -472,6 +514,7 @@ export class OperationalService {
         projectId: project.id,
         projectRoot: project.rootPath,
         target: request.target,
+        action: actionFor(access),
       });
     }
     const context = this.store.repos.providerContexts.current(request.target.provider);
@@ -488,11 +531,7 @@ export class OperationalService {
     const approved =
       admission.allowed &&
       !!version &&
-      supports(adapter, version, access) &&
-      !(
-        adapter.composesCoverage &&
-        (access !== 'read_only' || request.coordinator === 'semi_autonomous')
-      ) &&
+      supports(adapter, version, access, request.coordinator) &&
       !this.store.db.db
         .prepare(
           'SELECT 1 FROM operational_model_blocks WHERE provider=? AND cli_version=? AND target_json=?',
@@ -519,14 +558,14 @@ export class OperationalService {
       );
     const queued = source?.queue ? source : undefined;
     const continuation = queued
-      ? continuationPlan(queued, [], this.store.repos.projectContext, Date.now())
+      ? continuationPlan(queued, [], this.store.repos.projectContext, Date.now(), taskPlan)
       : null;
     if (queued && (!continuation?.context || continuation.state === 'expired')) {
       throw new OperationError('CHECKPOINT_UNAVAILABLE', 'The queued checkpoint requires review.');
     }
     const transfer =
       source && !queued && resume === 'capsule'
-        ? checkpointContext(source, this.store.repos.projectContext)?.context
+        ? checkpointContext(source, this.store.repos.projectContext, taskPlan)?.context
         : undefined;
     if (source && !queued && resume === 'capsule' && !transfer)
       throw new OperationError(
@@ -546,7 +585,14 @@ export class OperationalService {
         : null;
     const prompt =
       continuation?.context ??
-      [redact(request.prompt), transfer, policyUpdate].filter(Boolean).join('\n\n');
+      [
+        redact(request.prompt),
+        transfer,
+        step && `Plan step: ${step.title}\n${step.body}`,
+        policyUpdate,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
     if (prompt.length > 80_000) {
       throw new OperationError(
         'OPERATION_CONTEXT_TOO_LARGE',
@@ -566,6 +612,7 @@ export class OperationalService {
       prompt,
       checkpointId: request.checkpointId ?? null,
       ...(request.previousRunId ? { previousRunId: request.previousRunId } : {}),
+      ...(step ? { stepId: step.id } : {}),
       baselineExcludesChanges:
         !source && !request.previousRunId && (await getGitStatus(project.rootPath)).length > 0,
       ...(context?.evidence.composition
@@ -587,6 +634,7 @@ export class OperationalService {
       access,
       resume,
       role,
+      requiresAccountConfirmation: this.needsAccountConfirmation(request.target.provider),
       ...(request.coordinator ? { coordinator: request.coordinator } : {}),
       authorization:
         approved && !waitingForReset ? 'requires_confirmation' : 'awaiting_native_evidence',
@@ -601,7 +649,8 @@ export class OperationalService {
       headSha,
       binding: approved && !waitingForReset ? admission.binding : null,
       policyVersion: route.policyVersion,
-      userPrompt: queued?.capsule?.originalPrompt ?? redact(request.prompt).slice(0, 10_000),
+      planRevision: taskPlan.revision,
+      userPrompt: source?.capsule?.originalPrompt ?? redact(request.prompt).slice(0, 10_000),
       ...(transfer ? { transferContext: transfer } : {}),
     });
     return proposal;
@@ -669,7 +718,15 @@ export class OperationalService {
     return proposal;
   }
 
-  async confirm(projectId: string, proposalId: string, guard: Guard) {
+  async confirm(
+    projectId: string,
+    proposalId: string,
+    guard: Guard,
+    authorization?: {
+      accountConfirmed?: boolean;
+      consumeFuture?: () => void;
+    },
+  ) {
     this.assertWritable?.();
     const draft = this.drafts.get(proposalId);
     if (
@@ -684,6 +741,14 @@ export class OperationalService {
     }
     this.drafts.delete(proposalId);
     const { project, proposal, binding } = draft;
+    if (
+      this.needsAccountConfirmation(proposal.target.provider) &&
+      authorization?.accountConfirmed !== true
+    )
+      throw new OperationError(
+        'ACCOUNT_CONFIRMATION_REQUIRED',
+        'Confirm the Antigravity account for this turn.',
+      );
     if (
       draft.delegation &&
       this.delegations.get(projectId, draft.delegation.id).state !== 'pending'
@@ -703,6 +768,12 @@ export class OperationalService {
     );
     if (policyVersion !== draft.policyVersion)
       throw new OperationError('OPERATION_CONTEXT_CHANGED', 'Routing changed after the preview.');
+    const taskPlan = this.store.repos.taskPlans.get(projectId, proposal.taskId);
+    if (taskPlan.revision !== draft.planRevision)
+      throw new OperationError(
+        'OPERATION_CONTEXT_CHANGED',
+        'The task plan changed after the preview.',
+      );
     if (
       proposal.coordinator &&
       (proposal.coordinator !== coordinator?.mode ||
@@ -738,6 +809,7 @@ export class OperationalService {
         this.adapters[proposal.target.provider],
         observation.connection.version,
         proposal.access,
+        proposal.coordinator,
       )
     )
       throw new OperationError(
@@ -795,8 +867,8 @@ export class OperationalService {
     }
     if (
       source?.queue &&
-      continuationPlan(source, [], this.store.repos.projectContext, Date.now())?.context !==
-        proposal.prompt
+      continuationPlan(source, [], this.store.repos.projectContext, Date.now(), taskPlan)
+        ?.context !== proposal.prompt
     )
       throw new OperationError(
         'OPERATION_CONTEXT_CHANGED',
@@ -877,6 +949,7 @@ export class OperationalService {
         role: proposal.role,
         parentSessionId: draft.delegation?.parentSessionId,
         previousRunId: proposal.previousRunId,
+        stepId: proposal.stepId,
         prompt: draft.userPrompt,
         coordinator: proposal.coordinator,
       });
@@ -889,7 +962,17 @@ export class OperationalService {
     const attempt = this.get(projectId, id);
     const worker = new AbortController();
     this.workers.set(id, worker);
-    void this.run(attempt, draft, source, policyVersion, binding, guard, worker, native)
+    void this.run(
+      attempt,
+      draft,
+      source,
+      policyVersion,
+      binding,
+      guard,
+      worker,
+      native,
+      authorization,
+    )
       .catch(() => undefined)
       .finally(() => this.workers.delete(id));
     return attempt;
@@ -904,6 +987,7 @@ export class OperationalService {
     guard: Guard,
     worker: AbortController,
     native?: string,
+    authorization?: Parameters<OperationalService['confirm']>[3],
   ) {
     const { signal } = worker;
     const { project, proposal } = draft;
@@ -1031,6 +1115,32 @@ export class OperationalService {
           }),
         );
       }
+      if (source && !proposal.coordinator && proposal.resume === 'capsule') {
+        const context = checkpointContext(
+          source,
+          this.store.repos.projectContext,
+          this.store.repos.taskPlans.get(project.id, proposal.taskId),
+        );
+        tools.push(
+          ...this.delegations
+            .tools({
+              parent: attempt,
+              mode: 'copilot',
+              policyVersion,
+              budget: 0,
+              providers: project.allowedProviders,
+              isCurrent,
+              check: () => undefined,
+              notify: notifyBridge,
+              ...(source.checkpointId && context?.overflow
+                ? { handoff: { checkpointId: source.checkpointId, artifact: context.overflow } }
+                : {}),
+            })
+            .filter(({ name }) =>
+              ['hs_task_context', 'hs_handoff_read', 'hs_artifact_fetch'].includes(name),
+            ),
+        );
+      }
       if (proposal.role === 'review')
         tools.push(this.delegations.reviewTool(attempt, isCurrent, notifyBridge));
       if (attempt.provider === 'claude' && proposal.access === 'isolated_write')
@@ -1049,7 +1159,12 @@ export class OperationalService {
             throw new Error('Provider login in progress');
           const discovery = this.store.repos.providerContexts.beginDiscovery(attempt.provider);
           const now = await provider.probe(
-            { projectId: project.id, projectRoot: project.rootPath, target: proposal.target },
+            {
+              projectId: project.id,
+              projectRoot: project.rootPath,
+              target: proposal.target,
+              action: actionFor(proposal.access),
+            },
             profile,
           );
           const context = this.ingest(discovery, now);
@@ -1059,7 +1174,12 @@ export class OperationalService {
             now.connection.ordinaryUsageAllowed !== true ||
             !now.authorization ||
             !now.connection.version ||
-            !supports(this.adapters[attempt.provider], now.connection.version, proposal.access)
+            !supports(
+              this.adapters[attempt.provider],
+              now.connection.version,
+              proposal.access,
+              proposal.coordinator,
+            )
           )
             throw new Error('Coverage unavailable');
           const { policyVersion: currentVersion, quotaFloor } = guard(
@@ -1083,27 +1203,33 @@ export class OperationalService {
             !current.allowed ||
             current.binding.accountRef !== binding.accountRef ||
             current.binding.workspaceRef !== binding.workspaceRef ||
-            current.binding.generation !== binding.generation
+            current.binding.generation !== binding.generation ||
+            current.binding.identityEpoch !== binding.identityEpoch
           )
             throw new Error('Context changed before launch');
           signal.throwIfAborted();
+          const taskPlan = this.store.repos.taskPlans.get(project.id, proposal.taskId);
+          if (taskPlan.revision !== draft.planRevision)
+            throw new Error('The approved task plan changed.');
           if (
             source?.queue &&
-            continuationPlan(source, [], this.store.repos.projectContext, Date.now())?.context !==
-              proposal.prompt
+            continuationPlan(source, [], this.store.repos.projectContext, Date.now(), taskPlan)
+              ?.context !== proposal.prompt
           )
             throw new Error('Queued context changed before launch');
           if (
             source &&
             draft.transferContext &&
-            checkpointContext(source, this.store.repos.projectContext)?.context !==
+            checkpointContext(source, this.store.repos.projectContext, taskPlan)?.context !==
               draft.transferContext
           )
             throw new Error('Transfer context changed before launch');
+          const bucket = attempt.provider === 'antigravity' ? 'gemini' : attempt.provider;
           queueReset = context?.evidence.quota
             .filter(
               (item) =>
                 item.state === 'observed' &&
+                item.bucket === bucket &&
                 item.resetsAt &&
                 (item.remainingFraction === 0 || item.usedPct === 100),
             )
@@ -1111,6 +1237,7 @@ export class OperationalService {
             .sort()
             .at(-1);
           const record = this.store.db.transaction(() => {
+            authorization?.consumeFuture?.();
             if (baseline)
               this.store.rememberAdmission(attempt.id, baseline.treeStateHash, {
                 target: proposal.target,
@@ -1123,6 +1250,16 @@ export class OperationalService {
                 attestations: context?.evidence.attestations.filter(
                   (item) => item.projectId === project.id,
                 ),
+                ...(authorization?.accountConfirmed
+                  ? {
+                      currentAccountConfirmation: {
+                        origin: 'declared',
+                        source: 'native_turn_confirmation',
+                        observedAt: new Date().toISOString(),
+                        value: true,
+                      },
+                    }
+                  : {}),
               });
             this.store.turnStarted(attempt, source);
             return this.store.append(attempt, 'operation.started', {
@@ -1157,6 +1294,10 @@ export class OperationalService {
                 );
           }
           worker.abort();
+        },
+        onSession: (sessionRef) => {
+          if (sent && !this.closed && !invalidated)
+            this.store.rememberNativeSession(attempt.id, sessionRef);
         },
         onEvent: (event) => {
           if (this.closed || !sent) return;

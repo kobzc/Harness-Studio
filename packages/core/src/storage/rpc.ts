@@ -1,5 +1,6 @@
 import { RPC_ERROR_CODES, StoragePolicySchema, StorageSelectionSchema } from '@hs/protocol';
 import { z } from 'zod';
+import { ACTIVE_PROJECT_SETTING_KEY } from '../projects/service.js';
 import { type RpcCallContext, RpcError, type RpcMethodRegistry } from '../rpc/methods.js';
 import { toArtifact } from './protection.js';
 import { runConfirmedStorageAction } from './scripts.js';
@@ -18,12 +19,20 @@ const maintenance = z.strictObject({
   mode: z.enum(['incremental', 'full']),
   nativeApproved: z.literal(true),
 });
+const worktree = z.strictObject({
+  projectId: z.string().min(1).max(80),
+  runId: z.string().min(1).max(80),
+});
 const desktop = (ctx: RpcCallContext) => {
   if (!ctx.supervised)
     throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The supervised desktop is required.');
 };
 
 export function registerStorageMethods(registry: RpcMethodRegistry, storage: StorageService) {
+  const assertActive = (projectId: string) => {
+    if (storage.catalog.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) !== projectId)
+      throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'The selected project changed.');
+  };
   function method<T extends z.ZodType>(
     name: string,
     paramsSchema: T,
@@ -68,4 +77,18 @@ export function registerStorageMethods(registry: RpcMethodRegistry, storage: Sto
     return storage.maintenance.execute(mode);
   });
   method('storage.pressure.status', empty, () => storage.pressure.status());
+  method('storage.worktree.preview', worktree, async ({ projectId, runId }) => {
+    assertActive(projectId);
+    const { name, reasons, digest } = await storage.worktrees.preview(projectId, runId);
+    return { name, reasons, digest };
+  });
+  method(
+    'storage.worktree.remove',
+    worktree.extend({
+      digest: z.string().regex(/^[a-f0-9]{64}$/),
+      nativeApproved: z.literal(true),
+    }),
+    ({ projectId, runId, digest }) =>
+      storage.worktrees.remove(projectId, runId, digest, () => assertActive(projectId)),
+  );
 }

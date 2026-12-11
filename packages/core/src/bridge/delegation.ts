@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   type DelegationRequest,
   DelegationRequestSchema,
@@ -9,6 +8,7 @@ import { ulid } from 'ulid';
 import { z } from 'zod';
 import type { DbRow } from '../db/repos/shared.js';
 import { redact } from '../raw/redact.js';
+import { checkpointArtifact } from '../runs/continuation.js';
 import { OperationError } from '../runs/errors.js';
 import type { OperationalStore } from '../runs/operational-store.js';
 import { activeCacheProfiles } from '../sessions/warm-cache.js';
@@ -39,7 +39,7 @@ const artifactInput = z.strictObject({
   checkpointId: z.string().min(1).max(80),
   artifactId: z.string().regex(/^[a-f0-9]{64}$/),
   byteRange: z.strictObject({
-    start: z.int().min(0).max(24_000),
+    start: z.int().min(0).max(12_000_000),
     length: z.int().min(1).max(4096),
   }),
 });
@@ -124,6 +124,7 @@ export class DelegationQueue {
     check,
     notify,
     runScript,
+    handoff,
   }: {
     parent: OperationalAttempt;
     mode: DelegationRequest['mode'];
@@ -138,6 +139,7 @@ export class DelegationQueue {
     ): void;
     notify(type: string, payload: Record<string, unknown>): void;
     runScript?: () => Promise<unknown>;
+    handoff?: { checkpointId: string; artifact: ReturnType<typeof checkpointArtifact> };
   }): BridgeTool[] {
     if (mode === 'semi_autonomous') this.automatic.set(parent.id, Date.now() + 10 * 60_000);
     const admit = () => {
@@ -145,20 +147,15 @@ export class DelegationQueue {
         throw new Error('Coordinator unavailable.');
     };
     const checkpoint = (checkpointId: string) => {
-      const capsule = this.store
+      const attempt = this.store
         .list(parent.projectId, parent.taskId)
-        .find((item) => item.checkpointId === checkpointId)?.capsule;
+        .find((item) => item.checkpointId === checkpointId);
+      const capsule = attempt?.capsule;
       if (!capsule) throw new Error('Checkpoint unavailable.');
-      return capsule;
+      return { ...capsule, result: attempt?.result ?? capsule.result };
     };
-    const artifact = (checkpointId: string, result: string | null) => {
-      const bytes = Buffer.from(result ? redact(result) : '', 'utf8');
-      const artifactId = createHash('sha256')
-        .update(JSON.stringify([parent.projectId, parent.taskId, checkpointId]))
-        .update(bytes)
-        .digest('hex');
-      return { artifactId, bytes };
-    };
+    const artifact = (checkpointId: string, result: string | null) =>
+      checkpointArtifact(parent.projectId, parent.taskId, checkpointId, result ?? '');
     return [
       {
         name: 'hs_peer_results',
@@ -180,7 +177,6 @@ export class DelegationQueue {
                 ticket.taskId === parent.taskId &&
                 (ticket.parentRunId === parent.id || ids.has(ticket.parentRunId)),
             )
-            .slice(0, 8)
             .map((ticket) => {
               const child = ticket.childRunId
                 ? this.store.get(parent.projectId, ticket.childRunId)
@@ -208,7 +204,23 @@ export class DelegationQueue {
             .essential(parent.projectId, task.id, parent.sessionId)
             .slice(0, 8)
             .map((entry) => ({ ...entry, body: redact(entry.body).slice(0, 500) }));
-          return { taskId: task.id, title: redact(task.title), specRef: task.specRef, context };
+          const plan = this.store.repos.taskPlans.get(parent.projectId, task.id);
+          return {
+            taskId: task.id,
+            title: redact(task.title),
+            specRef: task.specRef,
+            context,
+            plan: {
+              revision: plan.revision,
+              steps: plan.steps.map(({ id, title, state, dependencies, evidence }) => ({
+                id,
+                title,
+                state,
+                dependencies,
+                evidence,
+              })),
+            },
+          };
         },
       },
       {
@@ -220,7 +232,11 @@ export class DelegationQueue {
           admit();
           const input = artifactInput.parse(raw);
           if (input.taskId !== parent.taskId) throw new Error('Artifact unavailable.');
-          const scope = artifact(input.checkpointId, checkpoint(input.checkpointId).result);
+          const scope =
+            handoff?.checkpointId === input.checkpointId &&
+            handoff.artifact.artifactId === input.artifactId
+              ? handoff.artifact
+              : artifact(input.checkpointId, checkpoint(input.checkpointId).result);
           const end = input.byteRange.start + input.byteRange.length;
           if (scope.artifactId !== input.artifactId || end > scope.bytes.length)
             throw new Error('Artifact range unavailable.');

@@ -13,6 +13,7 @@ import { ContextResources, IsolatedDraft } from '../runs/ContextResources';
 import { FixtureControls } from '../runs/FixtureControls';
 import { OperationalHistory } from '../runs/OperationalRuns';
 import { ReportView } from './ReportView';
+import { TaskPlanView } from './TaskPlanView';
 
 export interface VerifyProgressStep {
   stepId: string;
@@ -177,6 +178,7 @@ export function TaskDetail({
 
         <FixtureControls projectId={projectId} taskId={task.id} />
         <OperationalHistory projectId={projectId} taskId={task.id} />
+        <TaskPlanView key={task.id} projectId={projectId} taskId={task.id} editable />
         <ContextResources key={task.id} projectId={projectId} taskId={task.id} />
         <IsolatedDraft key={task.id} projectId={projectId} taskId={task.id} />
 

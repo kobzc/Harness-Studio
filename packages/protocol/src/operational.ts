@@ -33,6 +33,7 @@ export interface ProviderConnection {
 export const OperationalPrepareSchema = DispatchProjectSchema.extend({
   taskId: z.string().min(1).max(80).optional(),
   previousRunId: z.string().min(1).max(80).optional(),
+  stepId: z.uuid().optional(),
   target: DispatchTargetSchema,
   prompt: z.string().trim().min(1).max(10000),
   checkpointId: z.string().min(1).max(80).optional(),
@@ -61,8 +62,10 @@ export interface OperationalProposal {
   authorization: 'awaiting_native_evidence' | 'requires_confirmation';
   expiresAt: string;
   previousRunId?: string;
+  stepId?: string;
   baselineExcludesChanges?: boolean;
   coverageBasis?: { plan: string; source: 'observed' | 'declared'; attestationExpiresAt?: string };
+  requiresAccountConfirmation?: boolean;
 }
 
 export interface OperationalAttempt {
@@ -105,6 +108,7 @@ export interface OperationalAttempt {
   prompt?: string | null;
   conversationId?: string | null;
   previousRunId?: string | null;
+  stepId?: string | null;
   coordinator?: 'copilot' | 'semi_autonomous' | null;
   failureDetail?: string | null;
 }

@@ -5,7 +5,11 @@ import type {
   RuntimeId,
   ToolApproval,
 } from '@hs/protocol';
-import type { ContextEvidence, ProviderIdentity } from '../../billing/provider-context.js';
+import type {
+  AdmissionAction,
+  ContextEvidence,
+  ProviderIdentity,
+} from '../../billing/provider-context.js';
 import type { JsonlPeerLike } from '../../proc/jsonl-peer.js';
 import type { NormalizedTokenDelta } from '../../telemetry/shared.js';
 
@@ -41,6 +45,7 @@ export interface TurnRequest {
   ) => Promise<boolean>;
   signal: AbortSignal;
   beforeSend: (profile?: PreparedProfile) => Promise<void>;
+  onSession?: (nativeSessionRef: string) => void;
   onEvent: (event: TurnEvent) => void;
   onPolicyViolation?: (kind: 'billing' | 'target') => void;
 }
@@ -49,6 +54,7 @@ export interface AuthorizationScope {
   projectId: string;
   projectRoot: string;
   target: DispatchTarget;
+  action?: AdmissionAction;
 }
 export interface PreparedProfile {
   tier?: string;
@@ -73,6 +79,7 @@ export interface OperationalAdapter {
   runtime: RuntimeId;
   supportsReadOnlyAdmission(version: string): boolean;
   supportsWriteAdmission?(version: string): boolean;
+  supportsSemiAutonomousAdmission?(version: string): boolean;
   composesCoverage?: boolean;
   open(cwd: string): Promise<ProviderTransport>;
 }

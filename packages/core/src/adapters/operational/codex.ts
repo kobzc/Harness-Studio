@@ -173,6 +173,7 @@ export async function observeCodex(
   let quota: QuotaWindow[] = [];
   let accountId: string | undefined;
   let usageAllowed = false;
+  let exhaustedWithoutCredits = false;
   if (limits.status === 'fulfilled') {
     connection.ordinaryUsageAllowed =
       z.object({ ordinaryUsageAllowed: z.boolean().nullish() }).safeParse(limits.value).data
@@ -184,8 +185,7 @@ export async function observeCodex(
       const reports = [observed.data.rateLimits, observed.data.rateLimitsByLimitId?.codex].filter(
         (item) => item !== undefined,
       );
-      usageAllowed =
-        observed.data.ordinaryUsageAllowed === true &&
+      const withoutCharges =
         reports.length > 0 &&
         reports.every(
           (item) =>
@@ -193,9 +193,21 @@ export async function observeCodex(
             !item.credits.hasCredits &&
             !item.credits.unlimited &&
             item.credits.balance === '0' &&
-            !item.spendControlReached &&
-            item.rateLimitReachedType === null,
+            !item.spendControlReached,
         );
+      usageAllowed =
+        withoutCharges &&
+        observed.data.ordinaryUsageAllowed === true &&
+        reports.every((item) => item.rateLimitReachedType === null);
+      exhaustedWithoutCredits =
+        withoutCharges &&
+        observed.data.ordinaryUsageAllowed === false &&
+        quota.some(
+          (window) =>
+            window.state === 'observed' &&
+            (window.usedPct === 100 || window.remainingFraction === 0),
+        ) &&
+        reports.every((item) => item.rateLimitReachedType === null);
     }
   }
   const observedConnection = {
@@ -228,9 +240,13 @@ export async function observeCodex(
       ? {
           identity,
           evidence: composeCoverage(observedConnection, identity, scope, {
-            allowed: usageAllowed,
+            allowed: usageAllowed || exhaustedWithoutCredits,
             source: 'account/rateLimits/read',
-            value: usageAllowed ? 'ordinary_usage_without_credits' : 'native_veto',
+            value: usageAllowed
+              ? 'ordinary_usage_without_credits'
+              : exhaustedWithoutCredits
+                ? 'quota_exhausted_without_credits'
+                : 'native_veto',
           }),
         }
       : null,
@@ -491,6 +507,7 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
   try {
     // The trusted controller performs the last revalidation in this same provider process.
     await request.beforeSend();
+    request.onSession?.(sessionRef);
     signal.throwIfAborted();
     const turn = {
       threadId: sessionRef,
@@ -520,11 +537,14 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
   }
 }
 
+// Promotion requires the independent X1/X2 acceptance recorded in ADR-0024.
+const readOnlyReleases: ReadonlySet<string> = new Set();
+
 export const codexAdapter: OperationalAdapter = {
   provider: 'codex',
   runtime: 'codex-appserver',
   composesCoverage: true,
-  supportsReadOnlyAdmission: (release) => release === '0.173.0',
+  supportsReadOnlyAdmission: (release) => readOnlyReleases.has(release),
   async open(cwd) {
     const resolved = await resolveProviderCommand('codex');
     const cliVersion = await version(resolved, cwd);

@@ -101,6 +101,7 @@ import type {
   StoragePolicy,
   StorageReceipt,
 } from './storage.js';
+import type { TaskPlan, TaskPlanKeySchema, TaskPlanSaveSchema } from './task-plan.js';
 
 export interface Project {
   id: string;
@@ -270,6 +271,16 @@ export interface ChatAnswer {
 
 /** v0.1 JSON-RPC method contract map (D.3). */
 export interface RpcMethods {
+  'storage.worktree.preview': {
+    params: { projectId: string; runId: string };
+    result: { name: string; reasons: string[]; digest: string };
+  };
+  'storage.worktree.remove': {
+    params: { projectId: string; runId: string; digest: string };
+    result: Record<string, never>;
+  };
+  'taskPlan.get': { params: z.input<typeof TaskPlanKeySchema>; result: TaskPlan };
+  'taskPlan.save': { params: z.input<typeof TaskPlanSaveSchema>; result: TaskPlan };
   'core.hello': {
     params: { token: string; client: string; protocolVersion: 1 };
     result: { coreVersion: string; schemaVersion: number };

@@ -50,7 +50,7 @@ export function composeCoverage(
     (provider === 'antigravity' && !/^gemini-4-(hydrogen|neon|carbon)$/.test(target.model))
   )
     return evidence;
-  const action = 'read_only_session';
+  const action = scope.action ?? 'read_only_session';
   const stamp = { observedAt, expiresAt: observedAt + 300_000 };
   const exact = { ...target, effort: target.effort, serviceTier: 'standard' as const };
   evidence.capabilities.push({

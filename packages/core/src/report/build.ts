@@ -222,6 +222,28 @@ export async function buildProjectReport(
   });
 
   const repos = options.repos;
+  const plan = task && repos ? repos.taskPlans.get(task.projectId, task.id) : null;
+  const planSection = plan?.steps.length
+    ? [
+        '',
+        `## Plano da tarefa (revisão ${plan.revision})`,
+        '',
+        ...plan.steps.map((step) => {
+          const title = step.title.replace(/[\r\n]+/g, ' ').replace(/[\\`*_{}[\]<>]/g, '\\$&');
+          const dependencies = step.dependencies.map(
+            (id) => plan.steps.findIndex((candidate) => candidate.id === id) + 1,
+          );
+          return [
+            `${plan.steps.indexOf(step) + 1}. ${title} (${step.state})`,
+            ...(dependencies.length ? [`   - Dependências ${dependencies.join(', ')}`] : []),
+            ...step.evidence.map(
+              ({ kind, id }) => `   - ${kind === 'event' ? 'Evento' : 'Verify'} \`${id}\``,
+            ),
+          ].join('\n');
+        }),
+        '',
+      ].join('\n')
+    : '';
   const fixtureRuns =
     resolvedProjectId !== null && repos
       ? repos.fixtureRuns.list(resolvedProjectId, 25, options.taskId).map((run) => ({
@@ -254,8 +276,12 @@ export async function buildProjectReport(
       : '';
 
   return {
-    markdown: built.markdown + fixtureSection,
-    json: { ...built.json, ...(fixtureRuns.length > 0 ? { fixtureRuns } : {}) },
+    markdown: built.markdown + planSection + fixtureSection,
+    json: {
+      ...built.json,
+      ...(plan?.steps.length ? { plan } : {}),
+      ...(fixtureRuns.length > 0 ? { fixtureRuns } : {}),
+    },
     report: built.json,
   };
 }

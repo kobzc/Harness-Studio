@@ -89,6 +89,26 @@ export class ProviderContextsRepo {
           ? ref('personal-scope', observation.nativeAccountId)
           : ref('workspace', observation.nativeWorkspaceId);
       const observedAt = this.now();
+      const authenticated =
+        accountRef &&
+        workspaceRef &&
+        observation.mode === 'subscription' &&
+        observation.plan !== 'unknown';
+      const observedLoss =
+        observation.mode === 'api_key' || observation.source.endsWith(':signed_out');
+      const identityEpoch = authenticated
+        ? this.bindIdentity(
+            provider,
+            JSON.stringify([
+              accountRef,
+              workspaceRef,
+              observation.plan,
+              observation.mode,
+              observation.cliVersion ?? null,
+            ]),
+          )
+        : null;
+      if (observedLoss) this.clearIdentity(provider);
       if (observation.mode !== 'unknown' || observation.source.endsWith(':signed_out'))
         this.handle.db
           .prepare(`DELETE FROM billing_attestations WHERE provider=?
@@ -116,6 +136,7 @@ export class ProviderContextsRepo {
         provider,
         revision,
         accountRef,
+        identityEpoch,
         workspaceRef,
         generation: same ? current.generation : (current?.generation ?? 0) + 1,
         generationStartedAt: same ? current.generationStartedAt : pending.startedAt,
@@ -212,6 +233,7 @@ export class ProviderContextsRepo {
 
   revokeAttestation(provider: ProviderId, name: string): void {
     this.handle.transaction(() => {
+      this.revokeFutureTurns(provider);
       this.handle.db
         .prepare('DELETE FROM billing_attestations WHERE provider=? AND name=?')
         .run(provider, name);
@@ -228,9 +250,37 @@ export class ProviderContextsRepo {
   }
 
   invalidate(provider: ProviderId) {
-    this.handle.db.prepare('DELETE FROM billing_attestations WHERE provider=?').run(provider);
+    this.handle.transaction(() => {
+      this.clearIdentity(provider);
+      this.handle.db.prepare('DELETE FROM billing_attestations WHERE provider=?').run(provider);
+    });
     this.verifiedHere.delete(provider);
     this.beginDiscovery(provider);
+  }
+
+  private revokeFutureTurns(provider: ProviderId) {
+    this.handle.db
+      .prepare(`UPDATE continuation_consent SET state='revoked'
+      WHERE state='granted' AND json_extract(target_json,'$.provider')=?`)
+      .run(provider);
+  }
+
+  private clearIdentity(provider: ProviderId) {
+    this.handle.db.prepare('DELETE FROM provider_identity_binding WHERE provider=?').run(provider);
+    this.revokeFutureTurns(provider);
+  }
+
+  private bindIdentity(provider: ProviderId, signature: string) {
+    const old = this.handle.db
+      .prepare('SELECT signature,epoch FROM provider_identity_binding WHERE provider=?')
+      .get(provider);
+    if (old?.signature === signature && typeof old.epoch === 'string') return old.epoch;
+    this.revokeFutureTurns(provider);
+    const epoch = randomUUID();
+    this.handle.db
+      .prepare('INSERT OR REPLACE INTO provider_identity_binding VALUES (?,?,?)')
+      .run(provider, signature, epoch);
+    return epoch;
   }
 
   /** Accepts a full snapshot produced under this discovery. lastValid only comes from this generation. */

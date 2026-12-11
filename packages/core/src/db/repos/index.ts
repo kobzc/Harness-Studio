@@ -13,6 +13,7 @@ import { QuotaRepo } from './quota.js';
 import { ScriptsRepo } from './scripts.js';
 import { SessionsRepo } from './sessions.js';
 import { SettingsRepo } from './settings.js';
+import { TaskPlansRepo } from './task-plans.js';
 import { TasksRepo } from './tasks.js';
 import { VerificationRepo } from './verification.js';
 
@@ -37,6 +38,7 @@ export interface Repositories {
   productRecords: ProductRecordsRepo;
   verification: VerificationRepo;
   tasks: TasksRepo;
+  taskPlans: TaskPlansRepo;
   settings: SettingsRepo;
   attestations: AttestationsRepo;
   events: EventsRepo;
@@ -60,6 +62,7 @@ export function createRepositories(handle: DatabaseHandle): Repositories {
     productRecords: new ProductRecordsRepo(handle),
     verification: new VerificationRepo(handle),
     tasks: new TasksRepo(handle),
+    taskPlans: new TaskPlansRepo(handle),
     settings: new SettingsRepo(handle),
     attestations: new AttestationsRepo(handle),
     events: new EventsRepo(handle),

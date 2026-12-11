@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DispatchTarget, Project } from '@hs/protocol';
@@ -30,6 +31,7 @@ import type {
 } from '../proc/jsonl-peer.js';
 import { ManualTurns } from '../sessions/manual-turns.js';
 import { activeCacheProfiles, calibrateProjectCache } from '../sessions/warm-cache.js';
+import { StorageService } from '../storage/service.js';
 import { continuationPlan } from './continuation.js';
 import { OperationalService } from './operational.js';
 import { OperationalStore } from './operational-store.js';
@@ -169,6 +171,76 @@ afterEach(async () => {
   db?.close();
   await rm(folder, { recursive: true, force: true });
 });
+
+it('retires only a clean and reconstructible managed worktree with a current review', async () => {
+  const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
+  const baseSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8',
+  }).trim();
+  const task = store.repos.tasks.create({
+    projectId: project.id,
+    title: 'Retire workspace',
+    baseSha,
+  });
+  const worktree = join(folder, 'worktrees', 'retire-fixture');
+  await createIsolatedWorktree(root, folder, worktree, baseSha);
+  const runId = ulid();
+  store.insert({
+    id: runId,
+    projectId: project.id,
+    taskId: task.id,
+    target,
+    baseSha,
+    worktree,
+    runtime: 'codex-appserver',
+    version: '0.173.0',
+    policyVersion: 1,
+    source: null,
+  });
+  const active = store.get(project.id, runId);
+  if (!active) throw new Error('Expected managed attempt');
+  store.turnStarted(active, null);
+  store.rememberNativeSession(runId, 'session-before-exit');
+  store.complete(active, {
+    status: 'done',
+    snapshot: await fixtureTreeSnapshot(worktree),
+    checkpoint: false,
+    sessionRef: null,
+    text: 'Historical evidence',
+    error: null,
+  });
+  expect(
+    db.db.prepare('SELECT native_session_ref FROM runs WHERE id=?').get(runId)?.native_session_ref,
+  ).toBe('session-before-exit');
+  db.db.prepare("UPDATE tasks SET status='completed_verified' WHERE id=?").run(task.id);
+  db.db.prepare('UPDATE runs SET ended_at=? WHERE id=?').run('2025-01-01T00:00:00.000Z', runId);
+  const storage = new StorageService(store.repos, folder);
+  const preview = await storage.worktrees.preview(project.id, runId);
+  expect(preview.reasons).toEqual([]);
+  const untracked = join(worktree, 'untracked.txt');
+  await writeFile(untracked, 'do not delete');
+  expect((await storage.worktrees.preview(project.id, runId)).reasons).toContain(
+    'worktree_contains_changes',
+  );
+  await expect(
+    storage.worktrees.remove(project.id, runId, preview.digest, () => undefined),
+  ).rejects.toThrow('protected');
+  expect(await readFile(untracked, 'utf8')).toBe('do not delete');
+  await unlink(untracked);
+  const endWork = storage.beginWork();
+  expect((await storage.worktrees.preview(project.id, runId)).reasons).toContain('active_sessions');
+  endWork();
+  await storage.worktrees.remove(project.id, runId, preview.digest, () => undefined);
+  expect(await readFile(join(root, 'source.txt'), 'utf8')).toBe('committed');
+  expect(store.get(project.id, runId)).toMatchObject({
+    worktree: null,
+    result: 'Historical evidence',
+  });
+  expect(
+    db.db.prepare('SELECT state FROM retained_worktrees WHERE path=?').get(worktree)?.state,
+  ).toBe('removed');
+}, 15_000);
 
 it('records a recurring impasse and preserves produced files across a confirmed rewind', async () => {
   const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
@@ -1100,7 +1172,7 @@ describe('native provider control boundary', () => {
   it('persists an isolated worktree, a quota checkpoint, and recovers ambiguous attempts without relaunching', async () => {
     const project = store.repos.projects.add({
       rootPath: root,
-      allowedProviders: ['codex', 'claude'],
+      allowedProviders: ['codex', 'claude', 'antigravity'],
     });
     const task = store.repos.tasks.create({
       projectId: project.id,
@@ -1158,11 +1230,38 @@ describe('native provider control boundary', () => {
           };
         },
       },
-      antigravity: { ...codex, provider: 'antigravity' as const },
+      antigravity: {
+        ...codex,
+        provider: 'antigravity' as const,
+        runtime: 'agy-acp' as const,
+        composesCoverage: true,
+        async open(cwd: string) {
+          const transport = await codex.open(cwd);
+          return {
+            ...transport,
+            async probe() {
+              const data = nativeEvidence(project, 'agy-personal', agyTarget);
+              await new Promise((resolve) => setTimeout(resolve, 25));
+              return data;
+            },
+          };
+        },
+      },
     };
-    const operations = new OperationalService(store, folder, () => {}, providerMap);
+    let operations = new OperationalService(store, folder, () => {}, providerMap);
     service = operations;
-    const input = { projectId: project.id, taskId: task.id, target, prompt: 'Review only' };
+    const stepId = randomUUID();
+    store.repos.taskPlans.save(project.id, task.id, 0, [
+      {
+        id: stepId,
+        title: 'Review workspace',
+        body: 'Retain root checkout as evidence.',
+        state: 'pending',
+        dependencies: [],
+        evidence: [],
+      },
+    ]);
+    const input = { projectId: project.id, taskId: task.id, target, prompt: 'Review only', stepId };
     const blocked = await operations.prepare(input, project, task, guard);
     expect(blocked.authorization).toBe('awaiting_native_evidence');
     await expect(operations.confirm(project.id, blocked.id, guard)).rejects.toMatchObject({
@@ -1215,7 +1314,9 @@ describe('native provider control boundary', () => {
     expect(premature.authorization).toBe('awaiting_native_evidence');
     next = 'done';
     await operations.probe('claude');
-    const automation = new QuotaAutomation(operations);
+    const codexBefore = store.repos.providerContexts.current('codex');
+    const claudeBefore = store.repos.providerContexts.current('claude');
+    let automation = new QuotaAutomation(operations);
     const authorization = {
       projectId: project.id,
       runId: waiting.id,
@@ -1227,11 +1328,40 @@ describe('native provider control boundary', () => {
       'Continuation changed',
     );
     automation.grant(authorization, approval.digest, project, guard);
-    await automation.sweep(project, guard, () => task);
-    expect(launched).toHaveBeenCalledTimes(1);
-    db.db
-      .prepare('UPDATE operational_queue SET next_check_at = ? WHERE run_id = ?')
-      .run(new Date(Date.now() - 1000).toISOString(), waiting.id);
+    operations.close();
+    db.close();
+    db = openDatabase(join(folder, 'db.sqlite'));
+    store = new OperationalStore(db, createRepositories(db));
+    operations = new OperationalService(store, folder, () => {}, providerMap);
+    service = operations;
+    automation = new QuotaAutomation(operations);
+    await operations.probe('codex');
+    await operations.probe('claude');
+    const codexAfter = store.repos.providerContexts.current('codex');
+    const claudeAfter = store.repos.providerContexts.current('claude');
+    expect(codexAfter?.generation).not.toBe(codexBefore?.generation);
+    expect(claudeAfter?.generation).not.toBe(claudeBefore?.generation);
+    expect(codexAfter?.identityEpoch).toBe(codexBefore?.identityEpoch);
+    expect(claudeAfter?.identityEpoch).toBe(claudeBefore?.identityEpoch);
+    if (!codexAfter?.accountRef || !codexAfter.workspaceRef)
+      throw new Error('Expected identified Codex account');
+    expect(
+      store.nativeResume(
+        waiting,
+        {
+          projectId: project.id,
+          projectRoot: project.rootPath,
+          target,
+          accountRef: codexAfter.accountRef,
+          workspaceRef: codexAfter.workspaceRef,
+          identityEpoch: codexAfter.identityEpoch,
+          generation: codexAfter.generation,
+          revision: codexAfter.revision,
+        },
+        waiting.runtime,
+      ),
+    ).toBe('native-thread');
+    expect(automation.describe(authorization, project, guard).digest).toBe(approval.digest);
     await automation.sweep(project, guard, () => task);
     await vi.waitFor(
       () => expect(store.get(project.id, waiting.id)?.continuedByRunId).toBeTruthy(),
@@ -1253,14 +1383,118 @@ describe('native provider control boundary', () => {
     expect(launched).toHaveBeenCalledTimes(2);
     expect(launched.mock.calls[1]?.[0]).toContain('Spec: AC-OPS');
     expect(launched.mock.calls[1]?.[0]).toContain('Keep the API contract stable.');
+    expect(launched.mock.calls[1]?.[0]).toContain('Retain root checkout as evidence.');
+    const recorded = store.repos.taskPlans.get(project.id, task.id);
+    expect(recorded.steps[0]?.evidence).toEqual([{ kind: 'event', id: expect.any(String) }]);
+    expect(() => store.repos.taskPlans.save(project.id, task.id, 1, recorded.steps)).toThrow(
+      'plan changed',
+    );
+    const plans = store.repos.taskPlans;
+    const [firstStep] = recorded.steps;
+    if (!firstStep) throw new Error('Expected plan step');
+    const dependent = {
+      id: randomUUID(),
+      title: 'Verify',
+      body: '',
+      dependencies: [stepId],
+      state: 'pending' as const,
+      evidence: [],
+    };
+    expect(() =>
+      plans.save(project.id, task.id, recorded.revision, [dependent, firstStep]),
+    ).toThrow('preceding steps');
+    const unrelated = store.repos.tasks.create({
+      projectId: project.id,
+      title: 'Another task',
+      baseSha: 'UNBORN',
+    });
+    expect(() => plans.save(project.id, unrelated.id, 0, [firstStep])).toThrow('does not belong');
+    expect(
+      plans.save(project.id, task.id, recorded.revision, [
+        { ...firstStep, state: 'done' },
+        dependent,
+      ]).steps,
+    ).toHaveLength(2);
 
-    const unsafe = await operations.prepare(input, project, task, guard);
+    const unsafe = await operations.prepare({ ...input, stepId: undefined }, project, task, guard);
     workspace = 'workspace-B';
     const rejected = await operations.confirm(project.id, unsafe.id, guard);
     await vi.waitFor(() => expect(store.get(project.id, rejected.id)?.status).toBe('failed'), {
       timeout: 7000,
     });
     expect(launched).toHaveBeenCalledTimes(2);
+
+    next = 'waiting_quota';
+    await operations.probe('claude');
+    const resume = await operations.prepare(
+      {
+        ...input,
+        target: claudeTarget,
+        stepId: dependent.id,
+        previousRunId: successor.id,
+        resume: 'native',
+      },
+      project,
+      task,
+      guard,
+    );
+    const claudeRun = await operations.confirm(project.id, resume.id, guard);
+    await vi.waitFor(
+      () => expect(store.get(project.id, claudeRun.id)?.status).toBe('waiting_quota'),
+      { timeout: 7000 },
+    );
+    const claudeCheckpoint = store.get(project.id, claudeRun.id);
+    if (!claudeCheckpoint?.checkpointId) throw new Error('Expected a Claude checkpoint');
+    const agyApproval = {
+      projectId: project.id,
+      runId: claudeRun.id,
+      target: agyTarget,
+      mode: 'transfer' as const,
+    };
+    await operations.probeTarget(project, agyTarget);
+    const declared = automation.describe(agyApproval, project, guard);
+    expect(declared.prompt).toContain('Keep the API contract stable.');
+    automation.grant(agyApproval, declared.digest, project, guard);
+    next = 'done';
+    await automation.sweep(project, guard, () => task);
+    expect(launched).toHaveBeenCalledTimes(3);
+    const agyProposal = await operations.prepare(
+      {
+        ...input,
+        stepId: dependent.id,
+        target: agyTarget,
+        checkpointId: claudeCheckpoint.checkpointId,
+        resume: 'capsule',
+      },
+      project,
+      task,
+      guard,
+    );
+    expect(agyProposal.requiresAccountConfirmation).toBe(true);
+    await expect(operations.confirm(project.id, agyProposal.id, guard)).rejects.toMatchObject({
+      code: 'ACCOUNT_CONFIRMATION_REQUIRED',
+    });
+    const confirmed = await operations.prepare(
+      {
+        ...input,
+        stepId: dependent.id,
+        target: agyTarget,
+        checkpointId: claudeCheckpoint.checkpointId,
+        resume: 'capsule',
+      },
+      project,
+      task,
+      guard,
+    );
+    const agyRun = await operations.confirm(project.id, confirmed.id, guard, {
+      accountConfirmed: true,
+      consumeFuture: () => automation.consume(agyApproval, project, guard, declared.digest),
+    });
+    await vi.waitFor(() => expect(store.get(project.id, agyRun.id)?.status).toBe('done'), {
+      timeout: 7000,
+    });
+    expect(store.get(project.id, agyRun.id)?.worktree).toBe(waiting.worktree);
+    expect(launched).toHaveBeenCalledTimes(4);
 
     store.db.transaction(() => {
       store.insert({
@@ -1276,13 +1510,13 @@ describe('native provider control boundary', () => {
         source: null,
       });
     });
-    store.recover();
+    await store.recover();
     expect(store.get(project.id, 'op_test_recovery')).toMatchObject({
       status: 'reconciliation_required',
       checkpointId: null,
     });
-    expect(launched).toHaveBeenCalledTimes(2);
-  }, 25_000);
+    expect(launched).toHaveBeenCalledTimes(4);
+  }, 35_000);
 
   it('keeps write evidence separate and attributes feedback only to a completed effective target', async () => {
     const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });

@@ -222,14 +222,18 @@ export class ProjectContextRepo {
     projectId: string,
     taskId: string,
     sessionId: string,
+    limit = 8,
   ): Array<{ id: string; kind: string; body: string }> {
     return this.database.db
-      .prepare(`SELECT id, kind, body FROM project_context entry
-      WHERE project_id = ? AND (task_id IS NULL OR task_id = ?) AND (session_id IS NULL OR session_id = ?)
+      .prepare(`WITH RECURSIVE lineage(id) AS (
+        SELECT ? UNION SELECT session.parent_session_id FROM sessions session JOIN lineage ON session.id=lineage.id
+        WHERE session.project_id=? AND session.parent_session_id IS NOT NULL
+      ) SELECT id, kind, body FROM project_context entry
+      WHERE project_id = ? AND (task_id IS NULL OR task_id = ?) AND (session_id IS NULL OR session_id IN (SELECT id FROM lineage))
         AND kind IN ('decision', 'dependency', 'evidence') AND body IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM project_context revision WHERE revision.supersedes = entry.id)
-      ORDER BY CASE WHEN task_id = ? THEN 0 ELSE 1 END, id DESC LIMIT 32`)
-      .all(projectId, taskId, sessionId, taskId) as Array<{
+      ORDER BY CASE WHEN task_id = ? THEN 0 ELSE 1 END, id DESC LIMIT ?`)
+      .all(sessionId, projectId, projectId, taskId, taskId, limit) as Array<{
       id: string;
       kind: string;
       body: string;

@@ -162,10 +162,39 @@ async fn confirm_storage(
     mut params: Value,
 ) -> Result<Value, CoreCallError> {
     let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+    let revision = *state.selection.revision.lock().await;
     let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
     let language = locale.as_str().unwrap_or("pt-BR");
     let expiry = params["action"].as_str() == Some("expire");
-    let (prompt, detail) = if method == "storage.retention.execute" {
+    let (prompt, detail) = if method == "storage.worktree.remove" {
+        let preview = call_core(
+            state,
+            "storage.worktree.preview",
+            json!({"projectId":params["projectId"], "runId":params["runId"]}),
+        )
+        .await?;
+        if preview["digest"] != params["digest"]
+            || !preview["reasons"]
+                .as_array()
+                .is_some_and(|items| items.is_empty())
+        {
+            return Err(denied());
+        }
+        (
+            match language {
+                "en" => "Remove the verified clean, reconstructible worktree?",
+                "es" => "¿Eliminar el árbol de trabajo limpio y reconstruible?",
+                _ => "Remover a worktree limpa e reconstruível?",
+            },
+            preview["name"]
+                .as_str()
+                .ok_or_else(denied)?
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(140)
+                .collect::<String>(),
+        )
+    } else if method == "storage.retention.execute" {
         let preview = call_core(state, "storage.archive.describe", params.clone()).await?;
         let action = params["action"].as_str().ok_or_else(denied)?;
         let prompt = match (language, action) {
@@ -239,6 +268,12 @@ async fn confirm_storage(
         }
     }
     params["nativeApproved"] = json!(true);
+    if method == "storage.worktree.remove" {
+        let selection = state.selection.current(revision).await.ok_or_else(denied)?;
+        let call = state.pipe_client.begin_call(method, params).await?;
+        drop(selection);
+        return call.wait().await.map_err(CoreCallError::from);
+    }
     call_core(state, method, params).await
 }
 
@@ -819,12 +854,12 @@ async fn confirm_operation(
     let effort = target["effort"].as_str().ok_or_else(denied)?;
     let basis = &proposal["coverageBasis"];
     let coverage = match (locale.as_str(), basis["source"].as_str()) {
-        (Some("en"), Some("observed")) => "Observed coverage",
-        (Some("en"), Some("declared")) => "Declared coverage",
-        (Some("es"), Some("observed")) => "Cobertura observada",
-        (Some("es"), Some("declared")) => "Cobertura declarada",
-        (_, Some("observed")) => "Cobertura observada",
-        (_, Some("declared")) => "Cobertura declarada",
+        (Some("en"), Some("observed")) => "Observation and catalog",
+        (Some("en"), Some("declared")) => "Includes a user declaration",
+        (Some("es"), Some("observed")) => "Observación y catálogo",
+        (Some("es"), Some("declared")) => "Incluye una declaración del usuario",
+        (_, Some("observed")) => "Observação e catálogo",
+        (_, Some("declared")) => "Inclui declaração do usuário",
         _ => "",
     };
     let plan = basis["plan"].as_str().unwrap_or_default();
@@ -875,8 +910,30 @@ async fn confirm_operation(
     if !receive.await.unwrap_or(false) {
         return Err(denied());
     }
-    let selection = state.selection.current(revision).await.ok_or_else(denied)?;
     let mut approved = params.clone();
+    if proposal["requiresAccountConfirmation"].as_bool() == Some(true) {
+        let question = match locale.as_str() {
+            Some("en") => "Confirm that the account currently signed in to Antigravity is the account covered by your billing declaration.",
+            Some("es") => "Confirma que la cuenta activa de Antigravity es la cuenta de tu declaración de facturación.",
+            _ => "Confirme que a conta autenticada agora no Antigravity é a conta do seu atestado de cobrança.",
+        };
+        let (send, receive) = oneshot::channel();
+        window
+            .dialog()
+            .message(question)
+            .title("Harness Studio")
+            .parent(window)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancel)
+            .show(move |accepted| {
+                let _ = send.send(accepted);
+            });
+        if !receive.await.unwrap_or(false) {
+            return Err(denied());
+        }
+        approved["accountConfirmed"] = Value::Bool(true);
+    }
+    let selection = state.selection.current(revision).await.ok_or_else(denied)?;
     approved["nativeApproved"] = Value::Bool(true);
     let call = state
         .pipe_client
@@ -942,10 +999,13 @@ async fn confirm_continuation(
     let model = target["model"].as_str().ok_or_else(denied)?;
     let effort = target["effort"].as_str().ok_or_else(denied)?;
     let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
-    let heading = match locale.as_str() {
-        Some("en") => "Authorize one automatic read-only turn if coverage and quota are verified?",
-        Some("es") => "¿Autorizar un único turno automático de solo lectura si se verifican cobertura y cuota?",
-        _ => "Autorizar um único turno automático de somente leitura se cobertura e cota forem verificadas?",
+    let heading = match (locale.as_str(), provider == "antigravity") {
+        (Some("en"), true) => "Authorize one future read-only turn? You will confirm the Antigravity account at launch.",
+        (Some("es"), true) => "¿Autorizar un turno futuro de solo lectura? Confirmarás la cuenta de Antigravity al iniciar.",
+        (_, true) => "Autorizar um turno futuro de somente leitura? A conta do Antigravity será confirmada no lançamento.",
+        (Some("en"), false) => "Authorize one future read-only turn if coverage and quota are verified?",
+        (Some("es"), false) => "¿Autorizar un turno futuro de solo lectura si se verifican cobertura y cuota?",
+        (_, false) => "Autorizar um turno futuro de somente leitura se cobertura e cota forem verificadas?",
     };
     let (send, receive) = oneshot::channel();
     window

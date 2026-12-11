@@ -52,6 +52,8 @@ import {
   type RpcNotificationName,
   type RpcNotifications,
   TaskClassSchema,
+  TaskPlanKeySchema,
+  TaskPlanSaveSchema,
   ToolApprovalKeySchema,
   WriteDraftSchema,
   WritePublishSchema,
@@ -1338,6 +1340,13 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
               headSha: result.headSha,
               treeStateHash: result.treeStateHash,
             });
+            if (operation.stepId)
+              deps.repos.taskPlans.recordEvent(
+                projectId,
+                operation.taskId,
+                operation.stepId,
+                evidence.eventId,
+              );
             if (store.list(projectId, operation.taskId)[0]?.id === operation.id) {
               deps.repos.tasks.updateStatus({
                 taskId: operation.taskId,
@@ -1655,6 +1664,24 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       return memory.add(input);
     },
   });
+  registry.register('taskPlan.get', {
+    paramsSchema: TaskPlanKeySchema,
+    handler: (raw, ctx) => {
+      const { projectId, taskId } = TaskPlanKeySchema.parse(raw);
+      requireActiveDesktop(projectId, ctx);
+      if (deps.repos.tasks.getById(taskId)?.projectId !== projectId)
+        throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'Task is outside this project.');
+      return deps.repos.taskPlans.get(projectId, taskId);
+    },
+  });
+  registry.register('taskPlan.save', {
+    paramsSchema: TaskPlanSaveSchema,
+    handler: (raw, ctx) => {
+      const { projectId, taskId, revision, steps } = TaskPlanSaveSchema.parse(raw);
+      requireActiveDesktop(projectId, ctx);
+      return deps.repos.taskPlans.save(projectId, taskId, revision, steps);
+    },
+  });
   registry.register('context.retention', {
     paramsSchema: ResourceRetentionSchema,
     handler: (raw, ctx) => {
@@ -1883,7 +1910,15 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
             'review_requires_different_provider',
           ].includes(result.reason) ||
           (automatic &&
-            !['target_verified', 'quota_exhausted', 'quota_floor'].includes(result.reason)) ||
+            ![
+              'target_verified',
+              'quota_exhausted',
+              'quota_floor',
+              'coverage_unverified',
+              'quota_unverified',
+              'attestation_required',
+              'capability_unverified',
+            ].includes(result.reason)) ||
           (requireAccepted &&
             (access === 'read_only'
               ? !result.accepted
@@ -2021,11 +2056,13 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     registry.register('operations.autoDescribe', {
       paramsSchema: QuotaConsentSchema,
       handler: (raw, ctx) =>
-        operationCall(() => {
+        operationCall(async () => {
           const input = raw as z.output<typeof QuotaConsentSchema>;
+          const project = requireActiveDesktop(input.projectId, ctx);
+          await operations.probeTarget(project, input.target);
           return automation.describe(
             input,
-            requireActiveDesktop(input.projectId, ctx),
+            requireActiveDesktop(project.id, ctx),
             routeGuard(input.projectId, ctx, false, true),
           );
         }),
@@ -2088,7 +2125,13 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       return {
         task,
         attempt,
-        plan: continuationPlan(attempt, recommendations.candidates, memory, Date.now()),
+        plan: continuationPlan(
+          attempt,
+          recommendations.candidates,
+          memory,
+          Date.now(),
+          deps.repos.taskPlans.get(projectId, task.id),
+        ),
       };
     };
     registry.register('operations.continuation', {
@@ -2107,11 +2150,15 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           const { projectId, runId, provider } = raw as z.output<typeof ResumePrepareSchema>;
           const project = requireActiveDesktop(projectId, ctx);
           const { task, plan, attempt } = continuationFor(projectId, runId);
-          const target = plan?.alternatives.find(
-            (item) =>
-              item.option.target.provider === provider &&
-              ['ok', 'unverified'].includes(item.option.availability),
-          )?.option.target;
+          const grant = automation.pending(projectId, runId);
+          const elected = grant?.input.target.provider === provider ? grant : null;
+          const target =
+            elected?.input.target ??
+            plan?.alternatives.find(
+              (item) =>
+                item.option.target.provider === provider &&
+                ['ok', 'unverified'].includes(item.option.availability),
+            )?.option.target;
           if (
             !plan?.context ||
             !target ||
@@ -2128,6 +2175,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
               checkpointId: plan.checkpointId,
               prompt: plan.context,
               target: { ...target, serviceTier: 'standard' },
+              ...(elected?.input.mode === 'native' ? { resume: 'native' as const } : {}),
             },
             project,
             task,
@@ -2323,14 +2371,34 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     });
     const NativeConfirmSchema = OperationalConfirmSchema.extend({
       nativeApproved: z.literal(true),
+      accountConfirmed: z.literal(true).optional(),
     });
     registry.register('dispatch.operation.confirm', {
       paramsSchema: NativeConfirmSchema,
       handler: (raw, ctx) =>
         operationCall(() => {
-          const { projectId, proposalId } = raw as z.output<typeof NativeConfirmSchema>;
-          active(projectId, ctx);
-          return operations.confirm(projectId, proposalId, routeGuard(projectId, ctx, true));
+          const { projectId, proposalId, accountConfirmed } = raw as z.output<
+            typeof NativeConfirmSchema
+          >;
+          const project = requireActiveDesktop(projectId, ctx);
+          const guard = routeGuard(projectId, ctx, true);
+          const proposal = operations.describe(projectId, proposalId);
+          const source =
+            proposal.checkpointId &&
+            operations.store
+              .list(projectId, proposal.taskId)
+              .find((run) => run.checkpointId === proposal.checkpointId);
+          const pending = source ? automation.pending(projectId, source.id) : null;
+          const consume =
+            pending &&
+            JSON.stringify(pending.input.target) === JSON.stringify(proposal.target) &&
+            pending.input.mode === (proposal.resume === 'native' ? 'native' : 'transfer')
+              ? () => automation.consume(pending.input, project, guard, pending.digest)
+              : undefined;
+          return operations.confirm(projectId, proposalId, guard, {
+            accountConfirmed,
+            consumeFuture: consume,
+          });
         }),
     });
     const OperationListSchema = DispatchProjectSchema.extend({

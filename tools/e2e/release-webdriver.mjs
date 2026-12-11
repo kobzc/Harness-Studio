@@ -1042,6 +1042,24 @@ try {
   if (fixtureRunsEnabled) await selectValue('#task-specref-select', 'AC-1');
   await button('Criar tarefa');
   await clickText(taskTitle, 'li button span.font-medium');
+  if (operationsEnabled) {
+    await clickText('Plano da tarefa', '[data-testid=task-detail] summary');
+    await button('Adicionar etapa');
+    const stepInput = '[data-testid=task-detail] input[aria-label="Título da etapa"]';
+    await command(`/element/${await findElement(stepInput)}/value`, 'POST', {
+      text: 'Conferir evidência da fixture',
+    });
+    await clickText('Salvar', '[data-testid=task-detail] details[open] button');
+    await eventually('task plan saved via the supervised core', () =>
+      execute(
+        'return document.querySelector(arguments[0])?.value === arguments[1] && ![...document.querySelectorAll("[data-testid=task-detail] details[open] button")].some(button => button.textContent.trim() === "Salvar");',
+        stepInput,
+        'Conferir evidência da fixture',
+      ),
+    );
+    await clickText('Plano da tarefa', '[data-testid=task-detail] summary');
+    checks.push('Saved a structured task plan through the packaged desktop');
+  }
   const taskRunParams = { projectId: gitProject.id };
   let firstFixture;
   const newest = async () => (await desktopRpc('runs.list', { ...taskRunParams, limit: 1 }))[0];
@@ -1830,6 +1848,15 @@ try {
       ),
     );
     await screenshot('fixture-report-after-relaunch');
+    if (operationsEnabled) {
+      const persisted = await desktopRpc('report.build', {
+        ...taskRunParams,
+        taskId: fixtureFlow.taskId,
+      });
+      assert.match(persisted.markdown, /Conferir evidência da fixture/);
+      assert.equal(persisted.json.plan.steps[0].title, 'Conferir evidência da fixture');
+      checks.push('Relaunch restored the structured plan in both formats of the task report');
+    }
     if (manualTurnEvidence) {
       const persisted = await desktopRpc('report.build', {
         ...taskRunParams,

@@ -27,10 +27,16 @@ export class QuotaAutomation {
     this.ops = ops;
   }
 
-  private scope(input: Input, project: Project, route: RouteGuard) {
+  private scope(input: Input, project: Project, route: RouteGuard, requireCoverage = true) {
     const run = this.ops.get(project.id, input.runId);
     const { repos } = this.ops.store;
-    const plan = continuationPlan(run, [], repos.projectContext, Date.now());
+    const plan = continuationPlan(
+      run,
+      [],
+      repos.projectContext,
+      Date.now(),
+      repos.taskPlans.get(project.id, run.taskId),
+    );
     const context = repos.providerContexts.current(input.target.provider);
     if (
       !plan?.context ||
@@ -39,6 +45,7 @@ export class QuotaAutomation {
       (run.role && run.role !== 'implementation') ||
       !context?.accountRef ||
       !context.workspaceRef ||
+      !context.identityEpoch ||
       input.target.serviceTier !== 'standard' ||
       input.target.speed !== 'standard' ||
       !input.target.effort ||
@@ -61,6 +68,7 @@ export class QuotaAutomation {
           accountRef: context.accountRef,
           workspaceRef: context.workspaceRef,
           generation: context.generation,
+          identityEpoch: context.identityEpoch,
           revision: context.revision,
           target: input.target,
         },
@@ -79,7 +87,7 @@ export class QuotaAutomation {
       guard.quotaFloor,
       Date.now(),
     );
-    if (!eligible.allowed && !exhausted.has(eligible.reason))
+    if (requireCoverage && !eligible.allowed && !exhausted.has(eligible.reason))
       throw new OperationError(
         'CONTINUATION_UNAVAILABLE',
         'Coverage is not proven for this continuation.',
@@ -94,13 +102,16 @@ export class QuotaAutomation {
       .update(
         JSON.stringify([
           project.id,
+          project.rootPath,
           run.id,
+          run.checkpointId,
           input.mode,
           input.target,
           guard.policyVersion,
           context.accountRef,
           context.workspaceRef,
-          context.generation,
+          context.identityEpoch,
+          context.evidence.composition?.catalogVersion ?? null,
           plan.context,
           expiresAt,
         ]),
@@ -134,9 +145,11 @@ export class QuotaAutomation {
     const until = current.expiresAt;
     const result = this.ops.store.db.db
       .prepare(`INSERT INTO continuation_consent
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'granted')
+      (run_id,project_id,target_json,checkpoint_digest,account_ref,workspace_ref,generation,policy_version,mode,expires_at,state,identity_epoch)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'granted',?)
       ON CONFLICT(run_id) DO UPDATE SET target_json=excluded.target_json, checkpoint_digest=excluded.checkpoint_digest,
       account_ref=excluded.account_ref, workspace_ref=excluded.workspace_ref, generation=excluded.generation,
+      identity_epoch=excluded.identity_epoch,
       policy_version=excluded.policy_version, mode=excluded.mode, expires_at=excluded.expires_at, state='granted'
       WHERE continuation_consent.state != 'consumed'`)
       .run(
@@ -150,6 +163,7 @@ export class QuotaAutomation {
         current.guard.policyVersion,
         input.mode,
         until,
+        current.context.identityEpoch ?? null,
       );
     if (!result.changes)
       throw new OperationError('CONTINUATION_CHANGED', 'The continuation has already been used.');
@@ -164,6 +178,34 @@ export class QuotaAutomation {
     return {};
   }
 
+  pending(projectId: string, runId: string) {
+    const row = this.ops.store.db.db
+      .prepare(`SELECT target_json,mode,checkpoint_digest FROM continuation_consent
+      WHERE project_id=? AND run_id=? AND state='granted' AND expires_at>?`)
+      .get(projectId, runId, new Date().toISOString());
+    if (!row || (row.mode !== 'native' && row.mode !== 'transfer')) return null;
+    return {
+      input: {
+        projectId,
+        runId,
+        mode: row.mode,
+        target: DispatchTargetSchema.parse(JSON.parse(String(row.target_json))),
+      } satisfies Input,
+      digest: String(row.checkpoint_digest),
+    };
+  }
+
+  consume(input: Input, project: Project, route: RouteGuard, digest: string) {
+    if (this.scope(input, project, route).digest !== digest)
+      throw new OperationError('CONTINUATION_CHANGED', 'Continuation changed before launch.');
+    const used = this.ops.store.db.db
+      .prepare(`UPDATE continuation_consent SET state='consumed'
+      WHERE run_id=? AND state='granted' AND expires_at>? AND checkpoint_digest=?`)
+      .run(input.runId, new Date().toISOString(), digest).changes;
+    if (!used)
+      throw new OperationError('CONTINUATION_CHANGED', 'Continuation revoked or already used.');
+  }
+
   async sweep(project: Project, route: RouteGuard, findTask: (id: string) => Task | null) {
     const { store } = this.ops;
     const now = new Date().toISOString();
@@ -173,7 +215,8 @@ export class QuotaAutomation {
       .prepare(`SELECT q.run_id, r.provider, c.target_json, c.mode, c.checkpoint_digest
       FROM operational_queue q JOIN operational_attempts a ON a.run_id=q.run_id JOIN runs r ON r.id=q.run_id
       LEFT JOIN continuation_consent c ON c.run_id=q.run_id AND c.state='granted' AND c.expires_at>?
-      WHERE a.project_id=? AND q.state='waiting' AND q.next_check_at<=?
+      WHERE a.project_id=? AND q.state='waiting' AND
+        (q.next_check_at<=? OR json_extract(c.target_json,'$.provider')!=r.provider)
       AND (q.reevaluated_at IS NULL OR q.reevaluated_at<=?) ORDER BY q.reevaluated_at, q.next_check_at LIMIT 1`)
       .get(now, project.id, now, recheck);
     if (!row) return;
@@ -186,13 +229,20 @@ export class QuotaAutomation {
     const target = row.target_json
       ? DispatchTargetSchema.parse(JSON.parse(String(row.target_json)))
       : null;
-    await this.ops.probe(target?.provider ?? source.provider);
     const task = findTask(source.taskId);
     if (!task || task.projectId !== project.id || !source.checkpointId) return;
     const original = target ?? store.target(source.id);
     if (!original) return;
+    await this.ops.probeTarget(project, original);
     const context = store.repos.providerContexts.current(original.provider);
-    const routing = route(source.taskId, original);
+    if (!context || context.evidenceRevision !== context.revision) return;
+    let routing: ReturnType<RouteGuard>;
+    try {
+      routing = route(source.taskId, original);
+    } catch {
+      if (target) this.revoke(project.id, source.id);
+      return;
+    }
     const ready =
       context &&
       authorizeReadOnlyTarget(context, project, original, routing.quotaFloor, Date.now()).allowed;
@@ -201,13 +251,20 @@ export class QuotaAutomation {
       AND state='waiting' AND observed_eligible!=?`)
       .run(Number(!!ready), source.id, Number(!!ready));
     if (change.changes) this.ops.publishQueueState(source, !!ready);
-    if (!target || !ready || (row.mode !== 'native' && row.mode !== 'transfer')) return;
+    if (!target || (row.mode !== 'native' && row.mode !== 'transfer')) return;
     const input: Input = { projectId: project.id, runId: source.id, target, mode: row.mode };
-    const current = this.scope(input, project, route);
+    let current: ReturnType<QuotaAutomation['scope']>;
+    try {
+      current = this.scope(input, project, route, false);
+    } catch {
+      this.revoke(project.id, source.id);
+      return;
+    }
     if (current.digest !== row.checkpoint_digest || !current.plan.context) {
       this.revoke(project.id, source.id);
       return;
     }
+    if (!ready || this.ops.needsAccountConfirmation(target.provider)) return;
     const proposal = await this.ops.prepare(
       {
         projectId: project.id,
@@ -227,10 +284,8 @@ export class QuotaAutomation {
       this.scope(input, project, route).digest !== current.digest
     )
       return;
-    const used = store.db.db
-      .prepare(`UPDATE continuation_consent SET state='consumed'
-      WHERE run_id=? AND state='granted' AND expires_at>? AND checkpoint_digest=?`)
-      .run(source.id, new Date().toISOString(), current.digest).changes;
-    if (used) await this.ops.confirm(project.id, proposal.id, route);
+    await this.ops.confirm(project.id, proposal.id, route, {
+      consumeFuture: () => this.consume(input, project, route, current.digest),
+    });
   }
 }

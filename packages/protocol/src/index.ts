@@ -16,5 +16,6 @@ export * from './runs.js';
 export * from './sessions.js';
 export * from './settings.js';
 export * from './storage.js';
+export * from './task-plan.js';
 export * from './thresholds.js';
 export * from './usage.js';

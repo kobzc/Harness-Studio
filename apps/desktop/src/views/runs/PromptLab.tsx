@@ -1,4 +1,4 @@
-import type { PromptLabEntry } from '@hs/protocol';
+import type { DispatchTarget, OperationalAttempt, PromptLabEntry, ProviderId } from '@hs/protocol';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useT } from '../../i18n';
@@ -6,6 +6,9 @@ import { coreCall, coreErrorInfo } from '../../lib/core';
 import { fsReadFile, fsSearchFiles } from '../../lib/fs';
 import { useActiveProject } from '../../lib/projects';
 import { useUiStore } from '../../store/ui';
+import { ResumePicker } from '../dispatcher/ResumePicker';
+import { TargetPicker } from '../dispatcher/TargetPicker';
+import { OperationalHistory, OperationalLaunch } from './OperationalRuns';
 import { runButton } from './RunDetails';
 
 export function PromptLab() {
@@ -26,6 +29,10 @@ function PromptWorkspace({ projectId }: { projectId: string }) {
   const [precision, setPrecision] = useState(false);
   const [fileQuery, setFileQuery] = useState('');
   const [files, setFiles] = useState<string[]>([]);
+  const [provider, setProvider] = useState<ProviderId>('codex');
+  const [target, setTarget] = useState<DispatchTarget | null>(null);
+  const [resumeRun, setResumeRun] = useState<OperationalAttempt | null>(null);
+  const [runTask, setRunTask] = useState<string | null>(null);
   const rootPath = project?.id === projectId ? project.rootPath : null;
   const search = useQuery({
     queryKey: ['prompt-lab-files', rootPath, fileQuery],
@@ -226,6 +233,38 @@ function PromptWorkspace({ projectId }: { projectId: string }) {
                 {t('next.copyPrompt')}
               </button>
               {copy.isSuccess && <p role="status">{t('next.copied')}</p>}
+              {preview.data.fits && (
+                <details className="space-y-2 rounded border border-line p-2">
+                  <summary className="cursor-pointer">{t('plan.promptTurn')}</summary>
+                  <TargetPicker
+                    projectId={projectId}
+                    provider={provider}
+                    target={target}
+                    onProviderChange={(choice) => {
+                      setProvider(choice);
+                      setTarget(null);
+                      setResumeRun(null);
+                    }}
+                    onTargetChange={setTarget}
+                  />
+                  <ResumePicker
+                    projectId={projectId}
+                    provider={provider}
+                    selected={resumeRun}
+                    onSelect={setResumeRun}
+                  />
+                  <OperationalLaunch
+                    key={resumeRun?.id ?? 'prompt-lab'}
+                    projectId={projectId}
+                    target={target}
+                    prompt={preview.data.text}
+                    resumeRun={resumeRun}
+                    readOnly
+                    onStarted={(run) => setRunTask(run.taskId)}
+                  />
+                  {runTask && <OperationalHistory projectId={projectId} taskId={runTask} />}
+                </details>
+              )}
             </div>
           )}
           {error && (

@@ -85,6 +85,7 @@ export const ProviderContextSchema = z.strictObject({
   generationStartedAt: Timestamp,
   revision: z.string().min(1),
   accountRef: z.string().nullable(),
+  identityEpoch: z.uuid().nullable().optional(),
   workspaceRef: z.string().nullable(),
   mode: ProviderIdentitySchema.shape.mode,
   plan: PlanIdSchema,
@@ -129,6 +130,7 @@ export interface ReadOnlyAdmission {
   accountRef: string;
   workspaceRef: string;
   generation: number;
+  identityEpoch?: string | null;
   revision: string;
   target: DispatchTarget;
   action?: AdmissionAction;
@@ -160,6 +162,7 @@ export function evaluateReadOnlyAdmission(
     accountRef: context.accountRef,
     workspaceRef: context.workspaceRef,
     generation: context.generation,
+    ...(context.identityEpoch ? { identityEpoch: context.identityEpoch } : {}),
     revision: context.revision,
     target: { ...target },
     ...(action === 'isolated_write_session' ? { action } : {}),
@@ -171,6 +174,7 @@ export function evaluateReadOnlyAdmission(
       expected.accountRef !== binding.accountRef ||
       expected.workspaceRef !== binding.workspaceRef ||
       expected.generation !== binding.generation ||
+      expected.identityEpoch !== binding.identityEpoch ||
       expected.revision !== binding.revision ||
       (expected.action ?? 'read_only_session') !== action ||
       !sameTarget(expected.target, target))

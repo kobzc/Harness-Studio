@@ -6,6 +6,7 @@ import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall, coreErrorInfo } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
 import { WarmthChip } from '../sessions/WarmthChip';
+import { planKey, TaskPlanView } from '../tasks/TaskPlanView';
 import { ContextResources, IsolatedDraft } from './ContextResources';
 import { QuotaContinuation } from './Intelligence';
 import { DeliveryRating } from './NextControls';
@@ -28,6 +29,8 @@ export function OperationalLaunch({
   role = 'implementation',
   coordinator,
   resumeRun,
+  readOnly = false,
+  onStarted,
 }: {
   projectId: string;
   target: DispatchTarget | null;
@@ -35,11 +38,14 @@ export function OperationalLaunch({
   role?: RoutingRole;
   coordinator?: 'copilot' | 'semi_autonomous';
   resumeRun?: OperationalAttempt | null;
+  readOnly?: boolean;
+  onStarted?: (run: OperationalAttempt) => void;
 }) {
   const { t } = useT();
   const id = useId();
   const [open, setOpen] = useState(Boolean(resumeRun));
   const [taskId, setTaskId] = useState(resumeRun?.taskId ?? '');
+  const [stepId, setStepId] = useState('');
   const [access, setAccess] = useState<'read_only' | 'isolated_write'>('read_only');
   const [native, setNative] = useState(false);
   const [preparedPrompt, setPreparedPrompt] = useState('');
@@ -52,6 +58,12 @@ export function OperationalLaunch({
   });
   const checkpointId =
     resumeRun?.taskId === taskId ? (resumeRun?.checkpointId ?? undefined) : undefined;
+  const previousRunId = resumeRun?.status === 'done' ? resumeRun.id : undefined;
+  const plan = useQuery({
+    queryKey: planKey(projectId, taskId),
+    enabled: ready && open && !!taskId,
+    queryFn: () => coreCall('taskPlan.get', { projectId, taskId }),
+  });
   const prepare = useMutation({
     mutationFn: async () => {
       if (!target?.effort) throw new Error(t('ops.selectTarget'));
@@ -60,10 +72,12 @@ export function OperationalLaunch({
         taskId,
         prompt,
         checkpointId,
+        previousRunId,
+        stepId: !resumeRun && stepId ? stepId : undefined,
         access,
         role,
         coordinator,
-        resume: checkpointId && native ? 'native' : 'capsule',
+        resume: previousRunId || (checkpointId && native) ? 'native' : 'capsule',
         target: { ...target, serviceTier: 'standard' },
       });
     },
@@ -76,6 +90,7 @@ export function OperationalLaunch({
       void client.invalidateQueries({ queryKey: ['sessions', 'list', projectId] });
       void client.invalidateQueries({ queryKey: ['tasks', projectId] });
       openRunInDock(run);
+      onStarted?.(run);
     },
   });
   const proposal = prepare.data;
@@ -89,7 +104,8 @@ export function OperationalLaunch({
     proposal.access === access &&
     proposal.role === role &&
     proposal.coordinator === coordinator &&
-    proposal.resume === (checkpointId && native ? 'native' : 'capsule') &&
+    proposal.resume === (previousRunId || (checkpointId && native) ? 'native' : 'capsule') &&
+    (proposal.stepId ?? '') === stepId &&
     (proposal.checkpointId ?? undefined) === checkpointId;
   const error = prepare.error ?? confirm.error;
 
@@ -110,6 +126,7 @@ export function OperationalLaunch({
           value={taskId}
           onChange={(e) => {
             setTaskId(e.target.value);
+            setStepId('');
             setNative(false);
           }}
           disabled={Boolean(resumeRun)}
@@ -123,7 +140,31 @@ export function OperationalLaunch({
               </option>
             ))}
         </select>
-        {role === 'implementation' && !coordinator && (
+        {!resumeRun && Array.isArray(plan.data?.steps) && plan.data.steps.length > 0 && (
+          <select
+            aria-label={t('plan.stepTitle')}
+            className="rounded border border-line bg-ground p-1.5"
+            value={stepId}
+            onChange={(event) => setStepId(event.currentTarget.value)}
+          >
+            <option value="">{t('plan.noStep')}</option>
+            {plan.data.steps
+              .filter(
+                (step) =>
+                  step.state !== 'done' &&
+                  step.state !== 'blocked' &&
+                  step.dependencies.every(
+                    (id) => plan.data?.steps.find((item) => item.id === id)?.state === 'done',
+                  ),
+              )
+              .map((step) => (
+                <option key={step.id} value={step.id}>
+                  {step.title}
+                </option>
+              ))}
+          </select>
+        )}
+        {role === 'implementation' && !coordinator && !readOnly && (
           <label className="flex items-center gap-1">
             <input
               type="checkbox"
@@ -270,6 +311,11 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
         <IsolatedDraft projectId={projectId} taskId={row.taskId} runId={row.id} />
       )}
       <ContextResources projectId={projectId} taskId={row.taskId} sessionId={row.sessionId} />
+      <TaskPlanView projectId={projectId} taskId={row.taskId} />
+      {row.worktree &&
+        (row.status === 'done' || row.status === 'interrupted' || row.status === 'failed') && (
+          <WorktreeRetirement projectId={projectId} runId={runId} />
+        )}
       {(row.status === 'running' || row.status === 'starting') && (
         <button
           type="button"
@@ -280,7 +326,7 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
           {t('ops.stop')}
         </button>
       )}
-      {row.status === 'done' && (
+      {row.status === 'done' && row.worktree && (
         <button
           type="button"
           className={runButton}
@@ -321,6 +367,50 @@ export function OperationalDetails({ projectId, runId }: { projectId: string; ru
         </button>
       )}
     </div>
+  );
+}
+
+function WorktreeRetirement({ projectId, runId }: { projectId: string; runId: string }) {
+  const { t } = useT();
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const preview = useQuery({
+    queryKey: [...runKey(projectId), runId, 'worktree-retention'],
+    enabled: open,
+    queryFn: () => coreCall('storage.worktree.preview', { projectId, runId }),
+  });
+  const remove = useMutation({
+    mutationFn: (digest: string) =>
+      coreCall('storage.worktree.remove', { projectId, runId, digest }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: runKey(projectId) });
+    },
+  });
+  return (
+    <details
+      className="rounded border border-line p-2"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="cursor-pointer">{t('storage.worktree')}</summary>
+      {preview.data?.reasons?.map((reason) => (
+        <p key={reason}>{t(`storage.reason.${reason}` as Parameters<typeof t>[0])}</p>
+      ))}
+      {preview.data && !preview.data.reasons.length && (
+        <button
+          className={runButton}
+          type="button"
+          disabled={remove.isPending}
+          onClick={() => {
+            if (preview.data) remove.mutate(preview.data.digest);
+          }}
+        >
+          {t('storage.worktreeRemove')}
+        </button>
+      )}
+      {(preview.error || remove.error) && (
+        <p role="alert">{coreErrorInfo(preview.error ?? remove.error).message}</p>
+      )}
+    </details>
   );
 }
 

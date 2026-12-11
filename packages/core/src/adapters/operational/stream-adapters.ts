@@ -72,7 +72,7 @@ export function claudePlanTargetApproved(model: string) {
 const ClaudeFrame = z.object({
   type: z.string(),
   subtype: z.string().optional(),
-  session_id: z.string().optional(),
+  session_id: z.string().min(1).max(256).optional(),
   model: z.string().optional(),
   permissionMode: z.string().optional(),
   apiKeySource: z.string().optional(),
@@ -151,6 +151,7 @@ export function claudeStreamReceiver(
         (request.resumeSession && sessionRef !== request.resumeSession)
       )
         fail('target');
+      if (sessionRef && !violation) request.onSession?.(sessionRef);
     }
     if (frame.type === 'rate_limit_event') {
       const rate = frame.rate_limit_info;

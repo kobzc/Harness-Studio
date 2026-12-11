@@ -78,6 +78,10 @@ export function useCoreBootstrap(): boolean {
         void qc.invalidateQueries({ queryKey: ['fixture-runs', projectId] });
         if (notification.params.type !== 'run.progress') {
           void qc.invalidateQueries({ queryKey: ['tasks', projectId] });
+          if (notification.params.taskId)
+            void qc.invalidateQueries({
+              queryKey: ['task-plan', projectId, notification.params.taskId],
+            });
           void qc.invalidateQueries({ queryKey: ['sessions', 'list', projectId] });
         }
       } else if (notification.method === 'projects.removed') {

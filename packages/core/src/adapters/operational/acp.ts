@@ -265,6 +265,7 @@ export async function runAcp(
     )
       throw new Error('ACP effective profile differs from the verified target.');
     await request.beforeSend(readAcpProfile(session));
+    request.onSession?.(sessionId);
     signal.throwIfAborted();
     prompted = true;
     const raw = await peer

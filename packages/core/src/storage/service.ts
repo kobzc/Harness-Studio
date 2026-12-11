@@ -5,6 +5,7 @@ import { StoragePressure, type StoragePressureSignal } from './pressure.js';
 import { type ArtifactRow, DAY, type MutableStorageClass, StorageCatalog } from './protection.js';
 import { RetentionEngine } from './retention-engine.js';
 import { SqliteMaintenance } from './sqlite-maintenance.js';
+import { WorktreeRetention } from './worktree-retention.js';
 
 type Scope = Parameters<StorageCatalog['register']>[2];
 
@@ -13,6 +14,7 @@ export class StorageService {
   readonly retention: RetentionEngine;
   readonly maintenance: SqliteMaintenance;
   readonly pressure: StoragePressure;
+  readonly worktrees: WorktreeRetention;
   private runningAudit?: ReturnType<typeof auditStorage>;
   private activeWork = 0;
   private archiveCursor: string | null = null;
@@ -28,6 +30,7 @@ export class StorageService {
       this.pressure.failure(err),
     );
     this.maintenance = new SqliteMaintenance(this.catalog, undefined, () => this.activeWork > 0);
+    this.worktrees = new WorktreeRetention(this.catalog, () => this.activeWork > 0);
   }
 
   beginWork() {
@@ -67,6 +70,7 @@ export class StorageService {
 
   async recover() {
     await this.retention.recover();
+    await this.worktrees.recover();
     const { db } = this.catalog.handle;
     db.prepare(
       "UPDATE retention_operations SET state='needs_attention',detail='sqlite_interrupted' WHERE state='pending' AND kind='sqlite_maintenance'",
