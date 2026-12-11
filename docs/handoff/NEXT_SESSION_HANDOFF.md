@@ -2,6 +2,12 @@
 
 **Atualizado:** 2026-12-11, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Preparação da homologação real
+
+X1 passou no Codex App Server `0.173.0` com o par estável e plano Team. A sessão efêmera confirmou `gpt-6-luna` com esforço `low`, tier padrão, sandbox somente leitura e rede desligada. X2 está preparado em pasta temporária com revalidação na mesma conexão e exige autorização do PO para um turno. A versão, o modelo e o esforço ficam bloqueados no produto até o aceite independente.
+
+C1 passou no Claude Code `2.1.334` com `orgId` estável no plano Pro. `claude-sonnet-5-5` em `plan` é candidato a C2. O ensaio depende de atestado, cota vigente e autorização. Para o Antigravity, A1 histórico de `1.5.23` virou fixture. CLI e ACP `1.5.29` confirmaram cota e negociaram `gemini-4-hydrogen`/`low`/`plan`. O painel atual exibiu créditos desativados, sem saldo numérico. O envio aguarda prova financeira vigente, confirmação de conta e A2/A3. [Evidências e procedimento](../qa/Homologacao-Operacional-2026-12-11.md)
+
 ## Integração operacional e continuidade durável
 
 A migração 014 mantém o vínculo de identidade, consentimentos de um único turno futuro, referência de sessão nativa, planos estruturados e journal de worktrees. A fila prova novamente a cobertura e consome a autorização no início do envio. A confirmação de conta do piloto Antigravity é separada no desktop. As cápsulas levam o plano, evidências da linhagem e referências MCP para conteúdo que excede o orçamento. Agent Dock expõe as proteções de retenção. Prompt Lab reutiliza a preparação de turno e a confirmação do Dispatcher.

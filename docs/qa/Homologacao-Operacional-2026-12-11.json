@@ -1,0 +1,56 @@
+{
+  "date": "2026-12-11",
+  "modelTurnsSent": 0,
+  "codex": {
+    "version": "0.173.0",
+    "X1": {
+      "capturedAt": "2026-12-11T16:08:40.637Z",
+      "connections": 2,
+      "userIdObserved": true,
+      "pairObserved": true,
+      "stable": true,
+      "plan": "codex:team"
+    },
+    "preflight": {
+      "capturedAt": "2026-12-11T16:11:56.847Z",
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "tier": "default",
+      "sandbox": "readOnly",
+      "networkAccess": false,
+      "catalogCoverage": "included",
+      "quotaFloor": 10,
+      "remainingPct": { "5h": 36, "7d": 90 }
+    }
+  },
+  "claude": {
+    "version": "2.1.334",
+    "C1": {
+      "capturedAt": "2026-12-11T16:15:01.243Z",
+      "authMethod": "claude.ai",
+      "plan": "claude:pro",
+      "stableIdentityFields": ["orgId"]
+    },
+    "preflight": {
+      "capturedAt": "2026-12-11T16:15:10.584Z",
+      "localCommand": "usage",
+      "numTurns": 0,
+      "durationApiMs": 0,
+      "remainingPct": { "5h": 76, "7d": 8 }
+    }
+  },
+  "antigravity": {
+    "A1Historical": { "version": "1.5.23", "recording": "M0 P1", "numTurns": 0, "totalTokens": 0, "remainingCredits": 0 },
+    "creditsPanel": { "version": "1.5.29", "creditsDisplayedAsEnabled": false, "remainingCredits": null },
+    "preflight": {
+      "capturedAt": "2026-12-11T16:06:52.195Z",
+      "cliVersion": "1.5.29",
+      "acpVersion": "1.5.29",
+      "observedTier": "g1-pro-tier",
+      "usageRead": { "numTurns": 0, "totalTokens": 0 },
+      "model": "gemini-4-hydrogen",
+      "effort": "low",
+      "mode": "plan"
+    }
+  }
+}
