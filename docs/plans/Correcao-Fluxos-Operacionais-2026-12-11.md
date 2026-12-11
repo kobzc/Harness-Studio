@@ -2,6 +2,8 @@
 
 Escopo da auditoria de `dfc0b44` e da emenda à ADR-0024 aprovada pelo PO em 2026-12-11. As verificações deste lote usam gravações expurgadas da M0 e processos de teste. A homologação de provedores continua exigindo autorização específica.
 
+O [lote de continuidade durável](Integracao-Operacional-Continuidade-2026-12-11.md) atualiza os achados sobre consentimentos, retomada nativa, plano estruturado, cápsulas e retenção de worktrees. A matriz abaixo documenta o estado do lote `d96daf0`.
+
 | Achado | Correção implementada | Limite da evidência |
 | --- | --- | --- |
 | C1, A7, A8 | A cobertura combina sinais da CLI, catálogo de planos versionado e confirmação nativa do atestado quando exigido. O core reavalia alvo, política, identidade, modelo, cota e cobrança imediatamente antes do envio. A migração 013 guarda a prova da tentativa e atestados de 30 dias com escopo persistente. Mudança de identidade, versão, plano ou autenticação invalida o atestado aplicável. Divergência de execução bloqueia a combinação da versão do CLI. | Codex usa o par opaco de identificadores a partir da mesma conexão. Antigravity usa identidade declarada e fica bloqueado até A1–A3. Claude exige captura de identidade oficial e uma combinação de modelo e modo comprovada. |

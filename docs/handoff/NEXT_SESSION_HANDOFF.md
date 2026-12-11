@@ -2,11 +2,19 @@
 
 **Atualizado:** 2026-12-11, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Integração operacional e continuidade durável
+
+A migração 014 mantém o vínculo de identidade, consentimentos de um único turno futuro, referência de sessão nativa, planos estruturados e journal de worktrees. A fila prova novamente a cobertura e consome a autorização no início do envio. A confirmação de conta do piloto Antigravity é separada no desktop. As cápsulas levam o plano, evidências da linhagem e referências MCP para conteúdo que excede o orçamento. Agent Dock expõe as proteções de retenção. Prompt Lab reutiliza a preparação de turno e a confirmação do Dispatcher.
+
+O próximo passo é executar somente as capturas X1, C1 e A1 nas contas já autenticadas e guardar os resultados expurgados. A liberação no aplicativo exige aceite independente por provedor. Os ensaios X2, C2, C3, A2 e A3 exigem autorização específica. Escrita, continuidade por regra e modo semiautônomo têm critérios próprios de ativação. [Procedimentos, evidências e condições de aceite](../plans/Integracao-Operacional-Continuidade-2026-12-11.md)
+
+`fe359c5` passou em 1.053 testes JS/TS, 93 testes Rust e 46 verificações WebDriver com leituras de provedores desativadas. O candidato NSIS x64 tem SHA-256 `42441193fb1352c3c0fbcf562288c724486eac5b2801ee4090dba585b4448b7f`. O relatório WebDriver está em `%TEMP%\hs-release-webdriver-H9b6EW\report.json`. A instalação existente permanece intacta.
+
 ## Correções operacionais e emenda à ADR-0024
 
 Direto e Orquestrador preparam o envio pelo compositor com confirmação nativa por turno. O histórico persiste prosa expurgada e vínculos de conversa. O Agent Dock recebe detalhes do resultado, ferramentas, erro e Verify. O core usa watchdog de inatividade, identifica esgotamento confirmado e prepara o checkpoint e a transferência manual. Após queda, a evidência da árvore isolada fica disponível para reconciliação.
 
-A migração 013 salva a composição da prova contextual, a origem dos sinais e atestados de cobrança de 30 dias. Codex combina sinais da mesma conexão com catálogo versionado. Claude exige captura de identidade em `auth status` e par modelo/modo comprovado. Antigravity usa as consultas locais `/usage` e `/credits` e a descoberta ACP, com identidade declarada. A ativação prevista é somente leitura manual. Escrita e automação continuam sujeitas às aprovações próprias.
+A migração 013 salva a composição da prova contextual, a origem dos sinais e atestados de cobrança de 30 dias. Codex combina sinais da mesma conexão com catálogo versionado. Claude exige captura de identidade em `auth status` e par modelo/modo comprovado. Antigravity usa as consultas locais `/usage` e `/credits` e a descoberta ACP, com identidade declarada.
 
 O lote operacional está em `d96daf0`. O próximo marco é a homologação independente, começando pela estabilidade do par de identificadores do Codex e por um turno de leitura autorizado. Claude e Antigravity têm as condições específicas registradas na emenda. [Matriz de correções e condições de aceite](../plans/Correcao-Fluxos-Operacionais-2026-12-11.md)
 
