@@ -215,10 +215,12 @@ export function ChatCentral() {
           <div className="flex flex-wrap items-center gap-2.5">
             <MessageSquare className="h-5 w-5 text-accent" aria-hidden="true" />
             <h1 className="text-xl font-semibold tracking-tight text-fg">{t('chat.title')}</h1>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-ok/40 bg-ok-soft px-2.5 py-0.5 text-xs font-medium text-fg">
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t('chat.layerBadge')}</span>
-            </span>
+            {mode === 'zero' && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-ok/40 bg-ok-soft px-2.5 py-0.5 text-xs font-medium text-fg">
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t('chat.layerBadge')}</span>
+              </span>
+            )}
           </div>
           <p className="text-sm text-muted">{t('view.dispatcher.description')}</p>
         </div>

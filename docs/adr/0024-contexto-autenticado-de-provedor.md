@@ -1,9 +1,19 @@
 # ADR-0024 — Contexto autenticado do provedor e autorização de despacho
 
-- **Status** Proposta para aprovação e implementação antes do despacho real
+- **Status** Emenda de composição aprovada pelo PO em 2026-12-11. A ativação real continua sujeita ao aceite por provedor.
 - **Data** 2026-12-08
 - **Origem** B-01 a B-05 da [auditoria da Fase R](../qa/independent-audit-2026-12-08.md)
 - **Complementa** [ADR-0019](0019-modos-do-dispatcher-e-orquestrador-governado.md) e o [plano de conta](../plans/ProviderAccountContext-plano.md)
+
+## Emenda de 2026-12-11
+
+O core compõe cobertura de um alvo explícito a partir de uma observação atual da CLI oficial, do catálogo de planos versionado da ADR-0006 e de um atestado nativo do usuário quando exigido. Cada fato guarda fonte, horário e vínculo com o contexto. Sinal negativo, ausente ou vencido bloqueia o despacho. Cotas que autorizam lançamento valem por até cinco minutos. O diálogo informa plano, alvo, origem observada ou declarada e vencimento do atestado, quando aplicável.
+
+O Codex usa o par `userId` e `accountId` obtido na mesma conexão como referência opaca. A composição requer uso ordinário permitido, ausência de créditos e de bloqueio de gasto, e modelo e esforço explícitos. A resposta de preparação deve confirmar modelo, tier padrão, perfil somente leitura e rede desligada. Um redirecionamento observado durante o turno interrompe a execução.
+
+Claude exige identidade estável observável em `auth status`, uso por assinatura no resultado local de `/usage` e atestado contextual. O perfil `plan` exige homologação do modelo e conferência dos sinais observados durante o turno. Antigravity exige plano observado no ACP, configuração explícita em `plan`, cota Gemini legível, saldo zero e atestado contextual. Admite referência de conta declarada para uso pessoal. A troca externa por outra conta do mesmo plano fica fora da capacidade de observação do aplicativo.
+
+A primeira ativação é somente leitura manual, com consentimento individual por turno e cobrança adicional desativada. Escrita e automação exigem suas próprias provas e aprovações. O consentimento futuro para um único turno de fila continua no contrato, sujeito à revalidação e à liberação específica. A composição deste escopo dispensa a exportação assinada do provedor. [Implementação e condições de homologação](../plans/Correcao-Fluxos-Operacionais-2026-12-11.md)
 
 ## Identidade e evidência
 
@@ -15,11 +25,11 @@ O plano observado fica associado ao contexto e conserva o valor bruto, a classif
 
 O snapshot completo de cotas vem de quota.list. quota.updated emite deltas com kind igual a delta. quota.refresh também retorna somente as janelas atualizadas. O cliente atualiza por provedor, bucket e janela. Uma nova versão do protocolo deve tornar a identidade do contexto parte dessa chave e explicitar a remoção das entradas do contexto anterior.
 
-A troca de conta, workspace do provedor ou modo de autenticação encerra a geração corrente. Perda de descoberta ou evidência vencida bloqueia a autorização. Uma leitura sem plano conhecido registra unknown. Uma janela numérica observada continua visível quando diverge do catálogo. Quotas, lastValid, atestados e decisões de cobertura precisam da mesma geração para entrar em vigor. A migração deve preservar o histórico anterior com contexto desconhecido e inelegível para despacho.
+A troca de conta, workspace do provedor ou modo de autenticação encerra a geração corrente. Perda de descoberta ou evidência vencida bloqueia a autorização. Uma leitura sem plano conhecido registra unknown. Uma janela numérica observada continua visível quando diverge do catálogo. Quotas, lastValid e decisões de cobertura precisam da mesma geração para entrar em vigor. Atestados nativos valem 30 dias para o mesmo projeto, provedor, identidade, plano, modo de autenticação e versão homologada. O histórico anterior permanece inelegível para despacho.
 
 ## Autorização antes de iniciar o processo
 
-Imediatamente antes do despacho, o core deve revalidar o projeto e o workspace selecionados, o contexto autenticado ativo e sua geração. A política exige capacidade observada para a ação, o modelo efetivo, o esforço e o tier. A cobertura precisa estar incluída e vigente para essa combinação e os atestados devem corresponder à mesma conta, workspace, geração e escopo. A autorização deve falhar se o alvo efetivo envolver uma escolha implícita que o adaptador não consegue confirmar. Substituições e subagentes passam pelo mesmo controle antes de qualquer execução. O preview compartilha essa decisão sem disparar uma ação.
+Imediatamente antes do despacho, o core deve revalidar o projeto e o workspace selecionados, o contexto autenticado ativo e sua geração. A política exige capacidade observada para a ação, o modelo, o esforço e o tier, com conferência efetiva na medida em que a CLI a expõe. A cobertura precisa estar incluída e vigente para essa combinação e os atestados devem corresponder ao contexto definido pela emenda. A autorização deve falhar se o alvo efetivo envolver uma escolha implícita que o adaptador não consegue confirmar. Substituições e subagentes passam pelo mesmo controle antes de qualquer execução. O preview compartilha essa decisão sem disparar uma ação.
 
 O backend da Fase R mantém cobrança adicional desativada. settings.set rejeita true e settings.get retorna o valor aplicado pelo core. Um opt-in futuro exige outro contrato com consentimento específico e registro de auditoria.
 
@@ -45,12 +55,10 @@ O protótipo original ainda não tinha RPC de execução. A evolução operacion
 
 O contrato gerado do Codex contém `userId` e um nome de exibição em `account/read`. `account/rateLimits/read` oferece `accountId` opcional e `ordinaryUsageAllowed`. As gravações locais de cota confirmam a presença dos dois campos de rate limits, sem estabelecer correspondência com usuário, workspace, modelo, esforço e tier efetivos. O tipo gerado `AccountSession` referencia `selectedWorkspaceAccountId`, mas a união de métodos `ClientRequest` instalada não registra uma operação de descoberta dessa sessão. As gravações dos outros provedores demonstram telemetria de cota, com proveniência insuficiente para identidade e cobertura.
 
-Manter o contexto de produção desconhecido até um adaptador demonstrar essas correspondências. Uma recusa de uso ordinário vinculada à conta pode ser usada como veto. Um sinal positivo isolado não comprova inclusão de um alvo. As fixtures de cota do Radar alimentam telemetria de teste e não publicam evidências de autorização.
+Os produtores seguem os controles por provedor da emenda. Uma recusa nativa tem precedência. A inclusão depende do conjunto integral de evidências. As fixtures de cota do Radar alimentam a telemetria de teste.
 
 ### Perfis pessoais, atestação e ações isoladas
 
-Uma conta pessoal pode usar uma referência opaca derivada da identidade nativa quando a fonte confirma explicitamente esse escopo. Nome, ausência de workspace e categoria da assinatura não são prova de conta pessoal. A migração 008 guarda atestados com projeto, provedor, conta, workspace e geração. A interface antiga continua exibindo atestados legados e só um vínculo contextual atual contribui para a admissão. Atestado de excedente desativado complementa a prova de cobertura específica.
+A migração 013 salva os atestados confirmados na interface nativa e invalida os anteriores quando muda o contexto. O atestado supre a informação sobre cobrança adicional que a CLI deixa de fornecer antes do turno. Cota, capacidade e identidade continuam sujeitas aos seus controles próprios.
 
 Leitura e escrita isolada têm ações de autorização distintas. A confirmação do turno de escrita não amplia o sandbox. A fila pode receber consentimento nativo para um único turno futuro somente leitura com alvo, escopo, contexto e prazo exatos. O core revalida tudo no lançamento e preserva o checkpoint diante de uma recusa. [Continuação funcional BYO-CLI](../plans/Conclusao-Funcional-BYO-CLI-2026-12-10.md)
-
-O [contrato de reconciliação da M0](../plans/Fechamento-Backlog-BYO-CLI-2026-12-10.md#admissão-contextual-compatível-com-a-m0) identifica a evidência ainda exigida por fonte. A entrega preserva o produtor nativo de `ContextEvidence`. Uma eventual exportação autenticada da assinatura precisa provar o mesmo vínculo e vigência antes de alimentar esse contrato.

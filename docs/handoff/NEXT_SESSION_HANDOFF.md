@@ -2,6 +2,16 @@
 
 **Atualizado:** 2026-12-11, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Correções operacionais e emenda à ADR-0024
+
+Direto e Orquestrador preparam o envio pelo compositor com confirmação nativa por turno. O histórico persiste prosa expurgada e vínculos de conversa. O Agent Dock recebe detalhes do resultado, ferramentas, erro e Verify. O core usa watchdog de inatividade, identifica esgotamento confirmado e prepara o checkpoint e a transferência manual. Após queda, a evidência da árvore isolada fica disponível para reconciliação.
+
+A migração 013 salva a composição da prova contextual, a origem dos sinais e atestados de cobrança de 30 dias. Codex combina sinais da mesma conexão com catálogo versionado. Claude exige captura de identidade em `auth status` e par modelo/modo comprovado. Antigravity usa as consultas locais `/usage` e `/credits` e a descoberta ACP, com identidade declarada. A ativação prevista é somente leitura manual. Escrita e automação continuam sujeitas às aprovações próprias.
+
+O lote operacional está em `d96daf0`. O próximo marco é a homologação independente, começando pela estabilidade do par de identificadores do Codex e por um turno de leitura autorizado. Claude e Antigravity têm as condições específicas registradas na emenda. [Matriz de correções e condições de aceite](../plans/Correcao-Fluxos-Operacionais-2026-12-11.md)
+
+Passaram 1.052 testes JS/TS, 93 Rust e 44 verificações WebDriver no payload do candidato com leituras de provedores desativadas. O SHA-256 do NSIS x64 é `bdb7dde1fb606bdae98dbacfb8fe3b1dede1a44bfea9dca996c6e7c2dcbaf3d0`.
+
 ## Incrementos A4–A8 e F1–F3 do Neon
 
 A migração 012 adiciona o inventário de artefatos, as referências de proteção e o journal. Em Configurações, Armazenamento e memória separa inventário físico, RAM, contexto e cache. A prévia mostra proteções e permite arquivar, restaurar ou limpar classes reconstruíveis com confirmação nativa. Expiração exige adesão e duas confirmações. O core recupera operações interrompidas no startup, segmenta NDJSON e bloqueia gravações pesadas sob pressão de disco. A manutenção completa do SQLite exige espaço livre e ausência de sessões ativas. Zero-Cota consulta o inventário local com fonte e data.
