@@ -1,6 +1,14 @@
 # NEXT SESSION HANDOFF — Harness Studio
 
-**Atualizado:** 2026-12-10, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
+**Atualizado:** 2026-12-11, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
+
+## Incrementos A4–A8 e F1–F3 do Neon
+
+A migração 012 adiciona o inventário de artefatos, as referências de proteção e o journal. Em Configurações, Armazenamento e memória separa inventário físico, RAM, contexto e cache. A prévia mostra proteções e permite arquivar, restaurar ou limpar classes reconstruíveis com confirmação nativa. Expiração exige adesão e duas confirmações. O core recupera operações interrompidas no startup, segmenta NDJSON e bloqueia gravações pesadas sob pressão de disco. A manutenção completa do SQLite exige espaço livre e ausência de sessões ativas. Zero-Cota consulta o inventário local com fonte e data.
+
+O registro de provedores alimenta cotas, Insights e prévias de roteamento. A barra mantém os três círculos e expõe `+N` para cadastros adicionais validados. A suíte e o mini-Gate ficam disponíveis para novos adaptadores. Openbot, Grok e Cursor permanecem em pesquisa. A autorização de provedores segue em frente independente.
+
+O código está em `965112b`. Passaram 1.047 testes JS/TS, 93 Rust e 43 verificações WebDriver com o conteúdo extraído do NSIS. O candidato x64 tem SHA-256 `ab08a3927c5302aeb09626a737db0a2ae5a7db3f4fa72c24bb5fec853a197e07`. A instalação existente foi preservada. Ainda faltam a revisão independente do Neon e a matriz de instalação, atualização e desinstalação em Windows descartável. [Rastreabilidade, reprodução e evidências do lote](../plans/Conclusao-Planejamento-Neon-2026-12-11.md)
 
 ## Conclusão do backlog de implementação
 
