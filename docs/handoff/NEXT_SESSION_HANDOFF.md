@@ -2,6 +2,14 @@
 
 **Atualizado:** 2026-12-10, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Conclusão do backlog de implementação
+
+O Orquestrador usa o coordenador exato da política com qualquer um dos três harnesses. ACP recebe o bridge MCP por stdio com escopo de turno e negocia o perfil de escrita isolada. A permissão de edição ou exclusão exige confirmação nativa e evidência vinculada à revisão autenticada do lançamento. A migração 011 registra turnos atribuídos pelo usuário, seu estado Git e as provas de Verify. O Agent Dock recupera arquivos selecionados após rewind com outra worktree e checkpoint novos. O inventário mostra alertas e prévia do arquivamento reversível.
+
+O teste real de provedor e a matriz de instalação continuam pendentes. O candidato é extraído para QA sem substituir a instalação atual. Nenhum turno real, login ou alteração financeira foi realizado. [Rastreabilidade e roteiro do candidato](../plans/Conclusao-Backlog-Implementacao-2026-12-10.md)
+
+O código está em `6407061`. Passaram 1.029 testes JS/TS, 93 Rust e 41 verificações do aplicativo empacotado. O turno interativo de fixture `01M9HACJQKA8RB3J5CVCFXHEDA` manteve a prova Verify `01M9HACMMXR90P15G4KJAYK5AR` no relatório após reiniciar. O NSIS x64 do kit tem SHA-256 `842de3956735e9f32bc35d6c8f0a53736312bcc905bc0900791deafa638b7f2d`.
+
 ## Encerramento da implementação funcional
 
 A migração 010 preserva o histórico anterior e acrescenta o registro de rewind, falhas recorrentes e sessões interativas. Orquestrador aceita propostas de escrita isolada com confirmação individual e entrega ferramentas MCP de revisão e de resumo N0 do diff. Claude tem caminho de aprovação de edição pelo desktop dentro do perfil isolado. Após três falhas de mesma assinatura, o Agent Dock oferece rewind assistido a uma base limpa com checkpoint novo. A worktree anterior permanece disponível para recuperação.
