@@ -169,10 +169,23 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "desktop.geminiStatus" => (Access::GeminiStatus, &[]),
         "desktop.captureShortcut" => (Access::CaptureShortcut, &[]),
         "workspace.draft" => (Access::Workspace, &["projectId", "taskId"]),
+        "sessions.manualTurns" => (Access::Read, &["projectId", "sessionId"]),
+        "sessions.recordTurn" => (
+            Access::Workspace,
+            &["projectId", "sessionId", "taskId", "summary"],
+        ),
         "workspace.adoptRun" => (Access::Workspace, &["projectId", "runId"]),
         "workspace.review" => (Access::Read, &["projectId", "draftId"]),
         "workspace.rewindPlan" | "workspace.rewinds" => (Access::Read, &["projectId", "runId"]),
         "workspace.rewind" => (Access::ConfirmRewind, &["projectId", "runId", "digest"]),
+        "workspace.recoveryPlan" => (
+            Access::Read,
+            &["projectId", "runId", "checkpointId", "paths"],
+        ),
+        "workspace.recoverFiles" => (
+            Access::ConfirmRewind,
+            &["projectId", "runId", "checkpointId", "paths", "digest"],
+        ),
         "workspace.publish" => (
             Access::ConfirmWorkspace {
                 project_id: params
@@ -277,7 +290,7 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
                 .ok_or_else(invalid_params)?;
             (
                 Access::ConfirmVerify { project_id },
-                &["projectId", "taskId", "operationalRunId"],
+                &["projectId", "taskId", "operationalRunId", "manualTurnId"],
             )
         }
         _ => return Err(denied()),

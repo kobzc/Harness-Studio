@@ -8,9 +8,11 @@ import { WarmthChip } from './WarmthChip';
 export function SessionsList({
   sessions,
   onOpen,
+  onManual,
 }: {
   sessions: readonly SessionSummary[];
   onOpen?: (runId: string) => void;
+  onManual?: (sessionId: string) => void;
 }) {
   const { t } = useT();
   return (
@@ -72,6 +74,15 @@ export function SessionsList({
                         }}
                       >
                         {t('runs.history')}
+                      </button>
+                    )}
+                    {session.role === 'interactive' && onManual && (
+                      <button
+                        type="button"
+                        className="rounded px-2 py-1 text-accent hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+                        onClick={() => onManual(session.id)}
+                      >
+                        {t('sessions.manualTurns')}
                       </button>
                     )}
                   </div>

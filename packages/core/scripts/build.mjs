@@ -9,6 +9,7 @@ await build({
   entryPoints: {
     main: entryPoint,
     'status-line': resolve(pkgRoot, 'src/sessions/status-line-entry.ts'),
+    'mcp-stdio': resolve(pkgRoot, 'src/bridge/stdio-entry.ts'),
   },
   outdir: resolve(pkgRoot, 'dist'),
   outExtension: { '.js': '.mjs' },

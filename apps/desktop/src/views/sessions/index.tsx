@@ -7,6 +7,7 @@ import { ContextResources } from '../runs/ContextResources';
 import { OperationalDetails } from '../runs/OperationalRuns';
 import { openRunInDock } from '../runs/queries';
 import { RunDetails, runButton } from '../runs/RunDetails';
+import { ManualTurns } from './ManualTurns';
 import { SessionsList } from './SessionsList';
 
 export function SessionsView() {
@@ -14,6 +15,7 @@ export function SessionsView() {
   const coreReady = useUiStore((s) => s.coreStatus.state === 'ready');
   const projectId = useUiStore((s) => s.activeProjectId);
   const [selection, setSelection] = useState<{ projectId: string; runId: string } | null>(null);
+  const [manual, setManual] = useState<{ projectId: string; sessionId: string } | null>(null);
   const sessions = useQuery({
     queryKey: ['sessions', 'list', projectId],
     enabled: coreReady && projectId !== null,
@@ -38,9 +40,21 @@ export function SessionsView() {
         <SessionsList
           sessions={sessions.data}
           onOpen={(runId) => {
-            if (projectId) setSelection({ projectId, runId });
+            if (projectId) {
+              setManual(null);
+              setSelection({ projectId, runId });
+            }
+          }}
+          onManual={(sessionId) => {
+            if (projectId) {
+              setSelection(null);
+              setManual({ projectId, sessionId });
+            }
           }}
         />
+        {manual && projectId === manual.projectId && (
+          <ManualTurns key={manual.sessionId} projectId={projectId} sessionId={manual.sessionId} />
+        )}
         {projectId && selected?.runId && (
           <div className="border-t border-line">
             <div className="p-3 pb-0">

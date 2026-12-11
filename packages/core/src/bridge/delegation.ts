@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   type DelegationRequest,
   DelegationRequestSchema,
@@ -33,6 +34,15 @@ const reviewInput = z.strictObject({
   summary: z.string().trim().min(1).max(2000),
 });
 const scriptInput = z.strictObject({ id: z.literal('git.diff-summary') });
+const artifactInput = z.strictObject({
+  taskId: z.string().min(1).max(80),
+  checkpointId: z.string().min(1).max(80),
+  artifactId: z.string().regex(/^[a-f0-9]{64}$/),
+  byteRange: z.strictObject({
+    start: z.int().min(0).max(24_000),
+    length: z.int().min(1).max(4096),
+  }),
+});
 
 export class DelegationQueue {
   private readonly automatic = new Map<string, number>();
@@ -121,7 +131,57 @@ export class DelegationQueue {
       if (!isCurrent() || this.store.get(parent.projectId, parent.id)?.status !== 'running')
         throw new Error('Coordinator unavailable.');
     };
+    const checkpoint = (checkpointId: string) => {
+      const capsule = this.store
+        .list(parent.projectId, parent.taskId)
+        .find((item) => item.checkpointId === checkpointId)?.capsule;
+      if (!capsule) throw new Error('Checkpoint unavailable.');
+      return capsule;
+    };
+    const artifact = (checkpointId: string, result: string | null) => {
+      const bytes = Buffer.from(result ? redact(result) : '', 'utf8');
+      const artifactId = createHash('sha256')
+        .update(JSON.stringify([parent.projectId, parent.taskId, checkpointId]))
+        .update(bytes)
+        .digest('hex');
+      return { artifactId, bytes };
+    };
     return [
+      {
+        name: 'hs_task_context',
+        description: 'Read the active task and essential context scoped to this turn.',
+        inputSchema: z.toJSONSchema(noArgs),
+        call: (raw) => {
+          admit();
+          noArgs.parse(raw);
+          const task = this.store.repos.tasks.getById(parent.taskId);
+          if (task?.projectId !== parent.projectId) throw new Error('Task unavailable.');
+          const context = this.store.repos.projectContext
+            .essential(parent.projectId, task.id, parent.sessionId)
+            .slice(0, 8)
+            .map((entry) => ({ ...entry, body: redact(entry.body).slice(0, 500) }));
+          return { taskId: task.id, title: redact(task.title), specRef: task.specRef, context };
+        },
+      },
+      {
+        name: 'hs_artifact_fetch',
+        description:
+          'Read a bounded byte range of the sanitized result referenced by hs_handoff_read.',
+        inputSchema: z.toJSONSchema(artifactInput),
+        call: (raw) => {
+          admit();
+          const input = artifactInput.parse(raw);
+          if (input.taskId !== parent.taskId) throw new Error('Artifact unavailable.');
+          const scope = artifact(input.checkpointId, checkpoint(input.checkpointId).result);
+          const end = input.byteRange.start + input.byteRange.length;
+          if (scope.artifactId !== input.artifactId || end > scope.bytes.length)
+            throw new Error('Artifact range unavailable.');
+          return {
+            encoding: 'base64',
+            data: scope.bytes.subarray(input.byteRange.start, end).toString('base64'),
+          };
+        },
+      },
       {
         name: 'hs_peers_status',
         description: 'Read quota and recent cache observations in the active project.',
@@ -170,15 +230,18 @@ export class DelegationQueue {
         call: (raw) => {
           admit();
           const { checkpointId } = z.strictObject({ checkpointId: z.string().max(80) }).parse(raw);
-          const run = this.store
-            .list(parent.projectId, parent.taskId)
-            .find((item) => item.checkpointId === checkpointId);
-          if (!run?.capsule) throw new Error('Checkpoint unavailable.');
-          const {
-            checkpointId: id,
-            capsule: { objective, specRef, headSha, treeStateHash, eventId, result },
-          } = run;
-          const reference = { id, objective, specRef, headSha, treeStateHash, eventId };
+          const { objective, specRef, headSha, treeStateHash, eventId, result } =
+            checkpoint(checkpointId);
+          const { artifactId, bytes } = artifact(checkpointId, result);
+          const reference = {
+            id: checkpointId,
+            objective: redact(objective),
+            specRef,
+            headSha,
+            treeStateHash,
+            eventId,
+            ...(bytes.length ? { artifact: { artifactId, bytes: bytes.length } } : {}),
+          };
           return {
             ...reference,
             result:

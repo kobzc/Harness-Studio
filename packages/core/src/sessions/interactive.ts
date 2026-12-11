@@ -82,7 +82,7 @@ export class InteractiveSessions {
         worktree: root,
       });
       this.repos.productRecords.handle.db
-        .prepare('INSERT INTO interactive_sessions VALUES (?,?,NULL)')
+        .prepare('INSERT INTO interactive_sessions (session_id,statusline) VALUES (?,?)')
         .run(session.id, Number(collector));
       this.repos.sessions.transition(
         project.id,
@@ -131,13 +131,16 @@ export class InteractiveSessions {
 
   started(id: string, projectId: string) {
     const lease = this.alive.get(id);
-    if (
-      !lease ||
-      lease.projectId !== projectId ||
-      lease.state !== 'starting' ||
-      !this.repos.sessions.transition(projectId, id, lease, 'running')
-    )
+    if (!lease || lease.projectId !== projectId || lease.state !== 'starting')
       throw new Error('Interactive session unavailable.');
+    const handle = this.repos.productRecords.handle;
+    handle.transaction(() => {
+      if (!this.repos.sessions.transition(projectId, id, lease, 'running'))
+        throw new Error('Interactive session unavailable.');
+      handle.db
+        .prepare('UPDATE interactive_sessions SET started_at=? WHERE session_id=?')
+        .run(new Date().toISOString(), id);
+    });
     this.alive.set(id, { ...lease, state: 'running', revision: lease.revision + 1 });
     return {};
   }

@@ -59,7 +59,9 @@ pub async fn core_call(
         }
         Access::ConfirmProviderLogin => confirm_provider_login(&state, &window, &params).await,
         Access::ConfirmTool => confirm_tool(&state, &window, params).await,
-        Access::ConfirmRewind => confirm_rewind(&state, &window, params).await,
+        Access::ConfirmRewind => {
+            confirm_rewind(&state, &window, params, method == "workspace.recoverFiles").await
+        }
         Access::OpenGemini => {
             window
                 .opener()
@@ -89,30 +91,42 @@ async fn confirm_rewind(
     state: &AppState,
     window: &WebviewWindow,
     mut params: Value,
+    recovery: bool,
 ) -> Result<Value, CoreCallError> {
     let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
     let revision = *state.selection.revision.lock().await;
-    let preview = call_core(
-        state,
-        "workspace.rewindPlan",
-        json!({"projectId":params["projectId"],"runId":params["runId"]}),
-    )
-    .await?;
+    let mut scope = json!({"projectId":params["projectId"],"runId":params["runId"]});
+    let (preview_method, apply_method) = if recovery {
+        scope["checkpointId"] = params["checkpointId"].clone();
+        scope["paths"] = params["paths"].clone();
+        ("workspace.recoveryPlan", "workspace.recoverFiles")
+    } else {
+        ("workspace.rewindPlan", "workspace.rewind")
+    };
+    let preview = call_core(state, preview_method, scope).await?;
     if !preview["digest"].is_string() || preview["digest"] != params["digest"] {
         return Err(denied());
     }
-    let paths = preview["paths"].as_array().ok_or_else(denied)?;
+    let paths = preview[if recovery { "selection" } else { "paths" }]
+        .as_array()
+        .ok_or_else(denied)?;
+    if recovery && paths.is_empty() {
+        return Err(denied());
+    }
     let list = paths
         .iter()
-        .take(20)
+        .take(if recovery { 40 } else { 20 })
         .map(Value::to_string)
         .collect::<Vec<_>>()
         .join("\n");
     let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
-    let title = match locale.as_str() {
-        Some("en") => "Create a clean worktree from the approved base? The previous worktree remains available.",
-        Some("es") => "¿Crear un árbol limpio desde la base aprobada? El árbol anterior seguirá disponible.",
-        _ => "Criar uma worktree limpa a partir da base aprovada? A worktree anterior ficará disponível.",
+    let title = match (recovery, locale.as_str()) {
+        (true, Some("en")) => "Recover the selected files into a new isolated worktree?",
+        (true, Some("es")) => "¿Recuperar los archivos seleccionados en un árbol de trabajo aislado nuevo?",
+        (true, _) => "Recuperar os arquivos selecionados em uma nova worktree isolada?",
+        (false, Some("en")) => "Create a clean worktree from the approved base? The previous worktree remains available.",
+        (false, Some("es")) => "¿Crear un árbol limpio desde la base aprobada? El árbol anterior seguirá disponible.",
+        (false, _) => "Criar uma worktree limpa a partir da base aprovada? A worktree anterior ficará disponível.",
     };
     let (send, receive) = oneshot::channel();
     window
@@ -135,10 +149,7 @@ async fn confirm_rewind(
     }
     let selection = state.selection.current(revision).await.ok_or_else(denied)?;
     params["nativeApproved"] = json!(true);
-    let reply = state
-        .pipe_client
-        .begin_call("workspace.rewind", params)
-        .await?;
+    let reply = state.pipe_client.begin_call(apply_method, params).await?;
     drop(selection);
     reply.wait().await.map_err(CoreCallError::from)
 }
@@ -573,6 +584,10 @@ async fn confirm_verify(
     let mut description = json!({"id":project_id});
     if let Some(run_id) = params.get("operationalRunId") {
         description["operationalRunId"] = run_id.clone();
+    }
+    if let Some(turn_id) = params.get("manualTurnId") {
+        description["manualTurnId"] = turn_id.clone();
+        description["taskId"] = params["taskId"].clone();
     }
     let preview = call_core(state, "verify.describe", description).await?;
     let digest = preview

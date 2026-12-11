@@ -79,6 +79,16 @@ export interface ResourceInventory {
   projectArchiveBytes: number;
   archiveAfterDays: number;
   providerCache: 'unknown';
+  retentionPreview: {
+    eligible: number;
+    originalBytes: number;
+    archivedBytes: number;
+    limited: boolean;
+  };
+  alerts: {
+    database: 'normal' | 'warning' | 'critical';
+    projectContext: 'normal' | 'warning' | 'critical';
+  };
 }
 export interface ContextPage {
   rows: ContextEntry[];

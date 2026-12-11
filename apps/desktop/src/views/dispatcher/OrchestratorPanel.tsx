@@ -70,8 +70,7 @@ export function OrchestratorPanel({
   const bridgeTarget =
     role === 'coordinator' &&
     target?.provider === coordinator?.provider &&
-    target?.model === coordinator?.model &&
-    coordinator?.provider === 'codex'
+    target?.model === coordinator?.model
       ? target
       : null;
   const delegatedRole = role === 'coordinator' ? 'implementation' : role;

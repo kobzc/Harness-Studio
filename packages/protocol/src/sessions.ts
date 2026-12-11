@@ -110,3 +110,23 @@ export const SessionSummarySchema: z.ZodType<SessionSummary> = z.object({
   endedAt: z.string().nullable(),
   warmth: SessionWarmthSchema,
 });
+
+export const ManualTurnSchema = z.strictObject({
+  projectId: z.string().min(1),
+  sessionId: z.ulid(),
+  taskId: z.string().min(1).max(80),
+  summary: z.string().trim().min(1).max(1200),
+});
+
+export interface ManualTurn {
+  id: string;
+  sessionId: string;
+  taskId: string;
+  provider: ProviderId;
+  summary: string;
+  headSha: string;
+  treeStateHash: string;
+  recordedAt: string;
+  verificationId: string | null;
+  verificationStatus: string | null;
+}

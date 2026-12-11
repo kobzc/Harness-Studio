@@ -324,6 +324,8 @@ function AssistedRewind({ run }: { run: OperationalAttempt }) {
   const { t } = useT();
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [recovery, setRecovery] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
   const key = [...runKey(run.projectId), 'rewinds', run.id];
   const source = { projectId: run.projectId, runId: run.id };
   const history = useQuery({
@@ -332,6 +334,24 @@ function AssistedRewind({ run }: { run: OperationalAttempt }) {
     queryFn: () => coreCall('workspace.rewinds', source),
   });
   const inspect = useMutation({ mutationFn: () => coreCall('workspace.rewindPlan', source) });
+  const candidates = useQuery({
+    queryKey: [...key, 'recovery', recovery],
+    enabled: open && recovery !== null,
+    queryFn: () =>
+      coreCall('workspace.recoveryPlan', { ...source, checkpointId: recovery ?? '', paths: [] }),
+  });
+  const restore = useMutation({
+    mutationFn: async ({ checkpointId, paths }: { checkpointId: string; paths: string[] }) => {
+      const request = { ...source, checkpointId, paths };
+      const plan = await coreCall('workspace.recoveryPlan', request);
+      return coreCall('workspace.recoverFiles', { ...request, digest: plan.digest });
+    },
+    onSuccess: () => {
+      setRecovery(null);
+      setPicked([]);
+      void client.invalidateQueries({ queryKey: runKey(run.projectId) });
+    },
+  });
   const apply = useMutation({
     mutationFn: (digest: string) => coreCall('workspace.rewind', { ...source, digest }),
     onSuccess: () => {
@@ -344,7 +364,7 @@ function AssistedRewind({ run }: { run: OperationalAttempt }) {
     !run.continuedByRunId &&
     ['failed', 'interrupted', 'reconciliation_required'].includes(run.status);
   if (!allowed && run.status !== 'done') return null;
-  const error = inspect.error ?? apply.error ?? history.error;
+  const error = inspect.error ?? apply.error ?? history.error ?? candidates.error ?? restore.error;
   return (
     <details
       onToggle={(event) => setOpen(event.currentTarget.open)}
@@ -387,10 +407,63 @@ function AssistedRewind({ run }: { run: OperationalAttempt }) {
             </div>
           )}
           {history.data?.map((item) => (
-            <p key={item.checkpointId} className="break-all text-muted">
-              {t('rewind.previous')} <code>{item.previousPath}</code>
-            </p>
+            <div key={item.checkpointId} className="space-y-1 break-all text-muted">
+              <p>
+                {t('rewind.previous')} <code>{item.previousPath}</code>
+              </p>
+              {allowed && (
+                <button
+                  type="button"
+                  className={runButton}
+                  disabled={restore.isPending}
+                  onClick={() => {
+                    setPicked([]);
+                    setRecovery(item.checkpointId);
+                  }}
+                >
+                  {t('rewind.chooseFiles')}
+                </button>
+              )}
+            </div>
           ))}
+          {candidates.data && (
+            <fieldset className="space-y-2">
+              <legend className="font-medium">{t('rewind.chooseFiles')}</legend>
+              <ul className="max-h-40 overflow-auto">
+                {candidates.data.paths.map((path) => (
+                  <li key={path}>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={picked.includes(path)}
+                        disabled={
+                          restore.isPending || (!picked.includes(path) && picked.length >= 40)
+                        }
+                        onChange={(event) =>
+                          setPicked(
+                            event.currentTarget.checked
+                              ? [...picked, path]
+                              : picked.filter((item) => item !== path),
+                          )
+                        }
+                      />
+                      <code className="break-all">{path}</code>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className={runButton}
+                disabled={!recovery || !picked.length || restore.isPending}
+                onClick={() => {
+                  if (recovery) restore.mutate({ checkpointId: recovery, paths: picked });
+                }}
+              >
+                {t('rewind.restoreFiles')}
+              </button>
+            </fieldset>
+          )}
           {error && (
             <p role="alert" className="text-crit">
               {coreErrorInfo(error).message}

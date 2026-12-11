@@ -240,6 +240,24 @@ export class ProjectContextRepo {
     const { path, db } = this.database;
     const asOf = new Date(this.now()).toISOString();
     const archiveAfterDays = this.retention(projectId);
+    const cutoff = this.now() - archiveAfterDays * day;
+    const candidates = db
+      .prepare(`SELECT * FROM project_context
+      WHERE project_id=? AND kind='note' AND body IS NOT NULL AND task_id IS NOT NULL AND created_at<=?
+      ORDER BY id LIMIT 101`)
+      .all(projectId, new Date(cutoff).toISOString()) as Row[];
+    const preview = {
+      eligible: 0,
+      originalBytes: 0,
+      archivedBytes: 0,
+      limited: candidates.length > 100,
+    };
+    for (const candidate of candidates.slice(0, 100)) {
+      if (candidate.body === null || !this.eligible(candidate, cutoff)) continue;
+      preview.eligible++;
+      preview.originalBytes += candidate.original_bytes;
+      preview.archivedBytes += gzipSync(candidate.body).length;
+    }
     const row = db
       .prepare(`SELECT
       COALESCE(SUM(CASE WHEN body IS NOT NULL THEN original_bytes ELSE 0 END),0) AS live,
@@ -255,15 +273,28 @@ export class ProjectContextRepo {
               throw err;
             });
     const [databaseBytes, walBytes] = await Promise.all([size(path), size(`${path}-wal`)]);
+    const projectContextBytes = Number(row?.live ?? 0);
+    const projectArchiveBytes = Number(row?.archived ?? 0);
+    const alert = (total: number, warning: number, critical: number) =>
+      total >= critical ? 'critical' : total >= warning ? 'warning' : 'normal';
     return {
       asOf,
       coreRssBytes: process.memoryUsage.rss(),
       databaseBytes,
       walBytes,
-      projectContextBytes: Number(row?.live ?? 0),
-      projectArchiveBytes: Number(row?.archived ?? 0),
+      projectContextBytes,
+      projectArchiveBytes,
       archiveAfterDays,
       providerCache: 'unknown',
+      retentionPreview: preview,
+      alerts: {
+        database: alert(databaseBytes + walBytes, 1_500_000_000, 3_000_000_000),
+        projectContext: alert(
+          projectContextBytes + projectArchiveBytes,
+          500_000_000,
+          1_000_000_000,
+        ),
+      },
     };
   }
 }

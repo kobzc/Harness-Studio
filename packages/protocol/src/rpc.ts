@@ -68,6 +68,9 @@ import type {
   OperationalRunSchema,
   ProviderConnection,
   ProviderProbeSchema,
+  RecoveryApplySchema,
+  RecoveryPlan,
+  RecoveryScopeSchema,
   RewindApplySchema,
   RewindPlan,
   RewindRecord,
@@ -86,7 +89,7 @@ import type {
   FixtureStartSchema,
   FixtureStopSchema,
 } from './runs.js';
-import type { SessionSummary } from './sessions.js';
+import type { ManualTurn, ManualTurnSchema, SessionSummary } from './sessions.js';
 import type { AppLocale } from './settings.js';
 
 export interface Project {
@@ -374,6 +377,8 @@ export interface RpcMethods {
   'workspace.adoptRun': { params: z.input<typeof OperationalRunSchema>; result: WriteDraft };
   'workspace.rewindPlan': { params: z.input<typeof OperationalRunSchema>; result: RewindPlan };
   'workspace.rewind': { params: z.input<typeof RewindApplySchema>; result: RewindRecord };
+  'workspace.recoveryPlan': { params: z.input<typeof RecoveryScopeSchema>; result: RecoveryPlan };
+  'workspace.recoverFiles': { params: z.input<typeof RecoveryApplySchema>; result: RewindRecord };
   'workspace.rewinds': {
     params: z.input<typeof OperationalRunSchema>;
     result: Array<{ previousPath: string; checkpointId: string; createdAt: string }>;
@@ -467,7 +472,7 @@ export interface RpcMethods {
     result: ScriptRunResult;
   };
   'verify.describe': {
-    params: { id: string; operationalRunId?: string };
+    params: { id: string; operationalRunId?: string; manualTurnId?: string; taskId?: string };
     result: { digest: string; commands: Array<{ run: string[]; cwd: string; envKeys: string[] }> };
   };
   'verify.latest': { params: { projectId: string; taskId: string }; result: VerifyResult | null };
@@ -479,6 +484,7 @@ export interface RpcMethods {
       requireActiveProject?: true;
       expectedConfigDigest?: string;
       operationalRunId?: string;
+      manualTurnId?: string;
     };
     result: VerifyResult;
   };
@@ -538,6 +544,11 @@ export interface RpcMethods {
   'perf.snapshot': { params: Record<string, never>; result: PerfSnapshot };
   /** Real sessions arrive in v0.2 (ADR-0018); until then both answer an empty list. */
   'sessions.list': { params: { projectId?: string }; result: SessionSummary[] };
+  'sessions.manualTurns': {
+    params: { projectId: string; sessionId: string };
+    result: ManualTurn[];
+  };
+  'sessions.recordTurn': { params: z.input<typeof ManualTurnSchema>; result: ManualTurn };
   'sessions.resumeCandidates': {
     params: { provider: ProviderId };
     result: SessionSummary[];

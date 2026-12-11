@@ -18,6 +18,10 @@ execFileSync(process.execPath, [coreBuildScript], {
 mkdirSync(dirname(coreBundleDest), { recursive: true });
 copyFileSync(coreBundleSrc, coreBundleDest);
 copyFileSync(
+  resolve(repoRoot, 'packages/core/dist/mcp-stdio.mjs'),
+  resolve(dirname(coreBundleDest), 'mcp-stdio.mjs'),
+);
+copyFileSync(
   resolve(repoRoot, 'packages/core/dist/status-line.mjs'),
   resolve(dirname(coreBundleDest), 'status-line.mjs'),
 );

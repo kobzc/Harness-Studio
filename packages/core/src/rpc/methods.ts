@@ -22,6 +22,7 @@ import {
   type GeminiDockSettings,
   GeminiDockSettingsSchema,
   GeminiDockSplitPresetSchema,
+  ManualTurnSchema,
   OperationalConfirmSchema,
   OperationalPrepareSchema,
   OperationalRunSchema,
@@ -36,6 +37,8 @@ import {
   QuotaConsentSchema,
   type QuotaWindow,
   RecommendationSchema,
+  RecoveryApplySchema,
+  RecoveryScopeSchema,
   ResourceAddSchema,
   ResourceEntrySchema,
   ResourceListSchema,
@@ -103,6 +106,7 @@ import { FixtureRunError, type FixtureRunService, runSummary } from '../runs/ser
 import { createDefaultScriptRegistry, type ScriptRegistry } from '../scripts-registry/registry.js';
 import { ScriptRunner, ScriptRunnerError } from '../scripts-registry/runner.js';
 import type { InteractiveSessions } from '../sessions/interactive.js';
+import { ManualTurns } from '../sessions/manual-turns.js';
 import { activeCacheProfiles, calibrateProjectCache } from '../sessions/warm-cache.js';
 import { getProjectSpecStatus } from '../spec/status.js';
 import { TasksService, TasksServiceError } from '../tasks/service.js';
@@ -281,6 +285,7 @@ const VerifyRunParamsSchema = z.object({
   worktreePath: z.string().min(1).optional(),
   taskId: z.string().min(1).optional(),
   operationalRunId: z.string().min(1).max(80).optional(),
+  manualTurnId: z.ulid().optional(),
   requireActiveProject: z.literal(true).optional(),
   expectedConfigDigest: z
     .string()
@@ -403,6 +408,7 @@ export function initializeCoreDatabase(handle: DatabaseHandle): {
 
 /** Registers the baseline v0.1 JSON-RPC methods into a fresh extensible registry. */
 export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistry {
+  const manualTurns = new ManualTurns(deps.repos);
   const registry = new RpcMethodRegistry();
 
   registry.register('core.ping', {
@@ -1061,13 +1067,22 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
   };
   const VerifyDescribeSchema = ProjectsIdParamsSchema.extend({
     operationalRunId: z.string().min(1).max(80).optional(),
+    manualTurnId: z.ulid().optional(),
+    taskId: z.string().min(1).max(80).optional(),
   });
   registry.register('verify.describe', {
     paramsSchema: VerifyDescribeSchema,
     handler: async (rawParams) => {
-      const { id, operationalRunId } = rawParams as z.infer<typeof VerifyDescribeSchema>;
+      const { id, operationalRunId, manualTurnId, taskId } = rawParams as z.infer<
+        typeof VerifyDescribeSchema
+      >;
       const project = requireProject(id);
       try {
+        if (manualTurnId) {
+          if (operationalRunId)
+            throw new RpcError(RPC_ERROR_CODES.INVALID_PARAMS, 'Choose one verification subject.');
+          await operationCall(() => manualTurns.assertTree(project, manualTurnId, taskId));
+        }
         const target = operationalRunId ? checkedOperation(id, operationalRunId) : null;
         const path = await resolveAuthorizedWorktree(project.rootPath, target?.worktree);
         if (target && !sameFilesystemPath(path, target.worktree)) {
@@ -1108,6 +1123,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         worktreePath,
         taskId,
         operationalRunId,
+        manualTurnId,
         requireActiveProject,
         expectedConfigDigest,
       } = rawParams as z.infer<typeof VerifyRunParamsSchema>;
@@ -1141,6 +1157,11 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       }
 
       const operation = operationalRunId ? checkedOperation(projectId, operationalRunId) : null;
+      if (manualTurnId && (operation || worktreePath !== undefined))
+        throw new RpcError(RPC_ERROR_CODES.INVALID_PARAMS, 'Choose one verification subject.');
+      const manual = manualTurnId
+        ? await operationCall(() => manualTurns.assertTree(project, manualTurnId, taskId))
+        : null;
       if (operation && (taskId !== operation.taskId || worktreePath !== undefined)) {
         throw new RpcError(
           RPC_ERROR_CODES.UNAUTHORIZED,
@@ -1168,7 +1189,20 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           taskId && sameFilesystemPath(project.rootPath, targetWorktree)
             ? deps.repos.fixtureRuns.list(projectId, 1, taskId)
             : [];
-        const result = await runVerifyBundle({
+        const verifyDeps = createCoreVerifyDeps(deps.rawDir);
+        const runCommand = verifyDeps.runCommand;
+        let manualChecked = false;
+        if (manual && runCommand) {
+          verifyDeps.runCommand = async (input) => {
+            if (!manualChecked) {
+              await operationCall(() => manualTurns.assertTree(project, manual.id, taskId));
+              if (requireActiveProject) requireActiveDesktop(projectId, context);
+              manualChecked = true;
+            }
+            return runCommand(input);
+          };
+        }
+        let result = await runVerifyBundle({
           repoRoot: targetWorktree,
           expectedConfigDigest,
           runId: ulid(),
@@ -1181,10 +1215,33 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
               status: event.status,
             });
           },
-          deps: createCoreVerifyDeps(deps.rawDir),
+          deps: verifyDeps,
         });
 
-        if (operation && deps.operations) {
+        if (manual) {
+          const intact = await manualTurns
+            .assertTree(project, manual.id, taskId)
+            .then(() => true)
+            .catch(() => false);
+          if (!intact) result = { ...result, status: 'stale' };
+          deps.repos.productRecords.handle.transaction(() => {
+            const verification = deps.repos.verification.insert({
+              projectId,
+              taskId: manual.taskId,
+              worktreePath: targetWorktree,
+              result,
+            });
+            manualTurns.linkCheck(manual, verification.id);
+            if (!deps.operations?.store.active(projectId, manual.taskId)) {
+              deps.repos.tasks.updateStatus({
+                taskId: manual.taskId,
+                actor: 'core',
+                evidenceRef: verification.id,
+                toStatus: result.status === 'passed' ? 'completed_verified' : 'done_unverified',
+              });
+            }
+          });
+        } else if (operation && deps.operations) {
           const store = deps.operations.store;
           const event = store.db.transaction(() => {
             const verification = deps.repos.verification.insert({
@@ -1281,9 +1338,27 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           ...lines,
           '',
         ].join('\n');
+        const manual = manualTurns.list(projectId, { taskId });
+        const manualSection = manual.length
+          ? [
+              '\n## Turnos interativos atribuídos pelo usuário',
+              '',
+              '| Turno | Provedor | Sessão | Tarefa | Verify |',
+              '| --- | --- | --- | --- | --- |',
+              ...manual.map(
+                (turn) =>
+                  `| ${turn.id} | ${turn.provider} | ${turn.sessionId} | ${turn.taskId} | ${turn.verificationStatus ?? '—'} ${turn.verificationId ?? ''} |`,
+              ),
+              '',
+            ].join('\n')
+          : '';
         return {
-          markdown: built.markdown + (lines.length ? section : ''),
-          json: { ...built.json, ...(lines.length ? { operationalRuns } : {}) },
+          markdown: built.markdown + (lines.length ? section : '') + manualSection,
+          json: {
+            ...built.json,
+            ...(lines.length ? { operationalRuns } : {}),
+            ...(manual.length ? { manualTurns: manual } : {}),
+          },
         };
       } catch (err) {
         if (err instanceof ReportBuildError || err instanceof ProjectConfigError) {
@@ -1375,6 +1450,23 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     }
   };
   const interactive = deps.interactive;
+  registry.register('sessions.manualTurns', {
+    paramsSchema: DispatchProjectSchema.extend({ sessionId: z.ulid() }),
+    handler: (raw, ctx) => {
+      const { projectId, sessionId } = raw as { projectId: string; sessionId: string };
+      return manualTurns.list(requireActiveDesktop(projectId, ctx).id, { sessionId });
+    },
+  });
+  registry.register('sessions.recordTurn', {
+    paramsSchema: ManualTurnSchema,
+    handler: (raw, ctx) =>
+      operationCall(() => {
+        const input = raw as z.output<typeof ManualTurnSchema>;
+        return manualTurns.record(requireActiveDesktop(input.projectId, ctx), input, () =>
+          requireActiveDesktop(input.projectId, ctx),
+        );
+      }),
+  });
   if (interactive) {
     const TerminalBegin = DispatchProjectSchema.extend({
       provider: ProviderIdSchema,
@@ -1993,6 +2085,38 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         requireActiveDesktop(projectId, ctx);
         return operations.rewinds.history(projectId, runId);
       },
+    });
+    registry.register('workspace.recoveryPlan', {
+      paramsSchema: RecoveryScopeSchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId, checkpointId, paths } = raw as z.output<
+            typeof RecoveryScopeSchema
+          >;
+          return operations.rewinds.recoveryPlan(
+            requireActiveDesktop(projectId, ctx),
+            runId,
+            checkpointId,
+            paths,
+          );
+        }),
+    });
+    const AuthorizedRecovery = RecoveryApplySchema.extend({ nativeApproved: z.literal(true) });
+    registry.register('workspace.recoverFiles', {
+      paramsSchema: AuthorizedRecovery,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId, checkpointId, paths, digest } = raw as z.output<
+            typeof AuthorizedRecovery
+          >;
+          return operations.rewinds.apply(
+            requireActiveDesktop(projectId, ctx),
+            runId,
+            digest,
+            () => requireActiveDesktop(projectId, ctx),
+            { checkpointId, paths },
+          );
+        }),
     });
     registry.register('workspace.adoptRun', {
       paramsSchema: OperationalRunSchema,

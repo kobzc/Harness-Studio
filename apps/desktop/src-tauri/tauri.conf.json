@@ -62,7 +62,8 @@
     ],
     "resources": {
       "resources/core/main.mjs": "core/main.mjs",
-      "resources/core/status-line.mjs": "core/status-line.mjs"
+      "resources/core/status-line.mjs": "core/status-line.mjs",
+      "resources/core/mcp-stdio.mjs": "core/mcp-stdio.mjs"
     },
     "windows": {
       "nsis": {

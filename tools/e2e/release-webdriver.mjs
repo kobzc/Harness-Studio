@@ -108,6 +108,7 @@ const seed = await runCoreMain({
 });
 let project;
 let gitProject;
+let interactiveSessionId;
 try {
   seed.repos.settings.set('locale', 'pt-BR');
   if (radarEnabled) {
@@ -149,6 +150,25 @@ try {
     });
   }
   gitProject = seed.projects.open((await seed.projects.add(gitFixture)).id);
+  if (plannedEnabled) {
+    const session = seed.repos.sessions.create({
+      projectId: gitProject.id,
+      provider: 'claude',
+      requestedModel: 'interactive',
+      role: 'interactive',
+      worktree: gitFixture,
+    });
+    interactiveSessionId = session.id;
+    const at = new Date().toISOString();
+    const db = seed.repos.productRecords.handle.db;
+    db.prepare("UPDATE sessions SET state='done',revision=3,ended_at=? WHERE id=?").run(
+      at,
+      session.id,
+    );
+    db.prepare(
+      'INSERT INTO interactive_sessions (session_id,statusline,started_at) VALUES (?,0,?)',
+    ).run(session.id, at);
+  }
   project = seed.projects.open((await seed.projects.add(fixture)).id);
 } finally {
   await seed.close();
@@ -888,6 +908,7 @@ try {
   await screenshot('zero-cota');
 
   let fixtureFlow = null;
+  let manualTurnEvidence = null;
   const desktopRpc = (method, params) =>
     execute(
       'return window.__TAURI_INTERNALS__.invoke("core_call", { method: arguments[0], params: arguments[1] });',
@@ -1173,6 +1194,51 @@ try {
     assert.equal(catalog.prices.activeVersion, '2026-12-01');
     assert.equal(catalog.prices.lastCheck.status, 'offline');
     await desktopRpc('catalog.preference', { automatic: false });
+    if (interactiveSessionId && fixtureRunsEnabled) {
+      const taskId = firstFixture.taskId;
+      const manual = await desktopRpc('sessions.recordTurn', {
+        ...taskRunParams,
+        sessionId: interactiveSessionId,
+        taskId,
+        summary: 'Turno interativo simulado na homologação.',
+      });
+      await assert.rejects(
+        desktopRpc('sessions.recordTurn', {
+          ...taskRunParams,
+          sessionId: interactiveSessionId,
+          taskId: randomUUID(),
+          summary: 'Tarefa inexistente.',
+        }),
+      );
+      await button('Sessões');
+      await button('Turnos interativos');
+      await button('Verificar turno');
+      handleNativeDialog('confirm-verify');
+      const linked = await eventually(
+        'Verify is linked to the fixture interactive turn',
+        async () => {
+          const [turn] = await desktopRpc('sessions.manualTurns', {
+            ...taskRunParams,
+            sessionId: interactiveSessionId,
+          });
+          return turn?.verificationStatus === 'passed' ? turn : null;
+        },
+      );
+      assert.ok(linked.verificationId);
+      manualTurnEvidence = { turnId: manual.id, verificationId: linked.verificationId };
+      const report = await desktopRpc('report.build', { ...taskRunParams, taskId });
+      assert.ok(report.markdown.includes(manual.id));
+      await eventually('the Sessions panel displays Verify status', () =>
+        execute(
+          'return document.querySelector(\'section[aria-label="Turnos interativos"]\')?.innerText.includes("Verify · passed") === true;',
+        ),
+      );
+      await screenshot('manual-turn-verify');
+      await button('Explorer');
+      checks.push(
+        'Attributed a fixture interactive turn to a task and persisted native Verify and report evidence',
+      );
+    }
     const captured = await desktopRpc('drafts.import', {
       ...taskRunParams,
       text: 'APP_SECRET=fixture-value\nConfirmar o contexto.',
@@ -1661,6 +1727,14 @@ try {
       ),
     );
     await screenshot('fixture-report-after-relaunch');
+    if (manualTurnEvidence) {
+      const persisted = await desktopRpc('report.build', {
+        ...taskRunParams,
+        taskId: fixtureFlow.taskId,
+      });
+      assert.ok(persisted.markdown.includes(manualTurnEvidence.turnId));
+      assert.ok(persisted.markdown.includes(manualTurnEvidence.verificationId));
+    }
     checks.push(
       'Relaunch restored persisted Verify evidence and regenerated the report with the recovered checkpoint',
     );
@@ -1700,6 +1774,7 @@ try {
     matrix,
     syntheticQuota: radarEnabled,
     fixtureFlow,
+    manualTurnEvidence,
     operationsEnabled,
     intelligenceEnabled,
     plannedEnabled,

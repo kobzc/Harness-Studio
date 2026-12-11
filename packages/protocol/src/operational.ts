@@ -149,6 +149,18 @@ export interface ToolApproval {
 export const RewindApplySchema = OperationalRunSchema.extend({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
 });
+export const RecoveryScopeSchema = OperationalRunSchema.extend({
+  checkpointId: z.ulid(),
+  paths: z.array(z.string().min(1).max(512)).max(40),
+});
+export const RecoveryApplySchema = RecoveryScopeSchema.extend({
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export interface RecoveryPlan extends RewindPlan {
+  sourceCheckpointId: string;
+  selection: Array<{ path: string; action: 'copy' | 'delete' }>;
+  destinationHash: string;
+}
 export interface RewindPlan {
   digest: string;
   previousPath: string;

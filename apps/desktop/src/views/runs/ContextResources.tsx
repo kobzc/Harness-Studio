@@ -106,6 +106,28 @@ export function ContextResources({
                 <dt>{t('intel.providerCache')}</dt>
                 <dd>{t('ops.unavailable')}</dd>
               </dl>
+              {totals.alerts.database !== 'normal' && (
+                <p className="text-crit" role="status">
+                  {t(`intel.storage.${totals.alerts.database}`, { resource: t('intel.disk') })}
+                </p>
+              )}
+              {totals.alerts.projectContext !== 'normal' && (
+                <p className="text-crit" role="status">
+                  {t(`intel.storage.${totals.alerts.projectContext}`, {
+                    resource: t('intel.contextDisk'),
+                  })}
+                </p>
+              )}
+              {totals.retentionPreview.eligible > 0 && (
+                <p className="text-muted">
+                  {t('intel.retentionPreview', {
+                    count: totals.retentionPreview.eligible,
+                    before: displayBytes(totals.retentionPreview.originalBytes),
+                    after: displayBytes(totals.retentionPreview.archivedBytes),
+                  })}
+                  {totals.retentionPreview.limited ? ` ${t('intel.retentionLimited')}` : ''}
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <label htmlFor={`${formId}-days`}>{t('intel.retention')}</label>
                 <input

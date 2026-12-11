@@ -432,7 +432,6 @@ export class OperationalService {
       (role !== 'implementation' ||
         access !== 'read_only' ||
         request.checkpointId ||
-        request.target.provider !== 'codex' ||
         request.target.provider !== route.coordinator?.provider ||
         request.target.model !== route.coordinator.model ||
         request.coordinator !== route.coordinator.mode ||
@@ -816,6 +815,7 @@ export class OperationalService {
     let transport: ProviderTransport | undefined;
     let bridge: Awaited<ReturnType<typeof openMcpBridge>> | undefined;
     let sent = false;
+    let activeBinding: ReadOnlyAdmission | undefined;
     let progressCount = 0;
     let lastNotification = 0;
     let baseline: Awaited<ReturnType<typeof fixtureTreeSnapshot>> | null = null;
@@ -852,6 +852,7 @@ export class OperationalService {
             if (
               this.closed ||
               !sent ||
+              !activeBinding ||
               (operation === 'isolated_patch' && proposal.access !== 'isolated_write')
             )
               return false;
@@ -870,7 +871,7 @@ export class OperationalService {
                 proposal.target,
                 current.quotaFloor,
                 Date.now(),
-                binding,
+                activeBinding,
                 actionFor(proposal.access),
               ).allowed
             );
@@ -878,12 +879,20 @@ export class OperationalService {
           notify: (card, state) =>
             this.notify(this.store.append(attempt, 'operation.approval', { ...card, state })),
         });
-      const isCurrent = () =>
-        !this.closed &&
-        !signal.aborted &&
-        sent &&
-        guard(proposal.taskId, proposal.target, proposal.access, proposal.role, attempt.id)
-          .policyVersion === policyVersion;
+      const isCurrent = () => {
+        const context = this.store.repos.providerContexts.current(attempt.provider);
+        return (
+          !this.closed &&
+          !signal.aborted &&
+          sent &&
+          !!activeBinding &&
+          context?.accountRef === activeBinding.accountRef &&
+          context.workspaceRef === activeBinding.workspaceRef &&
+          context.generation === activeBinding.generation &&
+          guard(proposal.taskId, proposal.target, proposal.access, proposal.role, attempt.id)
+            .policyVersion === policyVersion
+        );
+      };
       const notifyBridge = (type: string, payload: Record<string, unknown>) =>
         this.notify(this.store.append(attempt, type, payload));
       const tools: BridgeTool[] = [];
@@ -922,10 +931,7 @@ export class OperationalService {
           }),
         );
       }
-      if (
-        proposal.role === 'review' &&
-        (attempt.provider === 'codex' || attempt.provider === 'claude')
-      )
+      if (proposal.role === 'review')
         tools.push(this.delegations.reviewTool(attempt, isCurrent, notifyBridge));
       if (attempt.provider === 'claude' && proposal.access === 'isolated_write')
         tools.push(claudePermissionTool(approveTool));
@@ -1006,6 +1012,7 @@ export class OperationalService {
               checkpointId: source?.checkpointId ?? null,
             });
           });
+          activeBinding = current.binding;
           sent = true;
           this.notify(record);
         },

@@ -24,6 +24,7 @@ import type {
   NotificationHandler,
   ServerRequestHandler,
 } from '../proc/jsonl-peer.js';
+import { ManualTurns } from '../sessions/manual-turns.js';
 import { activeCacheProfiles, calibrateProjectCache } from '../sessions/warm-cache.js';
 import { continuationPlan } from './continuation.js';
 import { OperationalService } from './operational.js';
@@ -40,14 +41,22 @@ const target = {
 } as const satisfies DispatchTarget;
 
 const claudeTarget = { ...target, provider: 'claude', model: 'claude-sonnet-5-5' } as const;
+const agyTarget = { ...target, provider: 'antigravity', model: 'gemini-4-hydrogen' } as const;
 
 function nativeEvidence(
   project: Project,
   workspace = 'workspace-A',
-  requested: typeof target | typeof claudeTarget = target,
+  requested: typeof target | typeof claudeTarget | typeof agyTarget = target,
 ): NativeObservation {
   const provider = requested.provider;
-  const plan = provider === 'codex' ? 'codex:plus' : 'claude:pro';
+  const plan =
+    provider === 'codex' ? 'codex:plus' : provider === 'claude' ? 'claude:pro' : 'antigravity:pro';
+  const runtime =
+    provider === 'codex'
+      ? 'codex-appserver'
+      : provider === 'claude'
+        ? 'claude-streamjson'
+        : 'agy-acp';
   const at = Date.now() + 20;
   const proof = {
     action: 'read_only_session' as const,
@@ -58,7 +67,7 @@ function nativeEvidence(
   };
   return {
     connection: {
-      ...unchecked(provider, provider === 'codex' ? 'codex-appserver' : 'claude-streamjson'),
+      ...unchecked(provider, runtime),
       version: '0.173.0',
       state: 'connected',
       auth: 'subscription',
@@ -103,13 +112,13 @@ function nativeEvidence(
           },
         ],
         attestations:
-          provider === 'claude'
+          provider !== 'codex'
             ? [
                 {
                   projectId: project.id,
                   projectRoot: project.rootPath,
                   action: 'read_only_session',
-                  name: 'usage_credits_off',
+                  name: provider === 'claude' ? 'usage_credits_off' : 'ai_credit_overages_never',
                   value: true,
                   attestedAt: new Date(at).toISOString(),
                 },
@@ -232,6 +241,65 @@ it('records a recurring impasse and preserves produced files across a confirmed 
     expect.objectContaining({ previousPath: worktree }),
   ]);
   expect(store.hasImpasse(project.id, task.id, target)).toBe(false);
+  const selection = { checkpointId: outcome.checkpointId, paths: ['new.txt'] };
+  const restoredPlan = await rewind.recoveryPlan(
+    project,
+    id,
+    selection.checkpointId,
+    selection.paths,
+  );
+  expect(restoredPlan.selection).toEqual([{ path: 'new.txt', action: 'copy' }]);
+  await expect(
+    rewind.recoveryPlan(project, id, outcome.checkpointId, ['../source.txt']),
+  ).rejects.toThrow();
+  const restored = await rewind.apply(project, id, restoredPlan.digest, () => undefined, selection);
+  expect(await readFile(join(restored.replacementPath, 'new.txt'), 'utf8')).toBe(
+    'changed since preview',
+  );
+  expect(await readFile(join(restored.replacementPath, 'source.txt'), 'utf8')).toBe('committed');
+  expect(store.get(project.id, id)?.checkpointId).toBe(restored.checkpointId);
+  await expect(readFile(join(outcome.replacementPath, 'new.txt'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  });
+  expect(await readFile(join(worktree, 'source.txt'), 'utf8')).toBe('isolated agent edit');
+}, 20_000);
+
+it('binds a manually attributed turn to an actual interactive session and immutable Git evidence', async () => {
+  const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['claude'] });
+  const task = store.repos.tasks.create({
+    projectId: project.id,
+    title: 'Manual check',
+    baseSha: 'UNBORN',
+  });
+  const { id: sessionId } = store.repos.sessions.create({
+    projectId: project.id,
+    provider: 'claude',
+    requestedModel: 'interactive',
+    role: 'interactive',
+    worktree: root,
+  });
+  const turns = new ManualTurns(store.repos);
+  const input = {
+    projectId: project.id,
+    sessionId,
+    taskId: task.id,
+    summary: 'APP_SECRET=my-sensitive-text\nExecuted manually.',
+  };
+  await expect(turns.record(project, input, () => undefined)).rejects.toMatchObject({
+    code: 'MANUAL_TURN_UNAVAILABLE',
+  });
+  db.db
+    .prepare('INSERT INTO interactive_sessions (session_id,statusline,started_at) VALUES (?,0,?)')
+    .run(sessionId, new Date().toISOString());
+  const turn = await turns.record(project, input, () => undefined);
+  expect(turn.summary).toContain('APP_SECRET=[REDACTED]');
+  expect(turn.verificationStatus).toBeNull();
+  expect(await turns.assertTree(project, turn.id, task.id)).toEqual(turn);
+  await expect(turns.assertTree(project, turn.id, 'different-task')).rejects.toThrow();
+  await writeFile(join(root, 'source.txt'), 'after recorded turn');
+  await expect(turns.assertTree(project, turn.id, task.id)).rejects.toMatchObject({
+    code: 'MANUAL_TURN_CHANGED',
+  });
 }, 20_000);
 
 it('cannot combine resumed cache measurements from different authenticated contexts', () => {
@@ -352,10 +420,18 @@ describe('native provider control boundary', () => {
     let options = session.configOptions as Array<{ id: string; currentValue: string }>;
     let incoming: NotificationHandler | undefined;
     let permission: ServerRequestHandler | undefined;
+    let testWrite = false;
     const transport = vi.fn(async (method: string, raw: unknown) => {
       const params = raw as { configId: string; value: string };
       if (method === 'initialize') return initialize;
-      if (method === 'session/new') return session;
+      if (method === 'session/new') {
+        options = testWrite
+          ? session.configOptions.map((option: { id: string; currentValue: string }) =>
+              option.id === 'mode' ? { ...option, currentValue: 'accept-edits' } : option,
+            )
+          : session.configOptions;
+        return { ...session, configOptions: options };
+      }
       if (method === 'session/set_config_option') {
         options = options.map((option) =>
           option.id === params.configId ? { ...option, currentValue: params.value } : option,
@@ -366,6 +442,35 @@ describe('native provider control boundary', () => {
       expect(await permission?.('session/request_permission', {}, 1)).toEqual({
         outcome: { outcome: 'cancelled' },
       });
+      if (testWrite) {
+        const patch = {
+          sessionId: session.sessionId,
+          toolCall: {
+            toolCallId: 'edit-once',
+            kind: 'edit',
+            locations: [{ path: 'source.txt' }],
+            content: [
+              { type: 'diff', path: 'source.txt', oldText: 'committed', newText: 'edited' },
+            ],
+          },
+          options: [
+            { kind: 'allow_always', optionId: 'forever' },
+            { kind: 'allow_once', optionId: 'once' },
+          ],
+        };
+        const granted = await permission?.('session/request_permission', patch, 2);
+        expect(granted).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+        expect(await permission?.('session/request_permission', patch, 3)).toEqual({
+          outcome: { outcome: 'cancelled' },
+        });
+        expect(
+          await permission?.(
+            'session/request_permission',
+            { ...patch, toolCall: { ...patch.toolCall, kind: 'execute' } },
+            4,
+          ),
+        ).toEqual({ outcome: { outcome: 'cancelled' } });
+      }
       incoming?.('session/update', {
         sessionId: session.sessionId,
         update: {
@@ -403,6 +508,39 @@ describe('native provider control boundary', () => {
       effectsUnknown: false,
       text: 'M0-compatible result',
     });
+    testWrite = true;
+    const approveTool = vi.fn(async () => true);
+    const bridgeUrl = `http://127.0.0.1:5720/${'a'.repeat(64)}/mcp`;
+    await expect(
+      runAcp(peer, {
+        ...request,
+        access: 'isolated_write',
+        approveTool,
+        bridgeUrl,
+        beforeSend: async () => {},
+      }),
+    ).resolves.toMatchObject({ status: 'done' });
+    expect(approveTool).toHaveBeenCalledExactlyOnceWith(
+      'isolated_patch',
+      ['source.txt'],
+      'source.txt\n- committed\n+ edited',
+    );
+    expect(transport).toHaveBeenCalledWith(
+      'session/new',
+      expect.objectContaining({
+        mcpServers: [
+          expect.objectContaining({
+            name: 'hs',
+            command: process.execPath,
+            args: [expect.stringMatching(/mcp-stdio\.mjs$/), bridgeUrl],
+          }),
+        ],
+      }),
+    );
+    expect(transport).toHaveBeenCalledWith(
+      'session/set_config_option',
+      expect.objectContaining({ value: 'default' }),
+    );
   });
   it('does not turn Codex account, catalog and quota into exact coverage', async () => {
     const request = vi.fn(async (method: string) => {
@@ -655,6 +793,108 @@ describe('native provider control boundary', () => {
     expect(service.delegations.get(project.id, next.id).childRunId).toBe(peer.id);
   }, 20_000);
 
+  it.each([claudeTarget, agyTarget])(
+    'admits a mocked $provider coordinator under the same scoped MCP policy',
+    async (destination) => {
+      const project = store.repos.projects.add({
+        rootPath: root,
+        allowedProviders: [destination.provider, 'codex'],
+      });
+      const task = store.repos.tasks.create({
+        projectId: project.id,
+        title: 'Cross-provider coordinator',
+        baseSha: 'UNBORN',
+      });
+      const discover = async () => {
+        const observation = nativeEvidence(project, 'workspace-A', destination);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return observation;
+      };
+      const adapter: OperationalAdapter = {
+        provider: destination.provider,
+        runtime: destination.provider === 'claude' ? 'claude-streamjson' : 'agy-acp',
+        supportsReadOnlyAdmission: () => true,
+        async open() {
+          return {
+            probe: discover,
+            async run(request) {
+              await request.beforeSend();
+              const call = async (method: string, params: object) => {
+                const response = await fetch(request.bridgeUrl ?? '', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+                });
+                expect(response.status).toBe(200);
+                return response.json();
+              };
+              await call('initialize', { protocolVersion: '2025-06-18' });
+              const read = await call('tools/call', { name: 'hs_task_context', arguments: {} });
+              expect(JSON.parse(read.result.content[0].text).taskId).toBe(task.id);
+              const foreign = await call('tools/call', {
+                name: 'hs_artifact_fetch',
+                arguments: {
+                  taskId: 'another-task',
+                  checkpointId: 'ignored',
+                  artifactId: 'a'.repeat(64),
+                  byteRange: { start: 0, length: 10 },
+                },
+              });
+              expect(foreign.result.isError).toBe(true);
+              const queued = await call('tools/call', {
+                name: 'hs_delegate_peer',
+                arguments: { target, role: 'review', prompt: 'Review the local change.' },
+              });
+              expect(queued.result.isError).toBeUndefined();
+              return {
+                status: 'done',
+                effectsUnknown: false,
+                sessionRef: 'native-coordinator-fixture',
+                text: 'Queued.',
+              };
+            },
+            async close() {},
+          };
+        },
+      };
+      service = new OperationalService(store, folder, () => undefined, {
+        codex: adapter,
+        claude: adapter,
+        antigravity: adapter,
+      });
+      const request = {
+        projectId: project.id,
+        taskId: task.id,
+        target: destination,
+        prompt: 'Coordinate.',
+        coordinator: 'copilot' as const,
+      };
+      const route = () => ({
+        ...guard(),
+        coordinator: {
+          provider: destination.provider,
+          model: destination.model,
+          mode: 'copilot' as const,
+          budget: 2,
+          depth: 2,
+        },
+      });
+      const blocked = await service.prepare(request, project, task, route);
+      expect(blocked.authorization).toBe('awaiting_native_evidence');
+      await service.probe(destination.provider);
+      const proposal = await service.prepare(request, project, task, route);
+      const run = await service.confirm(project.id, proposal.id, route);
+      await vi.waitFor(() => expect(store.get(project.id, run.id)?.status).toBe('done'), {
+        timeout: 5000,
+      });
+      expect(service.delegations.list(project.id)).toEqual([
+        expect.objectContaining({ parentRunId: run.id, role: 'review', mode: 'copilot' }),
+      ]);
+      expect(service.delegations.findAutomatic(project.id)).toBeUndefined();
+    },
+    20_000,
+  );
+
   it('persists an isolated worktree, a quota checkpoint, and recovers ambiguous attempts without relaunching', async () => {
     const project = store.repos.projects.add({
       rootPath: root,
@@ -870,6 +1110,9 @@ describe('native provider control boundary', () => {
           async run(request) {
             expect(request.access).toBe('isolated_write');
             await request.beforeSend();
+            expect(
+              await request.approveTool?.('isolated_patch', ['source.txt'], 'isolated edit'),
+            ).toBe(true);
             await writeFile(join(request.worktree, 'source.txt'), 'isolated result');
             return {
               status: 'done',
@@ -922,6 +1165,15 @@ describe('native provider control boundary', () => {
     const proposal = await operations.prepare(input, project, task, guard);
     expect(proposal.authorization).toBe('requires_confirmation');
     const run = await operations.confirm(project.id, proposal.id, guard);
+    const approval = await vi.waitFor(
+      () => {
+        const pending = operations.approvals.list(project.id, run.id)[0];
+        if (!pending) throw new Error('Missing write approval.');
+        return pending;
+      },
+      { timeout: 7000 },
+    );
+    await operations.approvals.resolve(project.id, run.id, approval.id, true);
     await vi.waitFor(() => expect(store.get(project.id, run.id)?.status).toBe('done'), {
       timeout: 7000,
     });
@@ -974,8 +1226,14 @@ describe('native provider control boundary', () => {
     });
     memory.setRetention(project.id, 2);
     now += 3 * 86_400_000;
+    expect((await memory.inventory(project.id)).retentionPreview.eligible).toBe(0);
     expect(() => memory.archive(project.id, note.id, false)).toThrow('protected');
     db.db.prepare("UPDATE tasks SET status = 'completed_verified' WHERE id = ?").run(task.id);
+    expect((await memory.inventory(project.id)).retentionPreview).toMatchObject({
+      eligible: 1,
+      originalBytes: note.bytes,
+      limited: false,
+    });
     expect(() => memory.archive(project.id, evidence.id, false)).toThrow('protected');
     expect(() => memory.archive('other-project', note.id, false)).toThrow('not found');
     memory.archive(project.id, note.id, false);
