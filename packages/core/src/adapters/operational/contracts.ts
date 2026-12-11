@@ -77,7 +77,7 @@ export interface ProviderTransport {
 export interface OperationalAdapter {
   provider: ProviderId;
   runtime: RuntimeId;
-  supportsReadOnlyAdmission(version: string): boolean;
+  supportsReadOnlyAdmission(version: string, target?: DispatchTarget): boolean;
   supportsWriteAdmission?(version: string): boolean;
   supportsSemiAutonomousAdmission?(version: string): boolean;
   composesCoverage?: boolean;

@@ -240,12 +240,14 @@ function classifyAgyError(error: unknown): string {
   return 'cli_error';
 }
 
+export const ANTIGRAVITY_USAGE_ARGS = ['usage', '--json'] as const;
+
 async function defaultRunAntigravityUsage(
   commandName: string,
   ctx: AntigravityCommandContext,
 ): Promise<string> {
   const resolved = await resolveCommand(commandName, ctx.env);
-  const child = spawnSafe(resolved, ['-p', '/usage', '--output-format', 'json'], {
+  const child = spawnSafe(resolved, [...ANTIGRAVITY_USAGE_ARGS], {
     cwd: ctx.cwd,
     env: ctx.env,
     stdin: 'ignore',
@@ -268,7 +270,7 @@ interface AntigravityCacheEntry {
 }
 
 /**
- * Three-state quota reader for Antigravity (`agy -p "/usage" --output-format json`)
+ * Three-state quota reader for Antigravity (`agy usage --json`)
  * with a mandatory 5-minute TTL cache preventing duplicate CLI calls within TTL.
  */
 export class AntigravityQuotaReader implements QuotaReader {

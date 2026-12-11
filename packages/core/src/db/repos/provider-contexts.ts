@@ -83,11 +83,16 @@ export class ProviderContextsRepo {
               .update(JSON.stringify([provider, kind, value]))
               .digest('hex');
       const accountRef = ref('account', observation.nativeAccountId);
-      // A personal scope is usable only if the native adapter explicitly identifies it.
-      const workspaceRef =
-        observation.accountKind === 'personal' && observation.nativeWorkspaceId === null
+      const accountScope =
+        observation.identityKind === 'observed_pair'
+          ? ref('account-scope', observation.nativeAccountId)
+          : null;
+      const personalScope =
+        observation.accountKind === 'personal'
           ? ref('personal-scope', observation.nativeAccountId)
-          : ref('workspace', observation.nativeWorkspaceId);
+          : null;
+      const workspaceRef =
+        ref('workspace', observation.nativeWorkspaceId) ?? accountScope ?? personalScope;
       const observedAt = this.now();
       const authenticated =
         accountRef &&

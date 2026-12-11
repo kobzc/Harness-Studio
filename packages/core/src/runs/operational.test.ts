@@ -7,6 +7,7 @@ import type { DispatchTarget, Project } from '@hs/protocol';
 import { ulid } from 'ulid';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAcp } from '../adapters/operational/acp.js';
+import { antigravityCreditBalance } from '../adapters/operational/antigravity-observation.js';
 import { observeCodex, runCodex } from '../adapters/operational/codex.js';
 import {
   type CodexPeer,
@@ -518,6 +519,19 @@ describe('native provider control boundary', () => {
       expect(await permission?.('session/request_permission', {}, 1)).toEqual({
         outcome: { outcome: 'cancelled' },
       });
+      if (!testWrite) {
+        expect(
+          await permission?.(
+            'session/request_permission',
+            {
+              sessionId: session.sessionId,
+              toolCall: { toolCallId: 'read', kind: 'read', locations: [{ path: 'source.txt' }] },
+              options: [{ kind: 'allow_once', optionId: 'once' }],
+            },
+            2,
+          ),
+        ).toEqual({ outcome: { outcome: 'cancelled' } });
+      }
       if (testWrite) {
         const patch = {
           sessionId: session.sessionId,
@@ -579,11 +593,18 @@ describe('native provider control boundary', () => {
     };
     await expect(runAcp(peer, request)).rejects.toThrow('coverage not proved');
     expect(transport.mock.calls.some(([method]) => method === 'session/prompt')).toBe(false);
-    await expect(runAcp(peer, { ...request, beforeSend: async () => {} })).resolves.toMatchObject({
+    await expect(runAcp(peer, request, '1.5.29')).rejects.toThrow(
+      'ACP version has not been validated',
+    );
+    const readApproval = vi.fn(async () => true);
+    await expect(
+      runAcp(peer, { ...request, approveTool: readApproval, beforeSend: async () => {} }),
+    ).resolves.toMatchObject({
       status: 'done',
       effectsUnknown: false,
       text: 'M0-compatible result',
     });
+    expect(readApproval).not.toHaveBeenCalled();
     testWrite = true;
     const approveTool = vi.fn(async () => true);
     const bridgeUrl = `http://127.0.0.1:5720/${'a'.repeat(64)}/mcp`;
@@ -652,6 +673,27 @@ describe('native provider control boundary', () => {
     ]);
   });
 
+  it('requires the recorded credit command with zero API tokens and turns', async () => {
+    const raw = JSON.parse(
+      await readFile(
+        new URL('../../../../fixtures/antigravity/1.5.23/credit-read/result.json', import.meta.url),
+        'utf8',
+      ),
+    );
+    expect(antigravityCreditBalance(raw)).toBe(0);
+    expect(antigravityCreditBalance({ ...raw, num_turns: 1 })).toBeUndefined();
+    expect(antigravityCreditBalance({ ...raw, usage: { total_tokens: 1 } })).toBeUndefined();
+    expect(
+      antigravityCreditBalance({ ...raw, command: { name: 'credits', data: {} } }),
+    ).toBeUndefined();
+    expect(
+      antigravityCreditBalance({
+        ...raw,
+        command: { name: 'credits', data: { remaining_credits: 4 } },
+      }),
+    ).toBe(4);
+  });
+
   it('composes Codex coverage from the M0 quota response and streams two operational turns on one native thread', async () => {
     const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
     const task = store.repos.tasks.create({
@@ -674,6 +716,7 @@ describe('native provider control boundary', () => {
     const seenThreads: string[] = [];
     let emitted = 0;
     let charged = false;
+    let suppliedBalance: string | null | undefined = null;
     const adapter: OperationalAdapter = {
       provider: 'codex',
       runtime: 'codex-appserver',
@@ -702,6 +745,7 @@ describe('native provider control boundary', () => {
                   reading.primary.resetsAt = Math.floor(Date.now() / 1000) + 600;
                   reading.secondary.resetsAt = Math.floor(Date.now() / 1000) + 3600;
                   reading.credits.hasCredits = charged;
+                  reading.credits.balance = suppliedBalance;
                 }
                 return response;
               }
@@ -806,6 +850,13 @@ describe('native provider control boundary', () => {
     await expect(service.confirm(project.id, denied.id, guard)).rejects.toThrow(
       'Authenticated coverage',
     );
+    charged = false;
+    for (const balance of ['0.05', undefined]) {
+      suppliedBalance = balance;
+      expect((await service.prepare(input, project, task, guard)).authorization).toBe(
+        'awaiting_native_evidence',
+      );
+    }
     expect(emitted).toBe(2);
   });
 

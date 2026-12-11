@@ -1,0 +1,9 @@
+{
+  "provider": "antigravity",
+  "cliVersion": "1.5.23",
+  "runtimeId": "agy-headless",
+  "scenario": "credit-read",
+  "source": "Antigravity M0 P1, 2026-12-04",
+  "argv": ["-p", "/credits", "--output-format", "json"],
+  "notes": "Projection retains only the fields required by the admission parser. This is a historical recording."
+}

@@ -81,6 +81,7 @@ const supports = (
   adapter: OperationalAdapter,
   version: string,
   access: OperationalProposal['access'],
+  target: DispatchTarget,
   coordinator?: OperationalProposal['coordinator'],
 ) => {
   if (
@@ -91,7 +92,7 @@ const supports = (
     return false;
   return access === 'isolated_write'
     ? adapter.supportsWriteAdmission?.(version) === true
-    : adapter.supportsReadOnlyAdmission(version);
+    : adapter.supportsReadOnlyAdmission(version, target);
 };
 
 interface Preparation {
@@ -531,7 +532,7 @@ export class OperationalService {
     const approved =
       admission.allowed &&
       !!version &&
-      supports(adapter, version, access, request.coordinator) &&
+      supports(adapter, version, access, request.target, request.coordinator) &&
       !this.store.db.db
         .prepare(
           'SELECT 1 FROM operational_model_blocks WHERE provider=? AND cli_version=? AND target_json=?',
@@ -809,6 +810,7 @@ export class OperationalService {
         this.adapters[proposal.target.provider],
         observation.connection.version,
         proposal.access,
+        proposal.target,
         proposal.coordinator,
       )
     )
@@ -1178,6 +1180,7 @@ export class OperationalService {
               this.adapters[attempt.provider],
               now.connection.version,
               proposal.access,
+              proposal.target,
               proposal.coordinator,
             )
           )

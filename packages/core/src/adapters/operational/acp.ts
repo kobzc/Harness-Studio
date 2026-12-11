@@ -4,6 +4,7 @@ import { sameFilesystemPath } from '../../git/git.js';
 import { JsonlPeer, type JsonlPeerLike, JsonRpcRemoteError } from '../../proc/jsonl-peer.js';
 import { spawnSafe } from '../../proc/run.js';
 import { AntigravityTokenNormalizer } from '../../telemetry/normalize/antigravity.js';
+import { antigravityAcpVersion } from './antigravity-observation.js';
 import type { TurnRequest, TurnResult } from './contracts.js';
 import { type resolveProviderCommand, watchProviderActivity } from './process.js';
 
@@ -77,6 +78,52 @@ const permission = z.object({
   options: z.array(z.object({ kind: id, optionId: id })).max(12),
 });
 
+async function initializeAcp(peer: JsonlPeerLike, cliVersion: string) {
+  const expected = antigravityAcpVersion(cliVersion);
+  if (!expected) throw new Error('Antigravity CLI version has not been validated.');
+  const result = initSchema.parse(
+    await peer.request('initialize', {
+      protocolVersion: 1,
+      clientCapabilities: {},
+      clientInfo: { name: 'harness-studio', version: '0.1.0' },
+    }),
+  );
+  if (result.agentInfo?.version !== expected)
+    throw new Error('ACP version has not been validated.');
+  return result;
+}
+
+async function configureAcp(
+  peer: JsonlPeerLike,
+  sessionId: string,
+  config: z.infer<typeof configSchema>,
+  target: TurnRequest['target'],
+  mode: 'plan' | 'default',
+) {
+  let options = config.configOptions;
+  const expected = [
+    ['mode', mode],
+    ['model', target.model],
+    ['thought_level', target.effort],
+  ] as const;
+  const find = (category: string) =>
+    options.find((item) => (item.category ?? item.id) === category);
+  for (const [category, value] of expected) {
+    const option = find(category);
+    if (!value || !option) throw new Error('ACP has no explicit option for the requested profile.');
+    if (option.currentValue !== value)
+      options = configSchema.parse(
+        await peer.request('session/set_config_option', {
+          sessionId,
+          configId: option.id,
+          value,
+        }),
+      ).configOptions;
+  }
+  if (expected.some(([category, value]) => find(category)?.currentValue !== value))
+    throw new Error('ACP effective profile differs from the verified target.');
+}
+
 export async function runAcp(
   peer: JsonlPeerLike,
   request: TurnRequest,
@@ -109,6 +156,7 @@ export async function runAcp(
       !parsed.success ||
       !sessionId ||
       parsed.data.sessionId !== sessionId ||
+      !writes ||
       !request.approveTool ||
       signal.aborted
     )
@@ -116,7 +164,7 @@ export async function runAcp(
     const tool = parsed.data.toolCall;
     const mutation = tool.kind !== 'read';
     const paths = tool.locations.map(({ path }) => path);
-    if (seen.size >= 128 || seen.has(tool.toolCallId) || (mutation && !writes)) return refused;
+    if (seen.size >= 128 || seen.has(tool.toolCallId)) return refused;
     const diffs = tool.content?.filter((entry) => entry.type === 'diff') ?? [];
     if (
       mutation &&
@@ -206,13 +254,7 @@ export async function runAcp(
   };
   signal.addEventListener('abort', interrupt);
   try {
-    const init = initSchema.parse(
-      await peer.request('initialize', {
-        protocolVersion: 1,
-        clientCapabilities: {},
-        clientInfo: { name: 'harness-studio', version: '0.1.0' },
-      }),
-    );
+    const init = await initializeAcp(peer, cliVersion);
     const resume = request.resumeSession;
     if (resume && !init.agentCapabilities?.loadSession)
       throw new Error('ACP resume is unavailable.');
@@ -238,32 +280,7 @@ export async function runAcp(
     );
     sessionId = session.sessionId ?? resume;
     if (!sessionId || (resume && resume !== sessionId)) throw new Error('Unexpected ACP session.');
-    let options = session.configOptions;
-    for (const [category, value] of [
-      ['mode', mode],
-      ['model', target.model],
-      ['thought_level', target.effort],
-    ] as const) {
-      const option = options.find((item) => (item.category ?? item.id) === category);
-      if (!option) throw new Error('ACP has no explicit option for the requested profile.');
-      if (option.currentValue !== value) {
-        options = configSchema.parse(
-          await peer.request('session/set_config_option', {
-            sessionId,
-            configId: option.id,
-            value,
-          }),
-        ).configOptions;
-      }
-    }
-    const current = (category: string) =>
-      options.find((item) => (item.category ?? item.id) === category)?.currentValue;
-    if (
-      current('mode') !== mode ||
-      current('model') !== target.model ||
-      current('thought_level') !== target.effort
-    )
-      throw new Error('ACP effective profile differs from the verified target.');
+    await configureAcp(peer, sessionId, session, target, mode);
     await request.beforeSend(readAcpProfile(session));
     request.onSession?.(sessionId);
     signal.throwIfAborted();
@@ -322,6 +339,8 @@ export async function runAcp(
 export async function probeAcp(
   resolved: Awaited<ReturnType<typeof resolveProviderCommand>>,
   cwd: string,
+  cliVersion: string,
+  target?: TurnRequest['target'],
 ) {
   const child = spawnSafe(resolved.command, ['acp', '--stdio', '--sandbox'], {
     cwd,
@@ -337,16 +356,13 @@ export async function probeAcp(
   }
   const peer = new JsonlPeer({ input: stdout, output: stdin });
   try {
-    const response = initSchema.parse(
-      await peer.request('initialize', {
-        protocolVersion: 1,
-        clientCapabilities: {},
-        clientInfo: { name: 'harness-studio', version: '0.1.0' },
-      }),
-    );
-    if (response.agentInfo?.version !== '1.5.24')
-      throw new Error('ACP version has not been validated.');
-    return readAcpProfile(await peer.request('session/new', { cwd, mcpServers: [] }));
+    const response = await initializeAcp(peer, cliVersion);
+    const session = sessionSchema.parse(await peer.request('session/new', { cwd, mcpServers: [] }));
+    if (target) {
+      if (!session.sessionId) throw new Error('ACP readiness session missing.');
+      await configureAcp(peer, session.sessionId, session, target, 'plan');
+    }
+    return { ...readAcpProfile(session), serverVersion: response.agentInfo?.version };
   } finally {
     peer.close();
     await child.kill();

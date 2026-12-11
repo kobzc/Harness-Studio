@@ -3,9 +3,19 @@ import { PlanIdSchema } from '@hs/protocol';
 import { z } from 'zod';
 import { composeCoverage } from '../../billing/compose-coverage.js';
 import { ClaudeTokenNormalizer } from '../../telemetry/normalize/claude.js';
-import { parseAntigravityUsagePayload } from '../../telemetry/quota/antigravity.js';
+import {
+  ANTIGRAVITY_USAGE_ARGS,
+  parseAntigravityUsagePayload,
+} from '../../telemetry/quota/antigravity.js';
 import { parseClaudeUsageOutput } from '../../telemetry/quota/claude.js';
 import { executeAcp, probeAcp } from './acp.js';
+import {
+  AGY_JSON_CREDITS_VERSION,
+  ANTIGRAVITY_CREDITS_ARGS,
+  AntigravityUsage,
+  antigravityAcpVersion,
+  antigravityCreditBalance,
+} from './antigravity-observation.js';
 import {
   type OperationalAdapter,
   type TurnRequest,
@@ -19,7 +29,6 @@ const AuthStatus = z.object({
   authMethod: z.string().nullish(),
   orgName: z.string().nullish(),
   subscriptionType: z.string().nullish(),
-  accountId: z.string().min(1).max(256).nullish(),
   orgId: z.string().min(1).max(256).nullish(),
 });
 const ClaudeResult = z.object({
@@ -34,6 +43,19 @@ const ClaudeResult = z.object({
   model_usage_since_last_result: z.record(z.string(), z.unknown()).optional(),
 });
 type Resolved = Awaited<ReturnType<typeof resolveProviderCommand>>;
+
+async function readClaudeAuth(resolved: Resolved, cwd: string) {
+  const reply = await readCommand(resolved, cwd, ['auth', 'status']);
+  const status = AuthStatus.parse(JSON.parse(reply.stdout));
+  return {
+    status,
+    subscription: reply.code === 0 && status.loggedIn && status.authMethod === 'claude.ai',
+  };
+}
+
+function sameClaudeIdentity(first: z.infer<typeof AuthStatus>, second: z.infer<typeof AuthStatus>) {
+  return first.orgId === second.orgId && first.subscriptionType === second.subscriptionType;
+}
 export function claudeToolArgs(request: Pick<TurnRequest, 'access' | 'bridgeUrl'>): string[] {
   const writes = request.access === 'isolated_write';
   if (writes && !request.bridgeUrl)
@@ -301,35 +323,34 @@ export const claudeAdapter: OperationalAdapter = {
   provider: 'claude',
   runtime: 'claude-streamjson',
   composesCoverage: true,
-  supportsReadOnlyAdmission: (release) =>
-    release === '2.1.334' && approvedClaudePlanTargets.length > 0,
+  supportsReadOnlyAdmission: (release, target) =>
+    release === '2.1.334' &&
+    (target ? claudePlanTargetApproved(target.model) : approvedClaudePlanTargets.length > 0),
   async open(cwd) {
     const resolved = await resolveProviderCommand('claude');
     const cliVersion = await version(resolved, cwd);
     return {
       async probe(scope) {
-        const reply = await readCommand(resolved, cwd, ['auth', 'status']);
-        const status = AuthStatus.parse(JSON.parse(reply.stdout));
+        const { status, subscription } = await readClaudeAuth(resolved, cwd);
         const plan = PlanIdSchema.safeParse(
           `claude:${status.subscriptionType?.toLowerCase()}`,
         ).data;
-        const active =
-          reply.code === 0 &&
-          status.loggedIn &&
-          status.authMethod === 'claude.ai' &&
-          cliVersion === '2.1.334';
-        const activeId = status.accountId ?? status.orgId;
-        const usage = active
-          ? await readCommand(resolved, cwd, [
-              '-p',
-              '/usage',
-              '--output-format',
-              'json',
-              ...claudeToolArgs({ access: 'read_only' }),
-            ])
-          : null;
+        const active = subscription && cliVersion === '2.1.334';
+        const orgId = status.orgId;
+        const usage =
+          active && orgId && plan
+            ? await readCommand(resolved, cwd, [
+                '-p',
+                '/usage',
+                '--output-format',
+                'json',
+                ...claudeToolArgs({ access: 'read_only' }),
+              ])
+            : null;
+        const after = usage ? await readClaudeAuth(resolved, cwd) : null;
+        const confirmed = after?.subscription === true && sameClaudeIdentity(status, after.status);
         const report =
-          usage?.code === 0
+          confirmed && usage?.code === 0
             ? z
                 .object({
                   is_error: z.literal(false),
@@ -353,7 +374,8 @@ export const claudeAdapter: OperationalAdapter = {
               : ('unknown' as const),
           workspaceName: status.orgName ?? null,
           plan: status.subscriptionType ?? null,
-          accountObserved: !!activeId,
+          accountObserved: false,
+          stableWorkspaceObserved: confirmed && !!orgId,
           quota,
           ordinaryUsageAllowed: report ? true : null,
           models: approvedClaudePlanTargets.map((id) => ({
@@ -363,15 +385,15 @@ export const claudeAdapter: OperationalAdapter = {
           })),
         };
         const identity =
-          active && activeId && plan
+          active && confirmed && orgId && plan
             ? {
-                nativeAccountId: activeId,
-                nativeWorkspaceId: status.orgId ?? null,
-                accountKind: status.orgId ? ('workspace' as const) : ('personal' as const),
+                nativeAccountId: orgId,
+                nativeWorkspaceId: orgId,
+                accountKind: 'workspace' as const,
                 mode: 'subscription' as const,
                 plan,
                 planRaw: status.subscriptionType ?? null,
-                source: 'claude auth status',
+                source: 'claude auth status:orgId',
                 cliVersion,
               }
             : null;
@@ -406,7 +428,7 @@ export const antigravityAdapter: OperationalAdapter = {
     const cliVersion = await version(resolved, cwd);
     return {
       async probe(scope, preparedProfile) {
-        if (cliVersion !== '1.5.23')
+        if (!antigravityAcpVersion(cliVersion))
           return {
             connection: {
               ...unchecked('antigravity', 'agy-acp'),
@@ -416,31 +438,21 @@ export const antigravityAdapter: OperationalAdapter = {
             authorization: null,
           };
         const [usage, credits, profile] = await Promise.all([
-          readCommand(resolved, cwd, ['-p', '/usage', '--output-format', 'json']),
-          readCommand(resolved, cwd, ['-p', '/credits', '--output-format', 'json']),
-          preparedProfile ?? probeAcp(resolved, cwd).catch(() => null),
+          readCommand(resolved, cwd, [...ANTIGRAVITY_USAGE_ARGS]),
+          cliVersion === AGY_JSON_CREDITS_VERSION
+            ? readCommand(resolved, cwd, [...ANTIGRAVITY_CREDITS_ARGS]).catch(() => null)
+            : null,
+          preparedProfile ?? probeAcp(resolved, cwd, cliVersion).catch(() => null),
         ]);
         const plan = profile?.tier === 'g1-pro-tier' ? 'antigravity:pro' : 'unknown';
         const payload: unknown = JSON.parse(usage.stdout);
-        const usageReport = z
-          .object({ num_turns: z.literal(0), command: z.object({ name: z.literal('usage') }) })
-          .safeParse(payload);
+        const usageReport = AntigravityUsage.safeParse(payload);
         const quota =
           usage.code === 0 && usageReport.success
             ? (await parseAntigravityUsagePayload(payload, { plan })).windows
             : [];
         const credit =
-          credits.code === 0
-            ? z
-                .object({
-                  num_turns: z.literal(0),
-                  command: z.object({
-                    name: z.literal('credits'),
-                    data: z.object({ remaining_credits: z.number().nonnegative() }),
-                  }),
-                })
-                .safeParse(JSON.parse(credits.stdout)).data?.command.data.remaining_credits
-            : undefined;
+          credits?.code === 0 ? antigravityCreditBalance(JSON.parse(credits.stdout)) : undefined;
         const goodQuota = quota.some(
           (window) => window.bucket === 'gemini' && window.state === 'observed',
         );

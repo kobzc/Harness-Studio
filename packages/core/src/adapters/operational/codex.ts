@@ -61,6 +61,24 @@ const Quota = z.object({
   rateLimits: NativeLimits.optional(),
   rateLimitsByLimitId: z.object({ codex: NativeLimits.optional() }).nullish(),
 });
+type Limits = z.infer<typeof NativeLimits>;
+
+function codexLimits(data: z.infer<typeof Quota>): Limits[] {
+  return [data.rateLimits, data.rateLimitsByLimitId?.codex].filter(
+    (report) => report !== undefined,
+  );
+}
+
+function noCredits(report: Limits) {
+  const { credits, spendControlReached } = report;
+  // Team returns an explicit null balance when both credit flags are false.
+  return (
+    !credits.hasCredits &&
+    !credits.unlimited &&
+    !spendControlReached &&
+    (credits.balance === null || /^0(?:\.0+)?$/.test(credits.balance))
+  );
+}
 async function listNativeModels(peer: CodexPeer) {
   const data: z.infer<typeof Models>['data'] = [];
   const seen = new Set<string>();
@@ -182,19 +200,10 @@ export async function observeCodex(
     const observed = Quota.safeParse(limits.value);
     if (observed.success) {
       accountId = observed.data.accountId ?? undefined;
-      const reports = [observed.data.rateLimits, observed.data.rateLimitsByLimitId?.codex].filter(
-        (item) => item !== undefined,
-      );
+      const reports = codexLimits(observed.data);
       const withoutCharges =
         reports.length > 0 &&
-        reports.every(
-          (item) =>
-            item.planType === response.account?.planType &&
-            !item.credits.hasCredits &&
-            !item.credits.unlimited &&
-            item.credits.balance === '0' &&
-            !item.spendControlReached,
-        );
+        reports.every((item) => item.planType === response.account?.planType && noCredits(item));
       usageAllowed =
         withoutCharges &&
         observed.data.ordinaryUsageAllowed === true &&
@@ -225,7 +234,6 @@ export async function observeCodex(
       ? {
           nativeAccountId: JSON.stringify([response.userId, accountId]),
           nativeWorkspaceId: null,
-          accountKind: 'personal' as const,
           identityKind: 'observed_pair' as const,
           mode: 'subscription' as const,
           plan,
@@ -253,7 +261,12 @@ export async function observeCodex(
   };
 }
 
-export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<TurnResult> {
+type ThreadRequest = Pick<
+  TurnRequest,
+  'target' | 'worktree' | 'access' | 'signal' | 'resumeSession' | 'bridgeUrl' | 'approveTool'
+>;
+
+async function prepareCodexThread(peer: CodexPeer, request: ThreadRequest, ephemeral = false) {
   const { signal, target, worktree } = request;
   if (
     target.provider !== 'codex' ||
@@ -314,7 +327,7 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
           threadId: request.resumeSession,
           excludeTurns: true,
         })
-      : await peer.request('thread/start', { ...common, ephemeral: false }),
+      : await peer.request('thread/start', { ...common, ephemeral }),
   );
   if (
     !sameFilesystemPath(thread.cwd, worktree) ||
@@ -331,6 +344,13 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
     throw new Error('Codex returned a different execution target');
   }
 
+  return thread;
+}
+
+export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<TurnResult> {
+  const { signal, target, worktree } = request;
+  const thread = await prepareCodexThread(peer, request);
+  const writes = request.access === 'isolated_write';
   const sessionRef = thread.thread.id;
   let turnId: string | undefined;
   let text = '';
@@ -378,11 +398,23 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
     }
     if (method === 'account/rateLimits/updated') {
       const limits = Quota.safeParse(params);
-      if (limits.success && limits.data.ordinaryUsageAllowed === false) {
-        const windows = limits.data.rateLimitsByLimitId?.codex ?? limits.data.rateLimits;
+      const reports = limits.success ? codexLimits(limits.data) : [];
+      const chargesBlocked = reports.length > 0 && reports.every(noCredits);
+      const ordinary = limits.success && limits.data.ordinaryUsageAllowed === true;
+      if (
+        !chargesBlocked ||
+        !ordinary ||
+        reports.some((report) => report.rateLimitReachedType !== null)
+      ) {
         quotaStop =
-          (windows?.primary?.usedPercent ?? 0) >= 100 ||
-          (windows?.secondary?.usedPercent ?? 0) >= 100;
+          chargesBlocked &&
+          limits.success &&
+          limits.data.ordinaryUsageAllowed === false &&
+          reports.some(
+            (report) =>
+              (report.primary?.usedPercent ?? 0) >= 100 ||
+              (report.secondary?.usedPercent ?? 0) >= 100,
+          );
         if (!quotaStop) request.onPolicyViolation?.('billing');
         abort();
       }
@@ -512,7 +544,7 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
     const turn = {
       threadId: sessionRef,
       cwd: worktree,
-      approvalPolicy,
+      approvalPolicy: thread.approvalPolicy,
       serviceTierForTurn: 'default',
       sandboxPolicy: thread.sandbox,
       model: target.model,
@@ -537,77 +569,106 @@ export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<T
   }
 }
 
-// Promotion requires the independent X1/X2 acceptance recorded in ADR-0024.
-const readOnlyReleases: ReadonlySet<string> = new Set();
+// Add the exact profile after independent X1/X2 acceptance under ADR-0024.
+const approvedReadOnlyProfiles: readonly { version: string; model: string; effort: string }[] = [];
+
+export async function openCodex(cwd: string) {
+  const resolved = await resolveProviderCommand('codex');
+  const cliVersion = await version(resolved, cwd);
+  const child = spawnSafe(resolved.command, ['app-server'], {
+    cwd,
+    env: resolved.env,
+    stdin: 'pipe',
+    streamStdout: true,
+  });
+  if (!child.stdin || !child.stdout) {
+    await child.kill();
+    throw new Error('Codex streams unavailable');
+  }
+  const rpc = new JsonlPeer({ input: child.stdout, output: child.stdin, omitJsonrpc: true });
+  const activity = watchProviderActivity(child);
+  const stop = async () => {
+    rpc.close();
+    activity.stop();
+    child.stdin?.destroy();
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    await child.kill();
+    await child.result.catch(() => undefined);
+  };
+  const peer: CodexPeer = guardedPeer(Object.assign(rpc, { stop }), FORBIDDEN_CODEX_METHODS);
+  const probe = async (scope?: AuthorizationScope) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        observeCodex(peer, cliVersion, scope),
+        new Promise<never>((_, fail) => {
+          timer = setTimeout(() => fail(new Error('Codex discovery timed out')), 7000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    await Promise.race([
+      initializeCodex(peer),
+      new Promise<void>((_, fail) => {
+        const timer = setTimeout(() => fail(new Error('Codex initialization timed out')), 5000);
+        timer.unref();
+      }),
+    ]);
+    return {
+      probe,
+      async inspectReadOnly(target: TurnRequest['target']) {
+        if (cliVersion !== '0.173.0')
+          throw new Error('Codex runtime schema has not been validated');
+        const signal = AbortSignal.timeout(7000);
+        const thread = await Promise.race([
+          prepareCodexThread(peer, { target, worktree: cwd, access: 'read_only', signal }, true),
+          new Promise<never>((_, reject) =>
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+          ),
+        ]);
+        return {
+          model: thread.model,
+          effort: thread.reasoningEffort ?? null,
+          tier: thread.serviceTier,
+          sandbox: thread.sandbox.type,
+          networkAccess: thread.sandbox.networkAccess,
+        };
+      },
+      run: (request: TurnRequest) => {
+        if (cliVersion !== '0.173.0')
+          throw new Error('Codex runtime schema has not been validated');
+        return Promise.race([
+          runCodex(peer, request),
+          child.result.then(() => {
+            throw new Error(activity.timedOut() ? 'Codex idle timeout' : 'Codex process exited');
+          }),
+        ]);
+      },
+      close: stop,
+    };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
 
 export const codexAdapter: OperationalAdapter = {
   provider: 'codex',
   runtime: 'codex-appserver',
   composesCoverage: true,
-  supportsReadOnlyAdmission: (release) => readOnlyReleases.has(release),
-  async open(cwd) {
-    const resolved = await resolveProviderCommand('codex');
-    const cliVersion = await version(resolved, cwd);
-    const child = spawnSafe(resolved.command, ['app-server'], {
-      cwd,
-      env: resolved.env,
-      stdin: 'pipe',
-      streamStdout: true,
-    });
-    if (!child.stdin || !child.stdout) {
-      await child.kill();
-      throw new Error('Codex streams unavailable');
-    }
-    const rpc = new JsonlPeer({ input: child.stdout, output: child.stdin, omitJsonrpc: true });
-    const activity = watchProviderActivity(child);
-    const stop = async () => {
-      rpc.close();
-      activity.stop();
-      child.stdin?.destroy();
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-      await child.kill();
-      await child.result.catch(() => undefined);
-    };
-    const peer: CodexPeer = guardedPeer(Object.assign(rpc, { stop }), FORBIDDEN_CODEX_METHODS);
-    const probe = async (scope?: AuthorizationScope) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        return await Promise.race([
-          observeCodex(peer, cliVersion, scope),
-          new Promise<never>((_, fail) => {
-            timer = setTimeout(() => fail(new Error('Codex discovery timed out')), 7000);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timer);
-      }
-    };
-    try {
-      await Promise.race([
-        initializeCodex(peer),
-        new Promise<void>((_, fail) => {
-          const timer = setTimeout(() => fail(new Error('Codex initialization timed out')), 5000);
-          timer.unref();
-        }),
-      ]);
-      return {
-        probe,
-        run: (request) => {
-          if (cliVersion !== '0.173.0')
-            throw new Error('Codex runtime schema has not been validated');
-          return Promise.race([
-            runCodex(peer, request),
-            child.result.then(() => {
-              throw new Error(activity.timedOut() ? 'Codex idle timeout' : 'Codex process exited');
-            }),
-          ]);
-        },
-        close: stop,
-      };
-    } catch (error) {
-      await stop();
-      throw error;
-    }
-  },
+  supportsReadOnlyAdmission: (release, target) =>
+    approvedReadOnlyProfiles.some(
+      (profile) =>
+        release === profile.version &&
+        (!target ||
+          (target.model === profile.model &&
+            target.effort === profile.effort &&
+            target.serviceTier === 'standard' &&
+            target.speed === 'standard')),
+    ),
+  open: openCodex,
 };

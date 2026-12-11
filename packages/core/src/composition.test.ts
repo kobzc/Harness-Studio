@@ -551,8 +551,7 @@ describe('quota.refresh without a scheduler', () => {
 });
 
 /**
- * Exact argv (command basename + args) of the M0-validated zero-turn quota reads
- * (ADR-0003/0004, docs/m0: `num_turns: 0`). These are the shapes the real readers build.
+ * Exact argv (command basename + args) of the validated zero-turn quota reads.
  * Anything else carrying a turn token fails the guard.
  */
 const ZERO_TURN_ALLOW_LIST: ReadonlyArray<readonly string[]> = [
@@ -573,8 +572,8 @@ const ZERO_TURN_ALLOW_LIST: ReadonlyArray<readonly string[]> = [
     '--model',
     'haiku',
   ],
-  // Antigravity: CLI-answered `/usage` (P1/P13: num_turns 0, zeroNewConversations).
-  ['agy', '-p', '/usage', '--output-format', 'json'],
+  // Antigravity: standalone usage subcommand, with no prompt argument.
+  ['agy', 'usage', '--json'],
 ];
 
 function commandBaseName(command: string): string {
@@ -620,9 +619,10 @@ describe('no-turn guard', () => {
   test('the allow-list is exact: any deviation from the zero-turn shapes is rejected', () => {
     const exe = (name: string) => `C:\\bin\\${name}.exe`;
     expect(classifySpawn({ command: exe('codex'), args: ['app-server'] })).toBe('allowed');
+    expect(classifySpawn({ command: '/usr/bin/agy', args: ['usage', '--json'] })).toBe('allowed');
     expect(
-      classifySpawn({ command: '/usr/bin/agy', args: ['-p', '/usage', '--output-format', 'json'] }),
-    ).toBe('allowed');
+      classifySpawn({ command: exe('agy'), args: ['-p', '/usage', '--output-format', 'json'] }),
+    ).toBe('turn');
     expect(classifySpawn({ command: exe('codex'), args: ['exec', 'fix the bug'] })).toBe('turn');
     expect(classifySpawn({ command: exe('claude'), args: ['-p', 'hello'] })).toBe('turn');
     expect(
