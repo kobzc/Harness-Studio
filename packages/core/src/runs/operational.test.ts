@@ -28,11 +28,13 @@ import {
   claudeToolArgs,
 } from '../adapters/operational/stream-adapters.js';
 import { COVERAGE_CATALOG_VERSION } from '../billing/compose-coverage.js';
+import { projectFileTools } from '../bridge/project-files.js';
 import { migrate } from '../db/migrate.js';
 import { createRepositories } from '../db/repos/index.js';
 import { ProjectContextRepo } from '../db/repos/project-context.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
 import { createIsolatedWorktree } from '../git/isolated-worktree.js';
+import { operationalBaseline } from '../git/project-workspace.js';
 import { fixtureTreeSnapshot } from '../git/tree-hash.js';
 import type {
   JsonlPeerLike,
@@ -42,6 +44,7 @@ import type {
 import { ManualTurns } from '../sessions/manual-turns.js';
 import { activeCacheProfiles, calibrateProjectCache } from '../sessions/warm-cache.js';
 import { StorageService } from '../storage/service.js';
+import { TasksService } from '../tasks/service.js';
 import { continuationPlan } from './continuation.js';
 import { existingOperationalAdapters, OperationalService } from './operational.js';
 import { OperationalStore } from './operational-store.js';
@@ -565,6 +568,68 @@ it('cannot combine resumed cache measurements from different authenticated conte
 });
 
 describe('native provider control boundary', () => {
+  it.each(['plain folder', 'unborn repository'])(
+    'preserves local documents and isolates approved edits in a %s',
+    async (kind) => {
+      const local = join(folder, kind);
+      await mkdir(local);
+      if (kind === 'unborn repository') execFileSync('git', ['init', local]);
+      const project = store.repos.projects.add({ rootPath: local, allowedProviders: ['codex'] });
+      await writeFile(join(local, 'PLANO_PORTFOLIO.md'), 'work in progress');
+      await writeFile(join(local, '.gitignore'), 'cache/\n');
+      const tasks = new TasksService({
+        projectsRepo: store.repos.projects,
+        tasksRepo: store.repos.tasks,
+      });
+      const task = await tasks.create({ projectId: project.id, title: 'Revisar plano local' });
+      expect(task.baseSha).toBe('UNBORN');
+      const { repository, head } = await operationalBaseline(project, folder);
+      const worktreeParent = join(folder, 'worktrees');
+      await mkdir(worktreeParent, { recursive: true });
+      const isolated = join(worktreeParent, 'context-test');
+      await createIsolatedWorktree(repository, folder, isolated, head);
+      const approve = vi.fn(async () => true);
+      const tools = projectFileTools(local, true, new AbortController().signal, async () => {}, {
+        root: isolated,
+        base: head,
+        gitConfig: [],
+        approve,
+      });
+      const call = (name: string, args: object) =>
+        tools.find((tool) => tool.name === name)?.call(args);
+      const name = 'PLANO_PORTFOLIO.md';
+      expect(await call('list_project_files', { path: '' })).toMatchObject({
+        entries: expect.arrayContaining(
+          [{ name }, { name: '.gitignore' }].map(({ name }) => expect.objectContaining({ name })),
+        ),
+      });
+      const read = (await call('read_project_text', { path: name })) as {
+        content: string;
+        sha256: string;
+      };
+      expect(read.content).toBe('work in progress');
+      await call('save_project_text', {
+        path: name,
+        content: 'agent proposal',
+        sha256: read.sha256,
+      });
+      await call('save_project_text', { path: 'specs/next.md', content: '# Next', sha256: null });
+      expect(approve).toHaveBeenCalledTimes(2);
+      expect(await call('read_project_text', { path: name })).toMatchObject({
+        content: 'agent proposal',
+        source: 'isolated',
+      });
+      expect(await call('read_project_text', { path: name, source: 'local' })).toMatchObject({
+        content: 'work in progress',
+        source: 'local',
+      });
+      expect(await readFile(join(isolated, 'specs', 'next.md'), 'utf8')).toBe('# Next');
+      await expect(readFile(join(local, 'specs', 'next.md'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    },
+    20_000,
+  );
   it('uses a personal scope only if native identity explicitly declares it and keeps attestations scoped', () => {
     const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
     const repo = store.repos.providerContexts;
@@ -1075,12 +1140,22 @@ describe('native provider control boundary', () => {
       title: 'Scoped peer review',
       baseSha: '0'.repeat(40),
     });
+    await writeFile(join(root, 'PLANO_PORTFOLIO.md'), 'draft before delegation');
     const call = async (bridge: string, method: string, params: object = {}, origin?: string) =>
       fetch(bridge, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(origin ? { Origin: origin } : {}) },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       });
+    const readPlan = async (bridge: string) => {
+      const result = await (
+        await call(bridge, 'tools/call', {
+          name: 'read_project_text',
+          arguments: { path: 'PLANO_PORTFOLIO.md' },
+        })
+      ).json();
+      return JSON.parse(result.result.content[0].text);
+    };
     const proofs = async (provider: 'codex' | 'claude') => {
       const proof = nativeEvidence(
         project,
@@ -1110,6 +1185,10 @@ describe('native provider control boundary', () => {
             expect(list.result.tools.map((tool: { name: string }) => tool.name)).toContain(
               'hs_delegate_peer',
             );
+            expect(await readPlan(bridge)).toMatchObject({
+              content: 'draft before delegation',
+              source: 'local',
+            });
             const args = { role: 'review', target: claudeTarget, prompt: 'Review scoped changes.' };
             const requestPeer = async (arguments_: object) =>
               (
@@ -1150,6 +1229,10 @@ describe('native provider control boundary', () => {
             await request.beforeSend();
             const bridge = request.bridgeUrl ?? '';
             await call(bridge, 'initialize', { protocolVersion: '2025-06-18' });
+            expect(await readPlan(bridge)).toMatchObject({
+              content: 'updated after delegation',
+              source: 'local',
+            });
             const args = {
               name: 'hs_submit_review',
               arguments: { verdict: 'pass', summary: 'Reviewed scoped files.' },
@@ -1216,6 +1299,7 @@ describe('native provider control boundary', () => {
     expect(pendingWrite.authorization).toBe('awaiting_native_evidence');
     const approved = await service.prepareDelegation(project, next.id, route);
     const duplicate = await service.prepareDelegation(project, next.id, route);
+    await writeFile(join(root, 'PLANO_PORTFOLIO.md'), 'updated after delegation');
     const peer = await service.confirm(project.id, approved.id, route);
     await vi.waitFor(() => expect(store.get(project.id, peer.id)?.status).toBe('done'), {
       timeout: 5000,
@@ -1343,7 +1427,8 @@ describe('native provider control boundary', () => {
       specRef: 'AC-OPS',
       baseSha: 'UNBORN',
     });
-    await writeFile(join(root, 'source.txt'), 'local user draft');
+    let localDraft = 'local user draft';
+    await writeFile(join(root, 'source.txt'), localDraft);
     let workspace = 'workspace-A';
     let next: 'waiting_quota' | 'done' = 'waiting_quota';
     const launched = vi.fn();
@@ -1363,6 +1448,23 @@ describe('native provider control boundary', () => {
             await request.beforeSend();
             launched(request.prompt);
             expect(await readFile(join(request.worktree, 'source.txt'), 'utf8')).toBe('committed');
+            const call = async (method: string, params: object) =>
+              (
+                await fetch(request.bridgeUrl ?? '', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+                })
+              ).json();
+            await call('initialize', {});
+            const local = await call('tools/call', {
+              name: 'read_project_text',
+              arguments: { path: 'source.txt' },
+            });
+            expect(JSON.parse(local.result.content[0].text)).toMatchObject({
+              content: localDraft,
+              source: 'local',
+            });
             request.onEvent({ type: 'message', text: 'A streamed fragment' });
             return {
               status: next,
@@ -1476,6 +1578,8 @@ describe('native provider control boundary', () => {
     );
     expect(premature.authorization).toBe('awaiting_native_evidence');
     next = 'done';
+    localDraft = 'edited after checkpoint';
+    await writeFile(join(root, 'source.txt'), localDraft);
     await operations.probe('claude');
     const codexBefore = store.repos.providerContexts.current('codex');
     const claudeBefore = store.repos.providerContexts.current('claude');
@@ -1683,6 +1787,7 @@ describe('native provider control boundary', () => {
 
   it('keeps write evidence separate and attributes feedback only to a completed effective target', async () => {
     const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
+    await writeFile(join(root, 'source.txt'), 'local before writing');
     const task = store.repos.tasks.create({
       projectId: project.id,
       title: 'Write fixture',
@@ -1709,10 +1814,30 @@ describe('native provider control boundary', () => {
           async run(request) {
             expect(request.access).toBe('isolated_write');
             await request.beforeSend();
-            expect(
-              await request.approveTool?.('isolated_patch', ['source.txt'], 'isolated edit'),
-            ).toBe(true);
-            await writeFile(join(request.worktree, 'source.txt'), 'isolated result');
+            const rpc = async (method: string, params: object) =>
+              (
+                await fetch(request.bridgeUrl ?? '', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+                })
+              ).json();
+            await rpc('initialize', {});
+            const result = await rpc('tools/call', {
+              name: 'read_project_text',
+              arguments: { path: 'source.txt' },
+            });
+            const file = JSON.parse(result.result.content[0].text);
+            expect(file.content).toBe('local before writing');
+            const saved = await rpc('tools/call', {
+              name: 'save_project_text',
+              arguments: {
+                path: 'source.txt',
+                content: 'isolated result',
+                sha256: file.sha256,
+              },
+            });
+            expect(saved.result.isError).toBeUndefined();
             return {
               status: 'done',
               sessionRef: 'write-session',
@@ -1776,7 +1901,7 @@ describe('native provider control boundary', () => {
     await vi.waitFor(() => expect(store.get(project.id, run.id)?.status).toBe('done'), {
       timeout: 7000,
     });
-    expect(await readFile(join(root, 'source.txt'), 'utf8')).toBe('committed');
+    expect(await readFile(join(root, 'source.txt'), 'utf8')).toBe('local before writing');
     expect(await readFile(join(run.worktree ?? '', 'source.txt'), 'utf8')).toBe('isolated result');
     const draft = operations.adoptWriteRun(project, run.id);
     expect(draft).toMatchObject({ worktree: run.worktree, taskId: task.id, baseSha: run.baseSha });

@@ -628,6 +628,17 @@ async function verifySetupUpgrade(webviewVersion) {
   );
   assert.deepEqual(await desktopRpc('routing.history', scope), []);
   assert.deepEqual(await desktopRpc('dispatch.options', scope), []);
+
+  const localPlan = '# Plano local\nDocumento novo fora do índice Git.\n';
+  await writeFile(join(fixture, 'PLANO_PORTFOLIO.md'), localPlan);
+  const answer = await desktopRpc('chat.ask', {
+    ...scope,
+    text: 'Ler PLANO_PORTFOLIO.md',
+    locale: 'pt-BR',
+  });
+  assert.equal(answer.intent, 'project_files');
+  assert.equal(answer.blocks[0]?.data.text, localPlan);
+  checks.push('Zero-Quota read the untracked project plan locally in the migrated workspace');
   await button('Harness Studio · abrir o Dispatcher');
   await clickText('Direto', 'label');
   await directProviderFor('codex');
@@ -643,6 +654,7 @@ async function verifySetupUpgrade(webviewVersion) {
   assert.deepEqual(await desktopRpc('routing.history', scope), []);
   await assert.rejects(readFile(join(fixture, '.git', 'HEAD')), { code: 'ENOENT' });
   assert.equal(await readFile(sample, 'utf8'), initialText);
+  assert.equal(await readFile(join(fixture, 'PLANO_PORTFOLIO.md'), 'utf8'), localPlan);
   await screenshot('direct-without-git');
   checks.push(
     'The prior project can chat directly with its files unchanged and no Git baseline or routing policy',

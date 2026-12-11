@@ -43,12 +43,13 @@ import { ToolApprovals } from '../bridge/approvals.js';
 import { claudePermissionTool } from '../bridge/claude-permissions.js';
 import { DelegationQueue } from '../bridge/delegation.js';
 import { type BridgeTool, openMcpBridge } from '../bridge/mcp.js';
+import { projectFileTools } from '../bridge/project-files.js';
 import type { ProviderContextsRepo } from '../db/repos/provider-contexts.js';
-import { runGit, sameFilesystemPath } from '../git/git.js';
-import { createIsolatedWorktree } from '../git/isolated-worktree.js';
+import { sameFilesystemPath } from '../git/git.js';
+import { createIsolatedWorktree, isolatedGitConfig } from '../git/isolated-worktree.js';
+import { operationalBaseline, registeredOperationalWorktree } from '../git/project-workspace.js';
 import { getGitStatus } from '../git/status.js';
 import { fixtureTreeSnapshot } from '../git/tree-hash.js';
-import { listWorktrees } from '../git/worktrees.js';
 import { CommandNotFoundError } from '../proc/resolve-command.js';
 import { redact } from '../raw/redact.js';
 import { checkpointContext, continuationPlan } from './continuation.js';
@@ -132,6 +133,7 @@ interface Preparation {
   proposal: OperationalProposal;
   project: Project;
   headSha: string;
+  repository: string;
   binding: ReadOnlyAdmission | null;
   policyVersion: number;
   planRevision: number;
@@ -332,6 +334,10 @@ export class OperationalService {
     return work;
   }
 
+  ownsWorktree(project: Project, path: string) {
+    return registeredOperationalWorktree(project, this.dataDir, path);
+  }
+
   private async prepareWriteDraft(
     project: Project,
     taskId: string,
@@ -344,8 +350,8 @@ export class OperationalService {
       .prepare(`SELECT id, task_id AS taskId, worktree, base_sha AS baseSha
       FROM workspace_drafts WHERE project_id = ? AND task_id = ?`)
       .get(project.id, taskId) as WriteDraft | undefined;
+    const { repository, head } = await operationalBaseline(project, this.dataDir);
     if (!draft) {
-      const head = (await runGit(root, ['rev-parse', '--verify', 'HEAD'])).stdout.trim();
       const dir = join(this.dataDir, 'worktrees');
       await mkdir(dir, { recursive: true });
       const id = `draft_${ulid()}`;
@@ -355,12 +361,9 @@ export class OperationalService {
         .prepare('INSERT INTO workspace_drafts VALUES (?, ?, ?, ?, ?)')
         .run(id, project.id, taskId, head, draft.worktree);
     }
-    const worktrees = await listWorktrees(root);
-    if (
-      !worktrees.some((row) => !row.isMain && sameFilesystemPath(row.path, draft?.worktree ?? ''))
-    ) {
+    if (!(await registeredOperationalWorktree(project, this.dataDir, draft.worktree))) {
       revalidate();
-      await createIsolatedWorktree(root, this.dataDir, draft.worktree, draft.baseSha);
+      await createIsolatedWorktree(repository, this.dataDir, draft.worktree, draft.baseSha);
     }
     return draft;
   }
@@ -517,17 +520,13 @@ export class OperationalService {
     const root = await realpath(project.rootPath);
     if (!sameFilesystemPath(root, project.rootPath))
       throw new OperationError('WORKTREE_CHANGED', 'The project root changed.');
-    const git = await runGit(root, ['rev-parse', '--verify', 'HEAD']);
-    const headSha = git.stdout.trim();
-    if (
-      !/^[0-9a-f]{40,64}$/i.test(headSha) ||
-      !project.allowedProviders.includes(request.target.provider)
-    ) {
+    if (!project.allowedProviders.includes(request.target.provider)) {
       throw new OperationError(
         'OPERATION_TARGET_DENIED',
-        'The target or committed project baseline is unavailable.',
+        'The provider is unavailable for this project policy.',
       );
     }
+    const { repository, head: headSha } = await operationalBaseline(project, this.dataDir);
     const access = request.access ?? 'read_only';
     const resume = request.previousRunId ? 'native' : (request.resume ?? 'capsule');
     const role = request.role ?? 'implementation';
@@ -682,8 +681,6 @@ export class OperationalService {
       checkpointId: request.checkpointId ?? null,
       ...(request.previousRunId ? { previousRunId: request.previousRunId } : {}),
       ...(step ? { stepId: step.id } : {}),
-      baselineExcludesChanges:
-        !source && !request.previousRunId && (await getGitStatus(project.rootPath)).length > 0,
       ...(context?.evidence.composition
         ? {
             coverageBasis: {
@@ -724,6 +721,7 @@ export class OperationalService {
       proposal,
       project,
       headSha,
+      repository,
       binding: approved && !waitingForReset ? admission.binding : null,
       policyVersion: route.policyVersion,
       planRevision: taskPlan.revision,
@@ -1002,8 +1000,8 @@ export class OperationalService {
     const selectedRoot = await realpath(project.rootPath);
     if (!sameFilesystemPath(selectedRoot, project.rootPath))
       throw new OperationError('WORKTREE_CHANGED', 'The project root changed.');
-    const head = (await runGit(selectedRoot, ['rev-parse', '--verify', 'HEAD'])).stdout.trim();
-    if (head !== draft.headSha)
+    const { repository, head } = await operationalBaseline(project, this.dataDir);
+    if (head !== draft.headSha || !sameFilesystemPath(repository, draft.repository))
       throw new OperationError('WORKTREE_CHANGED', 'The baseline changed after approval.');
     const worktrees = join(this.dataDir, 'worktrees');
     await mkdir(worktrees, { recursive: true });
@@ -1096,16 +1094,13 @@ export class OperationalService {
     let queueReset: string | undefined;
     try {
       if (source) {
-        const registered = (await listWorktrees(project.rootPath)).some(
-          (item) => !item.isMain && sameFilesystemPath(item.path, worktree),
-        );
-        if (!registered || !sameFilesystemPath(await realpath(worktree), worktree))
-          throw new Error('Checkpoint worktree moved');
+        const registered = await registeredOperationalWorktree(project, this.dataDir, worktree);
+        if (!registered) throw new Error('Checkpoint worktree moved');
         baseline = await fixtureTreeSnapshot(worktree);
         if (source.headSha !== baseline.headSha || source.treeStateHash !== baseline.treeStateHash)
           throw new Error('Checkpoint tree changed');
       } else {
-        await createIsolatedWorktree(project.rootPath, this.dataDir, worktree, attempt.baseSha);
+        await createIsolatedWorktree(draft.repository, this.dataDir, worktree, attempt.baseSha);
         baseline = await fixtureTreeSnapshot(worktree);
       }
       signal.throwIfAborted();
@@ -1168,6 +1163,23 @@ export class OperationalService {
       const notifyBridge = (type: string, payload: Record<string, unknown>) =>
         this.notify(this.store.append(attempt, type, payload));
       const tools: BridgeTool[] = [];
+      const gitConfig = await isolatedGitConfig(worktree, this.dataDir);
+      tools.push(
+        ...projectFileTools(
+          project.rootPath,
+          proposal.access === 'isolated_write',
+          signal,
+          async () => {
+            if (!isCurrent()) throw new Error('Project context is no longer authorized.');
+          },
+          {
+            root: worktree,
+            base: attempt.baseSha,
+            gitConfig,
+            approve: (path, detail) => approveTool('isolated_patch', [path], detail),
+          },
+        ),
+      );
       if (proposal.coordinator) {
         const { coordinator } = guard(
           proposal.taskId,
@@ -1240,7 +1252,8 @@ export class OperationalService {
         access: proposal.access,
         resumeSession: native,
         signal,
-        prompt: proposal.prompt,
+        prompt: `Use the Harness Studio MCP tools list_project_files and read_project_text to inspect the live project including untracked and uncommitted files. The native working directory is an isolated run worktree and may contain older files. Use save_project_text for authorized changes in the worktree.\n\n${proposal.prompt}`,
+        projectContext: true,
         beforeSend: async (profile) => {
           this.assertWritable?.();
           if (this.loginState(attempt.provider) === 'running')

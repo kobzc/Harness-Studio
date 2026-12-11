@@ -535,6 +535,7 @@ export const es: Record<MessageKey, string> = {
   'chat.chip.storage_status.label': 'Almacenamiento',
   'chat.chip.storage_status.prompt': '¿Cuánto almacenamiento local se usa?',
   'chat.intent.storage_status': 'Almacenamiento y memoria',
+  'chat.intent.project_files': 'Archivos del proyecto',
   'chat.intent.unknown': 'Fuera de la Capa 0',
 
   'settings.locale.es': 'Español',
@@ -652,6 +653,8 @@ export const es: Record<MessageKey, string> = {
   'direct.historyError': 'No se pudieron cargar las conversaciones.',
   'direct.files': 'Archivos',
   'direct.files.none': 'Sin archivos',
+  'direct.files.context':
+    'Sin archivos significa sin adjuntos. El agente puede leer la carpeta abierta.',
   'direct.files.read': 'Leer carpeta',
   'direct.files.write': 'Editar carpeta',
   'direct.reason.provider_unavailable':

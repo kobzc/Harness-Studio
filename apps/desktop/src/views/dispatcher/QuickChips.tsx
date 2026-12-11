@@ -2,7 +2,7 @@ import type { ChatIntent } from '@hs/protocol';
 import { Sparkles } from 'lucide-react';
 import { type MessageKey, useT } from '../../i18n';
 
-type ChipIntent = Exclude<ChatIntent, 'unknown'>;
+type ChipIntent = Exclude<ChatIntent, 'unknown' | 'project_files'>;
 
 /** Layer 0 quick chips; labels and prompts come from the catalog (`chat.chip.<intent>.*`). */
 export const QUICK_CHIP_INTENTS: readonly ChipIntent[] = [

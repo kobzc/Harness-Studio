@@ -34,12 +34,18 @@ export async function confinedPaths(worktree: string, paths: readonly string[], 
     // Reject resolution through links, including writes to existing linked files.
     const actual = await realpath(absolute)
       .catch(async (error: NodeJS.ErrnoException) => {
-        if (
-          write &&
-          error.code === 'ENOENT' &&
-          resolve(await realpath(dirname(absolute))) === dirname(absolute)
-        )
+        if (write && error.code === 'ENOENT') {
+          let parent = dirname(absolute);
+          while (parent !== root) {
+            const canonical = await realpath(parent).catch((failure: NodeJS.ErrnoException) => {
+              if (failure.code === 'ENOENT') return null;
+              throw failure;
+            });
+            if (canonical) return resolve(canonical) === parent ? absolute : null;
+            parent = dirname(parent);
+          }
           return absolute;
+        }
         throw error;
       })
       .catch(() => null);

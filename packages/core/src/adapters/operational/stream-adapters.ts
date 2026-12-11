@@ -63,9 +63,10 @@ function sameClaudeIdentity(first: z.infer<typeof AuthStatus>, second: z.infer<t
   return first.orgId === second.orgId && first.subscriptionType === second.subscriptionType;
 }
 export function claudeToolArgs(
-  request: Pick<TurnRequest, 'access' | 'bridgeUrl' | 'directChat'>,
+  request: Pick<TurnRequest, 'access' | 'bridgeUrl' | 'directChat' | 'projectContext'>,
 ): string[] {
   const writes = request.access === 'isolated_write';
+  const scoped = request.directChat || request.projectContext;
   if (writes && !request.bridgeUrl)
     throw new Error('Claude write approval transport is unavailable.');
   const bridge = request.bridgeUrl
@@ -80,10 +81,10 @@ export function claudeToolArgs(
     '--restricted',
     '--strict-mcp-config',
     '--tools',
-    request.directChat ? '' : writes ? 'Read,Grep,Glob,Edit,Write' : 'Read,Grep,Glob',
+    scoped ? '' : writes ? 'Read,Grep,Glob,Edit,Write' : 'Read,Grep,Glob',
     ...bridge,
-    ...(request.directChat && request.bridgeUrl ? ['--allowedTools', 'mcp__hs__*'] : []),
-    ...(writes
+    ...(scoped && request.bridgeUrl ? ['--allowedTools', 'mcp__hs__*'] : []),
+    ...(writes && !scoped
       ? [
           '--settings',
           JSON.stringify({ permissions: { ask: ['Edit', 'Write'] } }),

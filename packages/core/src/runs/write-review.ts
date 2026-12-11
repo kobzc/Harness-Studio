@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
 import type { Project, WriteDraft, WriteReview } from '@hs/protocol';
-import { runGit, sameFilesystemPath } from '../git/git.js';
+import { runGit } from '../git/git.js';
 import { isolatedGitConfig } from '../git/isolated-worktree.js';
-import { listWorktrees } from '../git/worktrees.js';
+import { registeredOperationalWorktree } from '../git/project-workspace.js';
 import { redact } from '../raw/redact.js';
 import { OperationError } from './errors.js';
 
@@ -14,16 +13,9 @@ export async function writeReview(
   attempt: WriteDraft,
   dataDir: string,
 ): Promise<WriteReview> {
-  const root = await realpath(project.rootPath);
   const tree = attempt.worktree;
-  if (
-    !tree ||
-    !/^draft_[A-Z0-9]{26}$/.test(attempt.id) ||
-    !sha.test(attempt.baseSha) ||
-    !sameFilesystemPath(root, project.rootPath) ||
-    !sameFilesystemPath(await realpath(tree), tree) ||
-    !(await listWorktrees(root)).some((item) => !item.isMain && sameFilesystemPath(item.path, tree))
-  ) {
+  const owned = tree ? await registeredOperationalWorktree(project, dataDir, tree) : null;
+  if (!tree || !/^draft_[A-Z0-9]{26}$/.test(attempt.id) || !sha.test(attempt.baseSha) || !owned) {
     throw new OperationError('REVIEW_UNAVAILABLE', 'No isolated worktree is available to review.');
   }
   const config = await isolatedGitConfig(tree, dataDir);
@@ -82,10 +74,14 @@ export async function writeReview(
     .update(diff.stdout)
     .digest('hex');
   const branch = `harness-review/${attempt.id}`;
-  const ref = await runGit(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], {
-    allowNonZero: true,
-    disableLazyFetch: true,
-  });
+  const ref = await runGit(
+    owned.repository,
+    ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`],
+    {
+      allowNonZero: true,
+      disableLazyFetch: true,
+    },
+  );
   return {
     baseSha: attempt.baseSha,
     headSha: head,
@@ -107,12 +103,15 @@ export async function publishWriteReview(
   const review = await writeReview(project, attempt, dataDir);
   if (review.digest !== digest)
     throw new OperationError('REVIEW_CHANGED', 'The approved changes have changed.');
-  const config = await isolatedGitConfig(project.rootPath, dataDir);
+  const owned = await registeredOperationalWorktree(project, dataDir, attempt.worktree);
+  if (!owned)
+    throw new OperationError('REVIEW_UNAVAILABLE', 'The worktree is no longer registered.');
+  const config = await isolatedGitConfig(owned.repository, dataDir);
   revalidate();
   if (!review.published) {
     // git branch creates an exclusive ref and fails if another actor already owns the name.
     await runGit(
-      project.rootPath,
+      owned.repository,
       [...config, 'branch', '--no-track', '--', review.branch, review.headSha],
       { disableLazyFetch: true },
     );

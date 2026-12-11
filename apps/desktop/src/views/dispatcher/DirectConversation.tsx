@@ -11,7 +11,6 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall, coreErrorInfo } from '../../lib/core';
-import { useActiveProject } from '../../lib/projects';
 import type { DispatcherMode } from '../../store/layout';
 import { ProviderLogin } from '../runs/ProviderLogin';
 import { runButton } from '../runs/RunDetails';
@@ -33,7 +32,6 @@ export function DirectConversation({
 }) {
   const { t } = useT();
   const client = useQueryClient();
-  const project = useActiveProject();
   const [provider, setProvider] = useState<ProviderId>('codex');
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
@@ -220,10 +218,10 @@ export function DirectConversation({
             </select>
           </label>
           {projectId !== null && (
-            <label className="flex items-center gap-1.5" title={project?.name}>
+            <label className="flex items-center gap-1.5" title={t('direct.files.context')}>
               {t('direct.files')}
               <select
-                value={chat?.files ?? files}
+                value={(chat?.files ?? files) === 'write' ? 'write' : 'none'}
                 disabled={send.isPending}
                 className={selectClass}
                 onChange={(event) => {
@@ -231,7 +229,7 @@ export function DirectConversation({
                   setFiles(DirectFilesSchema.parse(event.target.value));
                 }}
               >
-                {DirectFilesSchema.options.map((access) => (
+                {(['none', 'write'] as const).map((access) => (
                   <option key={access} value={access}>
                     {t(`direct.files.${access}`)}
                   </option>

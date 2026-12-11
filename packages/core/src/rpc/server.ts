@@ -499,6 +499,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
     try {
       const result = await definition.handler(validatedParams.data, {
         client: session.clientName ?? 'unknown',
+        role: session.role,
         supervised: options.supervision !== undefined,
       });
       if (!isNotification && responseId !== null) {

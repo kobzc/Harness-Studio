@@ -981,19 +981,6 @@ async fn confirm_operation(
     };
     let plan = basis["plan"].as_str().unwrap_or_default();
     let expiry = basis["attestationExpiresAt"].as_str().unwrap_or_default();
-    let dirty_warning = if proposal["baselineExcludesChanges"].as_bool() == Some(true) {
-        match locale.as_str() {
-            Some("en") => {
-                "\nThe agent sees the committed baseline. Local uncommitted changes are excluded.\n"
-            }
-            Some("es") => {
-                "\nEl agente ve la base confirmada. Los cambios locales sin commit quedan fuera.\n"
-            }
-            _ => "\nO agente vê a base commitada. Alterações locais sem commit ficam de fora.\n",
-        }
-    } else {
-        ""
-    };
     let title = proposal["taskTitle"].as_str().ok_or_else(denied)?;
     let prompt = proposal["prompt"].as_str().ok_or_else(denied)?;
     let access = match proposal["access"].as_str() {
@@ -1014,7 +1001,7 @@ async fn confirm_operation(
     window
         .dialog()
         .message(format!(
-            "{heading}\n\n{}\n{provider} · {model} · {effort}\n{access} · {resume} · {role}{coordinator}\n{coverage} {plan} {expiry}{dirty_warning}\n{title}\n\n{prompt}",
+            "{heading}\n\n{}\n{provider} · {model} · {effort}\n{access} · {resume} · {role}{coordinator}\n{coverage} {plan} {expiry}\n{title}\n\n{prompt}",
             project.root_path
         ))
         .title("Harness Studio")

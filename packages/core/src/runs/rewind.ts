@@ -11,10 +11,10 @@ import {
   type RewindRecord,
 } from '@hs/protocol';
 import { ulid } from 'ulid';
-import { isPathInsideRoot, runGit, sameFilesystemPath } from '../git/git.js';
+import { runGit, sameFilesystemPath } from '../git/git.js';
 import { createIsolatedWorktree, isolatedGitConfig } from '../git/isolated-worktree.js';
+import { registeredOperationalWorktree } from '../git/project-workspace.js';
 import { fixtureTreeSnapshot } from '../git/tree-hash.js';
-import { listWorktrees } from '../git/worktrees.js';
 import { redact } from '../raw/redact.js';
 import { OperationError } from './errors.js';
 import type { OperationalStore } from './operational-store.js';
@@ -63,23 +63,9 @@ export class AssistedRewind {
   }
 
   private async managedTree(project: Project, path: string) {
-    const [root, managed, worktree] = await Promise.all([
-      realpath(project.rootPath),
-      realpath(join(this.directory, 'worktrees')),
-      realpath(path),
-    ]).catch(() => {
-      throw refused();
-    });
-    if (
-      !sameFilesystemPath(root, project.rootPath) ||
-      !sameFilesystemPath(worktree, path) ||
-      !isPathInsideRoot(managed, worktree) ||
-      !(await listWorktrees(root)).some(
-        (tree) => !tree.isMain && sameFilesystemPath(tree.path, worktree),
-      )
-    )
-      throw refused();
-    return { root, worktree };
+    const owned = await registeredOperationalWorktree(project, this.directory, path);
+    if (!owned) throw refused();
+    return { root: owned.repository, worktree: path };
   }
 
   private async changes(project: Project, path: string, baseSha: string, includeIgnored: boolean) {
@@ -225,7 +211,8 @@ export class AssistedRewind {
       const id = ulid();
       const path = join(await realpath(directory), `rewind_${id}`);
       revalidate();
-      await createIsolatedWorktree(project.rootPath, this.directory, path, previous.baseSha);
+      const { root } = await this.managedTree(project, previous.previousPath);
+      await createIsolatedWorktree(root, this.directory, path, previous.baseSha);
       replacement = path;
       let bytes = 0;
       for (const item of selection) {
@@ -329,9 +316,11 @@ export class AssistedRewind {
       if (replacement) {
         // A recovered checkout can already contain user-selected files. Keep it when ordinary
         // Git removal declines rather than forcing deletion after a failed approval.
-        await runGit(project.rootPath, ['worktree', 'remove', '--', replacement], {
-          disableLazyFetch: true,
-        }).catch(() => undefined);
+        const owner = await registeredOperationalWorktree(project, this.directory, replacement);
+        if (owner)
+          await runGit(owner.repository, ['worktree', 'remove', '--', replacement], {
+            disableLazyFetch: true,
+          }).catch(() => undefined);
       }
       this.inFlight.delete(runId);
     }

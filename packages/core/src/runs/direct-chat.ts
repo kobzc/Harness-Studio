@@ -18,8 +18,8 @@ import type {
 import { approvedReadOnlyTargets } from '../adapters/operational/profiles.js';
 import { ATTESTATION_TTL_MS, REQUIRED_ATTESTATIONS } from '../billing/attestations.js';
 import { evaluateReadOnlyAdmission, type ProviderContext } from '../billing/provider-context.js';
-import { directFileTools } from '../bridge/direct-files.js';
 import { openMcpBridge } from '../bridge/mcp.js';
+import { projectFileTools } from '../bridge/project-files.js';
 import { sameFilesystemPath } from '../git/git.js';
 import { ACTIVE_PROJECT_SETTING_KEY } from '../projects/service.js';
 import { redact } from '../raw/redact.js';
@@ -144,8 +144,7 @@ export class DirectChatService {
 
   private async folder(request: DirectSend) {
     const project = this.active(request.projectId);
-    if (request.files === 'none') return null;
-    if (!project) return blocked('folder_unavailable');
+    if (!project) return null;
     const root = await realpath(project.rootPath).catch(() => blocked('folder_unavailable'));
     if (!sameFilesystemPath(project.rootPath, root) || !(await lstat(root)).isDirectory()) {
       return blocked('folder_unavailable');
@@ -249,7 +248,7 @@ export class DirectChatService {
         request.conversationId &&
         (!row ||
           row.files !== request.files ||
-          row.project_root !== folder ||
+          (row.project_root !== folder && !(row.files === 'none' && row.project_root === null)) ||
           !sameTarget(DispatchTargetSchema.parse(JSON.parse(row.target_json)), target))
       ) {
         return blocked('conversation_unavailable');
@@ -289,7 +288,8 @@ export class DirectChatService {
       const billing = obligation && !this.attestedAt(current);
       const creditPreview = antigravityCreditPreview(current);
       const zero = creditPreview !== null;
-      const needsFolder = folder !== null && !row;
+      const needsFolder = folder !== null && request.files === 'write' && !row;
+      if (request.files === 'write' && folder === null) return blocked('folder_unavailable');
       this.checkBilling(
         creditPreview ?? current,
         request,
@@ -326,7 +326,8 @@ export class DirectChatService {
       this.db
         .prepare(`INSERT INTO direct_conversations
         (id,project_id,project_root,files,target_json,identity_epoch,cli_version,title,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at`)
+        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        updated_at=excluded.updated_at, project_root=excluded.project_root`)
         .run(
           conversationId,
           request.projectId,
@@ -428,7 +429,7 @@ export class DirectChatService {
       let admitted = false;
       if (folder)
         bridge = await openMcpBridge(
-          directFileTools(folder, request.files === 'write', signal, async () => {
+          projectFileTools(folder, request.files === 'write', signal, async () => {
             if (!admitted) blocked('coverage_unverified');
             await active();
           }),
@@ -441,7 +442,7 @@ export class DirectChatService {
         directChat: true,
         signal,
         prompt: folder
-          ? `The selected project is available through the Harness Studio MCP tools. Use these tools for project file access. The native working directory is scratch space.\n\n${request.prompt}`
+          ? `The selected project is available through the Harness Studio MCP tools. Use list_project_files and read_project_text for the live local files, including untracked and uncommitted files. The native working directory is scratch space.\n\n${request.prompt}`
           : request.prompt,
         ...(nativeSession ? { resumeSession: nativeSession } : {}),
         bridgeUrl: bridge?.url,

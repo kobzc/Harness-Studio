@@ -10,7 +10,7 @@ import {
 } from '../adapters/operational/antigravity-observation.js';
 import type { OperationalAdapter, TurnRequest } from '../adapters/operational/contracts.js';
 import { composeCoverage } from '../billing/compose-coverage.js';
-import { directFileTools } from '../bridge/direct-files.js';
+import { projectFileTools } from '../bridge/project-files.js';
 import { migrate } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repos/index.js';
 import { type DatabaseHandle, openDatabase } from '../db/sqlite.js';
@@ -248,12 +248,60 @@ it('writes the selected non-Git folder through the approved tool without authori
   expect(repos.routingPolicies.getLatest(project.id)).toBeNull();
 });
 
+it('resumes an existing Sem arquivos conversation and reads the full untracked document in pages', async () => {
+  const folder = join(dir, 'existing folder');
+  await mkdir(folder);
+  const project = repos.projects.add({ rootPath: folder });
+  repos.settings.set(ACTIVE_PROJECT_SETTING_KEY, project.id);
+  const request = { ...requestFor('codex'), projectId: project.id };
+  const started = await service.send(request);
+  if (started.kind !== 'started') throw new Error(started.kind);
+  await vi.waitFor(() => expect(service.history(project.id).turns[0]?.status).toBe('done'));
+  db.db
+    .prepare('UPDATE direct_conversations SET project_root=NULL WHERE id=?')
+    .run(started.conversationId);
+  const name = 'PLANO_PORTFOLIO.md';
+  const document = '# Plano do Portfólio\n'.repeat(1530);
+  await writeFile(join(folder, name), document);
+  runTurn.mockImplementationOnce(async ({ bridgeUrl, resumeSession }) => {
+    expect(resumeSession).toBe('native-session');
+    if (!bridgeUrl) throw new Error('Expected the project context bridge');
+    const call = async (method: string, params?: object) =>
+      (
+        await fetch(bridgeUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        })
+      ).json();
+    await call('initialize');
+    const tools = await call('tools/list');
+    expect(tools.result.tools.map(({ name }: { name: string }) => name)).not.toContain(
+      'save_project_text',
+    );
+    const read = async (offset: number) => {
+      const page = await call('tools/call', {
+        name: 'read_project_text',
+        arguments: { path: name, offset },
+      });
+      return JSON.parse(page.result.content[0].text);
+    };
+    const first = await read(0);
+    const second = await read(first.nextOffset);
+    expect(second.nextOffset).toBeNull();
+    expect(first.content + second.content).toBe(document);
+  });
+  const resumed = await service.send({ ...request, conversationId: started.conversationId });
+  expect(resumed.kind).toBe('started');
+  await vi.waitFor(() => expect(service.history(project.id).turns[1]?.status).toBe('done'));
+});
+
 it('denies protected paths and stale text edits without overwriting the file', async () => {
   await writeFile(join(dir, 'current.txt'), 'updated');
   const controller = new AbortController();
-  const readOnly = directFileTools(dir, false, controller.signal, async () => {});
+  const readOnly = projectFileTools(dir, false, controller.signal, async () => {});
   expect(readOnly.map(({ name }) => name)).not.toContain('save_project_text');
-  const tools = directFileTools(dir, true, controller.signal, async () => {});
+  const tools = projectFileTools(dir, true, controller.signal, async () => {});
   const save = tools.find(({ name }) => name === 'save_project_text');
   if (!save) throw new Error('Expected the approved text edit tool');
   await expect(save.call({ path: '.env', content: 'blocked', sha256: null })).rejects.toThrow();

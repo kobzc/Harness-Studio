@@ -532,6 +532,7 @@ export const ptBR: Record<MessageKey, string> = {
   'chat.chip.storage_status.label': 'Armazenamento',
   'chat.chip.storage_status.prompt': 'Como está o armazenamento local?',
   'chat.intent.storage_status': 'Armazenamento e memória',
+  'chat.intent.project_files': 'Arquivos do projeto',
   'chat.intent.unknown': 'Fora da Camada 0',
 
   'settings.locale.es': 'Español',
@@ -647,6 +648,7 @@ export const ptBR: Record<MessageKey, string> = {
   'direct.historyError': 'Não foi possível carregar as conversas.',
   'direct.files': 'Arquivos',
   'direct.files.none': 'Sem arquivos',
+  'direct.files.context': 'Sem arquivos significa sem anexos. O agente pode ler a pasta aberta.',
   'direct.files.read': 'Ler a pasta',
   'direct.files.write': 'Editar a pasta',
   'direct.reason.provider_unavailable':

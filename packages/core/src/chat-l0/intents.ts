@@ -116,7 +116,7 @@ export function normalizeChatQuery(text: string): string {
 }
 
 type ChatLanguage = ChatLocale;
-type ClassifiableIntent = Exclude<ChatIntent, 'unknown'>;
+type ClassifiableIntent = Exclude<ChatIntent, 'unknown' | 'project_files'>;
 
 /**
  * Synonym tables per intent and language (ADR-0022 §6). Patterns run against normalized text
@@ -237,7 +237,7 @@ function matchesAny(normalized: string, patterns: readonly RegExp[]): boolean {
  * Pure, deterministic, zero-LLM Layer 0 intent classifier for Chat Central.
  * Never calls an LLM or external process; unrecognized inputs resolve to `'unknown'`.
  */
-export function classifyChatIntent(text: string): ChatIntent {
+export function classifyChatIntent(text: string): ClassifiableIntent | 'unknown' {
   const normalized = normalizeChatQuery(text);
   if (normalized.length === 0) {
     return 'unknown';

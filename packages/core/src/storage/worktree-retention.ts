@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto';
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { isPathInsideRoot, runGit, sameFilesystemPath } from '../git/git.js';
 import { isolatedGitConfig } from '../git/isolated-worktree.js';
+import {
+  projectWorktreeRepositories,
+  registeredOperationalWorktree,
+} from '../git/project-workspace.js';
 import { listWorktrees } from '../git/worktrees.js';
 import { DAY, type StorageCatalog } from './protection.js';
 
@@ -69,24 +73,15 @@ export class WorktreeRetention {
     add(journal?.state === 'pending' || journal?.state === 'needs_review', 'worktree_needs_review');
     add(journal?.state === 'removed', 'worktree_removed');
     let head = '';
+    let repository = project.rootPath;
     if (!reasons.size) {
       try {
-        const root = await realpath(project.rootPath);
-        if (
-          !sameFilesystemPath(root, project.rootPath) ||
-          !sameFilesystemPath(await realpath(path), path) ||
-          !(await listWorktrees(root)).some(
-            (entry) =>
-              !entry.isMain &&
-              entry.detached &&
-              !entry.locked &&
-              !entry.prunable &&
-              sameFilesystemPath(entry.path, path),
-          )
-        )
+        const owned = await registeredOperationalWorktree(project, this.catalog.root, path);
+        if (!owned?.tree.detached || owned.tree.locked || owned.tree.prunable)
           throw new Error('Worktree identity changed.');
+        repository = owned.repository;
         head = (await runGit(path, ['rev-parse', '--verify', 'HEAD'])).stdout.trim();
-        const config = await isolatedGitConfig(root, this.catalog.root);
+        const config = await isolatedGitConfig(repository, this.catalog.root);
         const status = await runGit(
           path,
           [...config, 'status', '--porcelain', '--untracked-files=all', '--ignored'],
@@ -107,7 +102,7 @@ export class WorktreeRetention {
         .update(JSON.stringify([projectId, runId, path, head, row.ended_at]))
         .digest('hex'),
       path,
-      root: project.rootPath,
+      root: repository,
     };
   }
 
@@ -117,7 +112,7 @@ export class WorktreeRetention {
       .prepare("SELECT path,project_id FROM retained_worktrees WHERE state='pending'")
       .all()) {
       const path = String(row.path);
-      const root = this.catalog.repos.projects.getById(String(row.project_id))?.rootPath;
+      const project = this.catalog.repos.projects.getById(String(row.project_id));
       let state = 'needs_review';
       try {
         const exists = await lstat(path).then(
@@ -127,12 +122,15 @@ export class WorktreeRetention {
             throw err;
           },
         );
-        if (
-          root &&
-          !exists &&
-          !(await listWorktrees(root)).some((entry) => sameFilesystemPath(entry.path, path))
-        )
-          state = 'removed';
+        if (project && !exists) {
+          const repositories = await projectWorktreeRepositories(project, this.catalog.root);
+          const registered = await Promise.all(repositories.map((root) => listWorktrees(root)));
+          if (
+            repositories.length &&
+            !registered.flat().some((entry) => sameFilesystemPath(entry.path, path))
+          )
+            state = 'removed';
+        }
       } catch {
         /* Inaccessible paths retain their journal and need review. */
       }

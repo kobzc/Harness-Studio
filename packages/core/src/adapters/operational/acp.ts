@@ -386,7 +386,8 @@ export async function executeAcp(
 ) {
   request.signal.throwIfAborted();
   const args = ['acp', '--stdio', '--sandbox'];
-  if (request.directChat) args.push('--include-default-customizations=false');
+  if (request.directChat || request.projectContext)
+    args.push('--include-default-customizations=false');
   const child = spawnSafe(resolved.command, args, {
     cwd: request.worktree,
     env: resolved.env,

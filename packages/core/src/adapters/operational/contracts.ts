@@ -38,6 +38,7 @@ export interface TurnRequest {
   resumeSession?: string;
   access?: 'read_only' | 'isolated_write';
   directChat?: boolean;
+  projectContext?: boolean;
   bridgeUrl?: string;
   approveTool?: (
     operation: ToolApproval['operation'],

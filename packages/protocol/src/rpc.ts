@@ -267,6 +267,7 @@ export type ChatIntent =
   | 'last_task'
   | 'errors'
   | 'storage_status'
+  | 'project_files'
   | 'unknown';
 
 export interface ChatAnswerBlock {

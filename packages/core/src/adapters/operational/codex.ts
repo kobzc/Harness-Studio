@@ -279,6 +279,7 @@ type ThreadRequest = Pick<
   | 'bridgeUrl'
   | 'approveTool'
   | 'directChat'
+  | 'projectContext'
 >;
 
 async function prepareCodexThread(peer: CodexPeer, request: ThreadRequest, ephemeral = false) {
@@ -292,7 +293,7 @@ async function prepareCodexThread(peer: CodexPeer, request: ThreadRequest, ephem
     throw new Error('Only an explicit standard tier and effort can be prepared for Codex');
   }
   const config = {
-    ...(request.directChat ? { 'features.shell_tool': false } : {}),
+    ...(request.directChat || request.projectContext ? { 'features.shell_tool': false } : {}),
     'features.multi_agent': false,
     'features.hooks': false,
     'features.apps': false,

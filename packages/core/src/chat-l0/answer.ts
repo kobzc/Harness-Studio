@@ -7,6 +7,7 @@ import type {
   SpecItemStatus,
   StorageAudit,
 } from '@hs/protocol';
+import { projectFileTools } from '../bridge/project-files.js';
 import type { Repositories } from '../db/repos/index.js';
 import type { ScriptRunRecord } from '../db/repos/scripts.js';
 import type { VerificationRunRecord } from '../db/repos/verification.js';
@@ -66,6 +67,7 @@ export interface AnswerChatLayer0Input {
   env?: NodeJS.ProcessEnv;
   /** Answer language (ADR-0022). Intent recognition is language-agnostic; absent means `en`. */
   locale?: AppLocale;
+  allowFileContext?: boolean;
   auditStorage?: () => Promise<StorageAudit>;
 }
 
@@ -759,6 +761,64 @@ export async function answerChatLayer0(input: AnswerChatLayer0Input): Promise<Ch
   const intent = classifyChatIntent(input.text);
   const locale = resolveChatLocale(input.locale);
   const m = createChatTranslator(locale);
+
+  if (intent === 'unknown' && input.allowFileContext) {
+    const text = input.text.trim();
+    const listing =
+      /^(?:listar arquivos|quais arquivos existem (?:no|nesse|neste) projeto|list (?:project )?files|listar (?:los )?archivos)[?.!]?$/iu.test(
+        text,
+      );
+    const read = /^(?:ler|leia|read|leer) +(.+?)(?:\s+(?:offset|posição)\s+(\d+))?$/iu.exec(text);
+    if (listing || read?.[1]) {
+      const tools = projectFileTools(
+        project.rootPath,
+        false,
+        new AbortController().signal,
+        async () => {},
+      );
+      const title = {
+        'pt-BR': 'Arquivos do projeto',
+        en: 'Project files',
+        es: 'Archivos del proyecto',
+      }[locale];
+      const failed = {
+        'pt-BR': 'Arquivo indisponível na pasta aberta.',
+        en: 'File unavailable in the open folder.',
+        es: 'Archivo no disponible en la carpeta abierta.',
+      }[locale];
+      const blocks: ChatAnswerBlock[] = [];
+      try {
+        if (listing) {
+          const tool = tools.find(({ name }) => name === 'list_project_files');
+          const result = (await tool?.call({ path: '' })) as {
+            entries: { name: string; directory: boolean }[];
+          };
+          blocks.push(
+            listBlock(
+              result.entries.map(({ name, directory }) => ({
+                label: directory ? `${name}/` : name,
+              })),
+            ),
+          );
+        } else if (read?.[1]) {
+          const path = read[1].replace(/^["\x60]|["\x60]$/g, '');
+          const tool = tools.find(({ name }) => name === 'read_project_text');
+          const result = (await tool?.call({ path, offset: Number(read[2] ?? 0) })) as {
+            content: string;
+            nextOffset: number | null;
+          };
+          blocks.push(textBlock(result.content));
+          if (result.nextOffset !== null) {
+            const next = `${{ 'pt-BR': 'Ler', en: 'Read', es: 'Leer' }[locale]} "${path}" offset ${result.nextOffset}`;
+            blocks.push(listBlock([{ label: next, prompt: next }]));
+          }
+        }
+      } catch {
+        blocks.push(textBlock(failed, 'warning'));
+      }
+      return { intent: 'project_files', title, asOf, sources: ['project.local'], blocks };
+    }
+  }
 
   switch (intent) {
     case 'storage_status': {

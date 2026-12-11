@@ -525,6 +525,7 @@ export const en = {
   'chat.chip.storage_status.label': 'Storage',
   'chat.chip.storage_status.prompt': 'How much local storage is in use?',
   'chat.intent.storage_status': 'Storage and memory',
+  'chat.intent.project_files': 'Project files',
   'chat.intent.unknown': 'Unsupported',
 
   'settings.locale.es': 'Español',
@@ -641,6 +642,7 @@ export const en = {
   'direct.historyError': 'Could not load conversations.',
   'direct.files': 'Files',
   'direct.files.none': 'No files',
+  'direct.files.context': 'No files means no attachments. The agent can read the open folder.',
   'direct.files.read': 'Read folder',
   'direct.files.write': 'Edit folder',
   'direct.reason.provider_unavailable':

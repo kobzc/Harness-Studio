@@ -97,7 +97,6 @@ export interface OperationalProposal {
   expiresAt: string;
   previousRunId?: string;
   stepId?: string;
-  baselineExcludesChanges?: boolean;
   coverageBasis?: { plan: string; source: 'observed' | 'declared'; attestationExpiresAt?: string };
   requiresAccountConfirmation?: boolean;
   requiresZeroCreditConfirmation?: boolean;

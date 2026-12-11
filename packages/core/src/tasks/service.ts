@@ -2,6 +2,7 @@ import type { Task, TaskClass } from '@hs/protocol';
 import type { ProjectsRepo } from '../db/repos/projects.js';
 import type { TasksRepo } from '../db/repos/tasks.js';
 import { getHeadSha } from '../git/git.js';
+import { isProjectGitRoot } from '../git/project-workspace.js';
 import { getGitStatus } from '../git/status.js';
 
 export type TasksServiceErrorCode = 'PROJECT_NOT_FOUND' | 'INVALID_TASK_TITLE';
@@ -56,10 +57,13 @@ export class TasksService {
       throw new TasksServiceError('INVALID_TASK_TITLE', 'Task title must not be empty');
     }
 
-    const [headSha, baselineChanges] = await Promise.all([
-      getHeadSha(project.rootPath, { env: this.env }),
-      getGitStatus(project.rootPath, { env: this.env }),
-    ]);
+    const gitOptions = { env: this.env };
+    const [headSha, baselineChanges] = (await isProjectGitRoot(project.rootPath, gitOptions))
+      ? await Promise.all([
+          getHeadSha(project.rootPath, gitOptions),
+          getGitStatus(project.rootPath, gitOptions),
+        ])
+      : [null, []];
 
     return this.tasksRepo.create({
       projectId: project.id,

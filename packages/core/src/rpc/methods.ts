@@ -36,6 +36,7 @@ import {
   PersonalPreferenceSchema,
   PROVIDER_IDS,
   PriceVersionSchema,
+  type Project,
   PromptLabSchema,
   PromptPreflightSchema,
   ProviderIdSchema,
@@ -158,6 +159,7 @@ export class RpcError extends Error {
 
 export interface RpcCallContext {
   readonly client: string;
+  readonly role?: 'desktop' | 'tool' | null;
   readonly supervised?: boolean;
 }
 
@@ -790,10 +792,10 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
   };
 
   const resolveAuthorizedWorktree = async (
-    projectRoot: string,
+    project: Project,
     worktreePath?: string,
   ): Promise<string> => {
-    const canonicalRoot = await canonicalizeRepoPath(projectRoot);
+    const canonicalRoot = await canonicalizeRepoPath(project.rootPath);
     if (worktreePath === undefined) {
       return canonicalRoot;
     }
@@ -802,6 +804,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     if (sameFilesystemPath(candidate, canonicalRoot)) {
       return canonicalRoot;
     }
+    if (await deps.operations?.ownsWorktree(project, candidate)) return candidate;
 
     const worktrees = await listWorktrees(canonicalRoot);
     for (const wt of worktrees) {
@@ -824,7 +827,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       const { projectId, worktreePath } = rawParams as z.infer<typeof GitStatusParamsSchema>;
       const project = requireProject(projectId);
       try {
-        const targetDir = await resolveAuthorizedWorktree(project.rootPath, worktreePath);
+        const targetDir = await resolveAuthorizedWorktree(project, worktreePath);
         return await getGitStatus(targetDir);
       } catch (err) {
         rethrowGitRpcError(err);
@@ -1008,7 +1011,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         } else {
           let resolvedFirst: string | null = null;
           for (const entry of providedPathEntries) {
-            const candidate = await resolveAuthorizedWorktree(project.rootPath, entry.value);
+            const candidate = await resolveAuthorizedWorktree(project, entry.value);
             if (resolvedFirst === null) {
               resolvedFirst = candidate;
             } else if (!sameFilesystemPath(resolvedFirst, candidate)) {
@@ -1066,6 +1069,11 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           break;
         }
         try {
+          if (await deps.operations?.ownsWorktree(project, candidatePath)) {
+            matchedProjectId = project.id;
+            matchedCwd = candidatePath;
+            break;
+          }
           const worktrees = await listWorktrees(canonicalRoot);
           for (const wt of worktrees) {
             const canonicalWt = await canonicalizeRepoPath(wt.path);
@@ -1178,7 +1186,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           await operationCall(() => manualTurns.assertTree(project, manualTurnId, taskId));
         }
         const target = operationalRunId ? checkedOperation(id, operationalRunId) : null;
-        const path = await resolveAuthorizedWorktree(project.rootPath, target?.worktree);
+        const path = await resolveAuthorizedWorktree(project, target?.worktree);
         if (target && !sameFilesystemPath(path, target.worktree)) {
           throw new RpcError(RPC_DOMAIN_ERROR_CODE, 'The operational worktree identity changed.');
         }
@@ -1265,7 +1273,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       let targetWorktree: string;
       try {
         targetWorktree = await resolveAuthorizedWorktree(
-          project.rootPath,
+          project,
           operation?.worktree ?? worktreePath,
         );
         if (operation && !sameFilesystemPath(targetWorktree, operation.worktree)) {
@@ -2859,7 +2867,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
 
   registry.register('chat.ask', {
     paramsSchema: ChatAskParamsSchema,
-    handler: async (rawParams) => {
+    handler: async (rawParams, context) => {
       const { projectId, text, locale } = rawParams as z.infer<typeof ChatAskParamsSchema>;
       const project = requireProject(projectId);
       try {
@@ -2868,6 +2876,10 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           text,
           repos: deps.repos,
           locale,
+          allowFileContext:
+            context.supervised === true &&
+            context.role === 'desktop' &&
+            deps.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) === project.id,
           auditStorage: deps.storage
             ? () => deps.storage?.audit() as ReturnType<StorageService['audit']>
             : undefined,

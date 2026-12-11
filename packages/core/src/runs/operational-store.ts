@@ -1,4 +1,3 @@
-import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   type DispatchTarget,
@@ -13,10 +12,10 @@ import type { TurnEvent } from '../adapters/operational/contracts.js';
 import type { ReadOnlyAdmission } from '../billing/provider-context.js';
 import type { Repositories } from '../db/repos/index.js';
 import type { DatabaseHandle } from '../db/sqlite.js';
-import { isPathInsideRoot, sameFilesystemPath } from '../git/git.js';
+import { isPathInsideRoot } from '../git/git.js';
+import { registeredOperationalWorktree } from '../git/project-workspace.js';
 import { getGitStatus } from '../git/status.js';
 import { fixtureTreeSnapshot } from '../git/tree-hash.js';
-import { listWorktrees } from '../git/worktrees.js';
 import { activePriceVersion } from '../pricing/sync.js';
 import { redact } from '../raw/redact.js';
 import type { NormalizedTokenDelta } from '../telemetry/shared.js';
@@ -562,13 +561,8 @@ export class OperationalStore {
       ) {
         const location = run.worktree;
         try {
-          const registered = await listWorktrees(project.rootPath);
-          if (
-            sameFilesystemPath(await realpath(location), location) &&
-            registered.some(
-              (tree) => !tree.isMain && tree.detached && sameFilesystemPath(tree.path, location),
-            )
-          ) {
+          const registered = await registeredOperationalWorktree(project, dataDir, location);
+          if (registered?.tree.detached) {
             snapshot = await fixtureTreeSnapshot(location);
             if (run.access === 'isolated_write')
               changedPaths = (await getGitStatus(location))
