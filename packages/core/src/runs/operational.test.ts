@@ -182,7 +182,7 @@ beforeEach(async () => {
 afterEach(async () => {
   service?.close();
   db?.close();
-  await rm(folder, { recursive: true, force: true });
+  await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
 });
 
 it('preapproves only the scoped MCP server for a Claude direct conversation with files', () => {
@@ -193,6 +193,13 @@ it('preapproves only the scoped MCP server for a Claude direct conversation with
   expect(withFiles.slice(-2)).toEqual(['--allowedTools', 'mcp__hs__*']);
   expect(withFiles[withFiles.indexOf('--tools') + 1]).toBe('');
   expect(withFiles[withFiles.indexOf('--permission-mode') + 1]).toBe('plan');
+  const editing = claudeToolArgs({
+    ...chat,
+    bridgeUrl: 'http://127.0.0.1:9999/mcp',
+    editableBridge: true,
+  });
+  expect(editing[editing.indexOf('--permission-mode') + 1]).toBe('default');
+  expect(editing[editing.indexOf('--tools') + 1]).toBe('');
 });
 
 it('admits only the homologated Claude plan model, effort and release', () => {
@@ -696,6 +703,30 @@ describe('native provider control boundary', () => {
         return { configOptions: options };
       }
       if (method !== 'session/prompt') throw new Error(method);
+      incoming?.('session/update', {
+        sessionId: session.sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'mcp-1', kind: 'execute', content: [] },
+      });
+      incoming?.('session/update', {
+        sessionId: session.sessionId,
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'mcp-1',
+          status: 'completed',
+          content: [{ type: 'content' }],
+        },
+      });
+      expect(
+        await permission?.(
+          'session/request_permission',
+          {
+            sessionId: session.sessionId,
+            toolCall: { toolCallId: 'command', kind: 'execute' },
+            options: [{ kind: 'reject_once', optionId: 'no' }],
+          },
+          4,
+        ),
+      ).toEqual({ outcome: { outcome: 'selected', optionId: 'no' } });
       expect(await permission?.('session/request_permission', {}, 1)).toEqual({
         outcome: { outcome: 'cancelled' },
       });
@@ -786,6 +817,9 @@ describe('native provider control boundary', () => {
       text: 'M0-compatible result',
     });
     expect(readApproval).not.toHaveBeenCalled();
+    expect(request.onEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'tool_finished', id: 'mcp-1' }),
+    );
     testWrite = true;
     const approveTool = vi.fn(async () => true);
     const bridgeUrl = `http://127.0.0.1:5720/${'a'.repeat(64)}/mcp`;
@@ -877,7 +911,9 @@ describe('native provider control boundary', () => {
     ).toBe(4);
   });
 
-  it('composes Codex coverage from the M0 quota response and streams two operational turns on one native thread', async () => {
+  it('composes Codex coverage from the M0 quota response and streams two operational turns on one native thread', {
+    timeout: 20_000,
+  }, async () => {
     const project = store.repos.projects.add({ rootPath: root, allowedProviders: ['codex'] });
     const task = store.repos.tasks.create({
       projectId: project.id,

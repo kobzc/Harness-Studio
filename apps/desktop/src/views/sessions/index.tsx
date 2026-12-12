@@ -4,7 +4,7 @@ import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
-import { useDirectHistory } from '../dispatcher/DirectActivity';
+import { resumeDirectChat, useDirectHistory } from '../dispatcher/DirectActivity';
 import { ContextResources } from '../runs/ContextResources';
 import { OperationalDetails } from '../runs/OperationalRuns';
 import { openRunInDock } from '../runs/queries';
@@ -34,9 +34,10 @@ export function SessionsView() {
           type="button"
           className={`${runButton} block w-full truncate text-left`}
           key={id}
-          onClick={() =>
-            openRunInDock({ projectId, id: `direct_${id}`, provider: target.provider })
-          }
+          onClick={() => {
+            openRunInDock({ projectId, id: `direct_${id}`, provider: target.provider });
+            resumeDirectChat({ projectId, id, provider: target.provider });
+          }}
         >
           {formatProviderName(target.provider)} · {title}
         </button>

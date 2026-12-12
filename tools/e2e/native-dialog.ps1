@@ -5,7 +5,7 @@ param(
   [Parameter(Mandatory)]
   [string]$AppPath,
   [Parameter(Mandatory)]
-  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage', 'confirm-codex-pilot', 'confirm-claude-pilot', 'confirm-antigravity-pilot', 'confirm-claude-attestation', 'confirm-antigravity-attestation', 'confirm-git-baseline', 'confirm-direct-claude', 'confirm-direct-antigravity', 'confirm-direct-test-edit')]
+  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage', 'confirm-codex-pilot', 'confirm-claude-pilot', 'confirm-antigravity-pilot', 'confirm-claude-attestation', 'confirm-antigravity-attestation', 'confirm-git-baseline', 'confirm-direct-claude', 'confirm-direct-antigravity', 'confirm-direct-test-edit', 'confirm-direct-test-command')]
   [string]$Action,
   [string]$FixtureRoot,
   [string]$ExpectedPath
@@ -90,6 +90,13 @@ if ($Action.StartsWith('confirm-')) {
   }
   if ($Action -eq 'confirm-direct-test-edit' -and ($ExpectedPath -notmatch '^SPEC-HS-QA-(codex|claude|antigravity)\.md$' -or -not $dialogText.Contains($ExpectedPath) -or $dialogText -notmatch 'HS_CONTEXT_[a-f0-9]{8}')) {
     throw 'Unexpected direct edit approval'
+  }
+  if ($Action -eq 'confirm-direct-test-command' -and (
+    -not $ExpectedPath -or -not $FixtureRoot -or
+    -not [String]::Equals((Split-Path -Parent $ExpectedPath), $FixtureRoot, [StringComparison]::OrdinalIgnoreCase) -or
+    -not $dialogText.Contains($ExpectedPath) -or $dialogText -notmatch '(?m)^node --test\r?$'
+  )) {
+    throw 'Unexpected direct test command or project path'
   }
   if ($Action -eq 'confirm-verify' -and $dialogText -notmatch 'HS_QA_VERIFY_LOCAL') {
     throw 'Verify confirmation does not describe the isolated fixture'

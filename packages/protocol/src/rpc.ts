@@ -2,9 +2,9 @@ import type { z } from 'zod';
 import type { Capability, CapabilityKey } from './capability.js';
 import type {
   DirectConversation,
+  DirectHistorySchema,
   DirectPermissionKeySchema,
   DirectProvider,
-  DirectScopeSchema,
   DirectSendResult,
   DirectSendSchema,
   DirectTurn,
@@ -470,8 +470,8 @@ export interface RpcMethods {
   'dispatch.options': { params: { projectId: string }; result: DispatchOption[] };
   'direct.providers': { params: Record<string, never>; result: DirectProvider[] };
   'direct.history': {
-    params: z.input<typeof DirectScopeSchema>;
-    result: { conversations: DirectConversation[]; turns: DirectTurn[] };
+    params: z.input<typeof DirectHistorySchema>;
+    result: { conversations: DirectConversation[]; turns: DirectTurn[]; hasOlder?: boolean };
   };
   'direct.send': { params: z.input<typeof DirectSendSchema>; result: DirectSendResult };
   'direct.permissions': {

@@ -54,7 +54,8 @@ export async function openMcpBridge(
         for await (const chunk of req) {
           const bytes = Buffer.from(chunk);
           size += bytes.length;
-          if (size > 32768) {
+          // JSON may escape each UTF-16 unit in a 24,000-character edit as six bytes.
+          if (size > 160 * 1024) {
             res.writeHead(413).end();
             return;
           }
@@ -111,14 +112,27 @@ export async function openMcpBridge(
             const value = await tool.call(frame.params?.arguments ?? {});
             activity?.(tool.name, 'finished', value);
             respond({ result: { content: [{ type: 'text', text: JSON.stringify(value) }] } });
-          } catch {
+          } catch (error) {
             activity?.(tool.name, 'finished');
+            const message =
+              error instanceof Error &&
+              [
+                'Project file changed. Read it again before editing.',
+                'Project file not found',
+                'Invalid text range',
+                'Protected project path',
+                'Use paginated byte reads for large files',
+                'Project operation declined',
+                'An edit is already pending for this path',
+              ].includes(error.message)
+                ? error.message
+                : error instanceof z.ZodError
+                  ? 'Invalid tool arguments. Check the declared input schema.'
+                  : 'Denied by the active task scope, route or budget.';
             respond({
               result: {
                 isError: true,
-                content: [
-                  { type: 'text', text: 'Denied by the active task scope, route or budget.' },
-                ],
+                content: [{ type: 'text', text: message }],
               },
             });
           }
@@ -147,7 +161,7 @@ export async function openMcpBridge(
   signal.addEventListener('abort', close, { once: true });
   if (signal.aborted) close();
   const waitForTools = async () => {
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 20_000;
     while (!toolsListed && Date.now() < deadline) await delay(50, undefined, { signal });
     if (!toolsListed) throw new Error('Antigravity ACP did not load the project tools.');
   };

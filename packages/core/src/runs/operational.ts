@@ -204,6 +204,16 @@ export class OperationalService {
     return !!version && this.adapters[target.provider].supportsReadOnlyAdmission(version, target);
   }
 
+  directIdentity(provider: ProviderId) {
+    const observation = this.observed(provider);
+    if (
+      !observation?.connection.version ||
+      !this.adapters[provider].supportsReadOnlyAdmission(observation.connection.version)
+    )
+      return null;
+    return observation.authorization?.identity ?? null;
+  }
+
   async openDirectTransport(provider: ProviderId, cwd: string) {
     if (
       this.closed ||

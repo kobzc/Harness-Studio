@@ -16,7 +16,12 @@ import { ApprovalCards } from '../runs/OperationalRuns';
 import { ProviderLogin } from '../runs/ProviderLogin';
 import { openRunInDock } from '../runs/queries';
 import { runButton } from '../runs/RunDetails';
-import { useDirectHistory } from './DirectActivity';
+import {
+  activityLabel,
+  useDirectHistory,
+  useDirectSelection,
+  useDirectThread,
+} from './DirectActivity';
 import { ModeSwitch } from './ModeSwitch';
 
 const selectClass =
@@ -35,12 +40,20 @@ export function DirectConversation({
 }) {
   const { t } = useT();
   const client = useQueryClient();
-  const [provider, setProvider] = useState<ProviderId>('codex');
+  const selected = useDirectSelection((s) =>
+    s.current?.projectId === projectId ? s.current : null,
+  );
+  const provider = selected?.provider ?? 'codex';
+  const conversationId = selected?.id ?? '';
+  const choose = (id: string, provider: ProviderId) =>
+    useDirectSelection.setState({ current: { projectId, id, provider } });
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
   const [permission, setPermission] = useState<DirectPermission | undefined>();
   const openTerminal = useUiStore((state) => state.setTerminalOpen);
-  const [conversationId, setConversationId] = useState('');
+  const [confirmCommands, setConfirmCommands] = useState(false);
+  const scroll = useRef<HTMLElement>(null);
+  const follow = useRef(true);
   const visited = useRef(new Set<ProviderId>());
   const scope = { projectId };
   const providers = useQuery({
@@ -49,9 +62,20 @@ export function DirectConversation({
   });
   const historyKey = ['direct', 'history', projectId];
   const history = useDirectHistory(projectId);
+  const messages = useDirectThread(projectId, conversationId);
   const discovery = useMutation({
     mutationFn: (id: ProviderId) => coreCall('providers.discover', { provider: id }),
-    onSettled: () => client.invalidateQueries({ queryKey: ['direct', 'providers'] }),
+    onSettled: async () => {
+      await Promise.all(
+        [
+          ['direct', 'providers'],
+          ['provider-connections'],
+          ['catalog-status'],
+          ['dispatch'],
+          ['quota'],
+        ].map((queryKey) => client.invalidateQueries({ queryKey })),
+      );
+    },
   });
   const connection = Array.isArray(providers.data)
     ? providers.data.find((item) => item.connection.provider === provider)
@@ -65,21 +89,44 @@ export function DirectConversation({
   }, [provider, connection?.connection.state, discovered]);
 
   const conversations = history.data?.conversations ?? [];
-  const turns = history.data?.turns ?? [];
-  const chat = conversations.find(({ id }) => id === conversationId);
+  const turns =
+    messages.data?.pages
+      .slice()
+      .reverse()
+      .flatMap((page) => page.turns) ?? [];
+  const chat = (messages.data?.pages[0]?.conversations ?? conversations).find(
+    ({ id }) => id === conversationId,
+  );
   const thread = turns.filter((turn) => turn.conversationId === conversationId);
   const running = thread.find(({ status }) => status === 'running');
+  const last = thread.at(-1);
+  const previousId = useRef(conversationId);
+  useEffect(() => {
+    if (previousId.current !== conversationId) {
+      previousId.current = conversationId;
+      follow.current = true;
+      setPermission(undefined);
+      setConfirmCommands(false);
+    }
+    const box = scroll.current;
+    if (box && follow.current && last) box.scrollTop = box.scrollHeight;
+  }, [conversationId, last]);
   const selectedPermission =
     permission ?? chat?.permission ?? (chat?.files === 'write' ? 'write' : 'read');
   const models = [...new Set((connection?.targets ?? []).map((target) => target.model))];
-  const activeModel = chat?.target.model ?? (models.includes(model) ? model : (models[0] ?? ''));
+  const activeModel = chat?.target.model ?? (model || models[0] || '');
   const choices = connection?.targets.filter(({ model }) => model === activeModel) ?? [];
-  const target = chat?.target ?? choices.find((target) => target.effort === effort) ?? choices[0];
+  const desiredEffort = chat?.target.effort ?? effort;
+  const target = desiredEffort
+    ? choices.find((target) => target.effort === desiredEffort)
+    : choices[0];
   const send = useMutation({
     mutationFn: (request: DirectSend) => coreCall('direct.send', request),
     onSuccess: async (reply, request) => {
       if (reply.kind === 'started') {
-        setConversationId(reply.conversationId);
+        choose(reply.conversationId, request.target.provider);
+        follow.current = true;
+        setConfirmCommands(false);
         setPermission(undefined);
         onDraft('');
         openRunInDock({
@@ -95,14 +142,20 @@ export function DirectConversation({
   const changePermission = useMutation({
     mutationFn: ({ id, value }: { id: string; value: Exclude<DirectPermission, 'write'> }) =>
       coreCall('direct.permissions', { projectId, conversationId: id, permission: value }),
+    onError: () => setPermission(undefined),
     onSettled: () => client.invalidateQueries({ queryKey: historyKey }),
   });
   const stop = useMutation({
     mutationFn: (turnId: string) => coreCall('direct.stop', { ...scope, turnId }),
     onSuccess: () => client.invalidateQueries({ queryKey: historyKey }),
   });
-  const busy = send.isPending || Boolean(running);
-  const canSend = !busy && !!target && draft.trim().length > 0;
+  const busy = send.isPending || changePermission.isPending || Boolean(running);
+  const canSend =
+    !busy &&
+    !discovery.isPending &&
+    !!target &&
+    draft.trim().length > 0 &&
+    (!conversationId || (!!chat && !!messages.data && !messages.isError));
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     if (!canSend || !target) return;
@@ -110,6 +163,9 @@ export function DirectConversation({
       ...scope,
       target,
       files: selectedPermission === 'write' ? 'write' : 'none',
+      ...(confirmCommands && projectId && selectedPermission !== 'off'
+        ? { confirmCommands: true as const }
+        : {}),
       ...(permission === undefined ? {} : { permission }),
       prompt: draft,
       ...(chat ? { conversationId: chat.id } : {}),
@@ -119,8 +175,10 @@ export function DirectConversation({
     send.reset();
     setPermission(undefined);
     const selected = conversations.find((item) => item.id === id);
-    if (selected) setProvider(selected.target.provider);
-    setConversationId(id);
+    setModel('');
+    setEffort('');
+    setConfirmCommands(false);
+    choose(id, selected?.target.provider ?? provider);
   };
   const state = connection?.connection.state ?? 'unchecked';
   const needsLogin = state === 'sign_in_required' || connection?.connection.auth === 'api_key';
@@ -133,6 +191,7 @@ export function DirectConversation({
         {conversations.length > 0 && (
           <select
             aria-label={t('ops.conversation')}
+            disabled={send.isPending}
             value={conversationId}
             className={selectClass}
             onChange={(event) => selectConversation(event.target.value)}
@@ -140,16 +199,42 @@ export function DirectConversation({
             <option value="">{t('ops.newConversation')}</option>
             {conversations.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.title}
+                {formatProviderName(item.target.provider)} · {item.title}
               </option>
             ))}
           </select>
         )}
       </div>
       <section
-        className="min-h-8 flex-1 space-y-3 overflow-y-auto"
+        className="min-h-10 flex-1 space-y-4 overflow-y-auto px-1 leading-relaxed"
+        ref={scroll}
+        onScroll={(event) => {
+          const box = event.currentTarget;
+          follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+        }}
         aria-label={t('direct.history')}
       >
+        {conversationId && messages.isPending && (
+          <p role="status" className="text-xs text-muted">
+            {t('direct.loading')}
+          </p>
+        )}
+        {messages.hasNextPage && (
+          <button
+            type="button"
+            className={runButton}
+            disabled={messages.isFetching}
+            onClick={() => {
+              follow.current = false;
+              void messages.fetchNextPage();
+            }}
+          >
+            {t('direct.older')}
+          </button>
+        )}
+        {!thread.length && !conversationId && (
+          <p className="px-2 pt-2 text-sm text-muted">{t('direct.help')}</p>
+        )}
         {thread.map((turn) => (
           <article key={turn.id} className="space-y-2 text-sm" aria-label={t('direct.turn')}>
             <p className="ml-auto w-fit max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-accent-soft px-3 py-2 text-fg">
@@ -162,15 +247,20 @@ export function DirectConversation({
               <p className="px-2 text-xs text-muted" role="status">
                 {turn.error
                   ? t(`direct.reason.${turn.error}`)
-                  : (turn.activity ?? t(`ops.status.${turn.status}`))}
+                  : turn.activity
+                    ? activityLabel(turn.activity, t)
+                    : t(`ops.status.${turn.status}`)}
               </p>
             )}
           </article>
         ))}
       </section>
-      <form onSubmit={submit} className="space-y-2 rounded-xl border border-line bg-panel/80 p-2">
+      <form
+        onSubmit={submit}
+        className="max-h-[78%] shrink-0 space-y-2 overflow-y-auto rounded-xl border border-line bg-panel/80 p-2 focus-within:border-line-strong"
+      >
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-          <label className="flex items-center gap-1.5">
+          <label className="flex max-w-full items-center gap-1.5">
             {t('dispatcher.target.harness')}
             <select
               value={provider}
@@ -178,7 +268,7 @@ export function DirectConversation({
               className={selectClass}
               onChange={(event) => {
                 selectConversation('');
-                setProvider(event.target.value as ProviderId);
+                choose('', event.target.value as ProviderId);
                 setModel('');
                 setEffort('');
               }}
@@ -190,7 +280,7 @@ export function DirectConversation({
               ))}
             </select>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex max-w-full items-center gap-1.5">
             {t('dispatcher.target.model')}
             <select
               value={activeModel}
@@ -211,18 +301,16 @@ export function DirectConversation({
               ))}
             </select>
           </label>
-          <label className="flex items-center gap-1.5">
+          <label className="flex max-w-full items-center gap-1.5">
             {t('dispatcher.target.effort')}
             <select
-              value={target?.effort ?? ''}
+              value={target?.effort ?? desiredEffort}
               disabled={chat !== undefined || choices.length === 0}
               className={selectClass}
               onChange={(event) => setEffort(event.target.value)}
             >
-              {choices.length === 0 && (
-                <option value={target?.effort ?? ''}>
-                  {target?.effort ?? t('ops.unavailable')}
-                </option>
+              {!target && (
+                <option value={desiredEffort}>{desiredEffort || t('ops.unavailable')}</option>
               )}
               {choices.map(({ effort }) => (
                 <option key={effort} value={effort ?? ''}>
@@ -232,11 +320,11 @@ export function DirectConversation({
             </select>
           </label>
           {projectId !== null && (
-            <label className="flex items-center gap-1.5" title={t('direct.files.context')}>
+            <label className="flex max-w-full items-center gap-1.5" title={t('direct.folderHint')}>
               {t('direct.files')}
               <select
                 value={selectedPermission === 'read' ? 'none' : selectedPermission}
-                disabled={send.isPending}
+                disabled={send.isPending || changePermission.isPending}
                 className={selectClass}
                 onChange={(event) => {
                   const value =
@@ -244,12 +332,13 @@ export function DirectConversation({
                       ? 'read'
                       : (event.target.value as DirectPermission);
                   setPermission(value);
+                  if (value === 'off') setConfirmCommands(false);
                   if (chat && value !== 'write') changePermission.mutate({ id: chat.id, value });
                 }}
               >
                 {(['none', 'ask', 'write', 'off'] as const).map((access) => (
-                  <option key={access} value={access}>
-                    {t(`direct.files.${access}`)}
+                  <option key={access} value={access} disabled={!!running && access === 'write'}>
+                    {access === 'none' ? t('direct.files.read') : t(`direct.files.${access}`)}
                   </option>
                 ))}
               </select>
@@ -261,8 +350,20 @@ export function DirectConversation({
             </button>
           )}
         </div>
+        {projectId && selectedPermission !== 'off' && !running && (
+          <label className="flex items-center gap-2 px-1 text-xs text-muted">
+            <input
+              type="checkbox"
+              className="accent-accent"
+              disabled={busy}
+              checked={confirmCommands}
+              onChange={(event) => setConfirmCommands(event.target.checked)}
+            />
+            {t('direct.commands')}
+          </label>
+        )}
         {projectId && running && <ApprovalCards projectId={projectId} runId={running.id} active />}
-        {((!target && state !== 'unchecked') ||
+        {((!target && !discovery.isPending) ||
           needsLogin ||
           providers.isError ||
           (issue && issue !== 'cancelled')) && (
@@ -271,13 +372,15 @@ export function DirectConversation({
               <ProviderLogin provider={provider} ready={!busy} />
             ) : (
               <span>
-                {target || providers.isError
-                  ? null
-                  : state === 'not_installed'
-                    ? t('intel.installCli')
-                    : state === 'connected' || state === 'unsupported'
-                      ? t('direct.reason.profile_unavailable')
-                      : t(`ops.connection.${state}`)}
+                {providers.isError || discovery.isError
+                  ? t('direct.reason.provider_unavailable')
+                  : target
+                    ? null
+                    : state === 'not_installed'
+                      ? t('intel.installCli')
+                      : state === 'connected' || state === 'unsupported'
+                        ? t('direct.reason.profile_unavailable')
+                        : t(`ops.connection.${state}`)}
               </span>
             )}
             <button
@@ -300,14 +403,19 @@ export function DirectConversation({
             {t(`direct.reason.${issue}`)}
           </p>
         )}
-        {(send.error || stop.error || changePermission.error || history.isError) && (
+        {(send.error ||
+          stop.error ||
+          changePermission.error ||
+          history.isError ||
+          messages.isError) && (
           <p role="alert" className="px-1 text-xs text-crit">
-            {history.isError
+            {history.isError || messages.isError
               ? t('direct.historyError')
               : coreErrorInfo(send.error ?? stop.error ?? changePermission.error).message}
           </p>
         )}
         <textarea
+          readOnly={send.isPending}
           value={draft}
           onChange={(event) => onDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -322,7 +430,17 @@ export function DirectConversation({
           placeholder={t('direct.placeholder')}
           className="block max-h-52 min-h-14 w-full resize-y rounded-md bg-transparent px-2 py-1.5 text-sm text-fg placeholder:text-subtle focus-visible:outline focus-visible:outline-accent"
         />
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {connection?.connection.plan && (
+            <span className="mr-auto px-1 text-xs text-muted">
+              {formatProviderName(provider)} · {connection.connection.plan}
+            </span>
+          )}
+          {conversationId && !busy && (
+            <button type="button" className={runButton} onClick={() => selectConversation('')}>
+              {t('direct.new')}
+            </button>
+          )}
           {running ? (
             <button
               type="button"

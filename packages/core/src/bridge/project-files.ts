@@ -341,10 +341,10 @@ export function projectFileTools(
             approve &&
             !(await approve(
               args.path,
-              `Texto proposto${start === undefined ? '' : ` (${start}–${end})`}:\n${args.content.slice(0, 6000)}`,
+              `Texto proposto${start === undefined ? '' : ` (${start}–${end})`} · SHA-256 ${sha(bytes)}\n${args.content}`,
             ))
           )
-            throw new Error('Isolated edit declined');
+            throw new Error('Project operation declined');
           await check();
           if (
             ((await fileAt((await selectedFile(args.path)).path))?.sha256 ?? null) !== args.sha256
@@ -352,8 +352,11 @@ export function projectFileTools(
             throw new Error('Project file changed. Read it again before editing.');
           const path = await inside(destination, args.path, true);
           const existing = await lstat(path).catch(missing);
-          if (!existing) await writeFile(path, bytes, { flag: 'wx' });
-          else {
+          if (!existing) {
+            await check();
+            signal.throwIfAborted();
+            await writeFile(path, bytes, { flag: 'wx' });
+          } else {
             await fileAt(path);
             const temporary = join(dirname(path), `.hs-chat-${randomUUID()}.tmp`);
             const mode = existing.mode & 0o777;
@@ -366,6 +369,7 @@ export function projectFileTools(
                 args.sha256
               )
                 throw new Error('Project file changed. Read it again before editing.');
+              signal.throwIfAborted();
               await rename(temporary, path);
             } finally {
               await unlink(temporary).catch(() => undefined);

@@ -11,15 +11,18 @@ import {
   type DirectTurn,
   DispatchTargetSchema,
 } from '@hs/protocol';
+import { acpClientFiles } from '../adapters/operational/acp-files.js';
 import type {
   PreparedProfile,
   ProviderTransport,
   TurnEvent,
 } from '../adapters/operational/contracts.js';
-import { approvedReadOnlyTargets } from '../adapters/operational/profiles.js';
+import { APPROVED_READ_ONLY } from '../adapters/operational/profiles.js';
 import { ATTESTATION_TTL_MS, REQUIRED_ATTESTATIONS } from '../billing/attestations.js';
+import { isCodexDefaultPriorityModel, normalizeModelId, PLAN_COVERAGE } from '../billing/plans.js';
 import { evaluateReadOnlyAdmission, type ProviderContext } from '../billing/provider-context.js';
 import { openMcpBridge } from '../bridge/mcp.js';
+import { projectCommandTool } from '../bridge/project-command.js';
 import { projectFileTools } from '../bridge/project-files.js';
 import { sameFilesystemPath } from '../git/git.js';
 import { ACTIVE_PROJECT_SETTING_KEY } from '../projects/service.js';
@@ -96,20 +99,53 @@ export class DirectChatService {
   }
 
   providers(): DirectProvider[] {
-    return this.operations.connections().map((connection) => ({
-      connection,
-      targets: approvedReadOnlyTargets.filter(
-        (target) =>
-          target.provider === connection.provider &&
-          this.operations.hasReadOnlyProfile(target) &&
-          connection.models.some(
-            (model) =>
-              model.id === target.model &&
-              target.effort !== null &&
-              model.efforts.includes(target.effort),
-          ),
-      ),
-    }));
+    return this.operations.connections().map((connection) => {
+      const { provider, version } = connection;
+      const identity = this.operations.directIdentity(provider);
+      const targets: DirectSend['target'][] = [];
+      if (
+        connection.state !== 'connected' ||
+        connection.auth !== 'subscription' ||
+        identity?.mode !== 'subscription' ||
+        identity.cliVersion !== version ||
+        PLAN_COVERAGE[identity.plan].provider !== provider
+      )
+        return { connection, targets };
+      const preferred = APPROVED_READ_ONLY[provider];
+      for (const { id: model, efforts, tier } of connection.models) {
+        if (
+          !PLAN_COVERAGE[identity.plan].includedModels.includes(model) ||
+          normalizeModelId(provider, model) !== model ||
+          (provider === 'antigravity' && !/^gemini-4-(hydrogen|neon|carbon)$/.test(model)) ||
+          (provider === 'claude' && model !== preferred.model) ||
+          (provider === 'codex' &&
+            (isCodexDefaultPriorityModel(provider, model) ||
+              (tier != null && !['standard', 'default'].includes(tier))))
+        )
+          continue;
+        for (const effort of new Set(efforts)) {
+          const parsed = DispatchTargetSchema.safeParse({
+            provider,
+            model,
+            effort,
+            speed: 'standard',
+            serviceTier: 'standard',
+          });
+          if (!parsed.success || !effort || this.profileBlocked(version, parsed.data)) continue;
+          if (model === preferred.model && effort === preferred.effort)
+            targets.unshift(parsed.data);
+          else targets.push(parsed.data);
+        }
+      }
+      return { connection, targets };
+    });
+  }
+
+  private profileBlocked(version: string, target: DirectSend['target']) {
+    return this.db
+      .prepare(`SELECT 1 FROM operational_model_blocks
+      WHERE provider=? AND cli_version=? AND target_json=?`)
+      .get(target.provider, version, JSON.stringify(target));
   }
 
   private active(projectId: string | null) {
@@ -121,12 +157,19 @@ export class DirectChatService {
     return project;
   }
 
-  history(projectId: string | null) {
+  history(
+    projectId: string | null,
+    filter: { conversationId?: string; before?: string; indexOnly?: boolean } = {},
+  ) {
     this.active(projectId);
     const rows = this.db
-      .prepare(`SELECT * FROM direct_conversations WHERE project_id IS ?
-      ORDER BY updated_at DESC, id DESC LIMIT 50`)
-      .all(projectId) as unknown as ConversationRow[];
+      .prepare(`SELECT id,title,files,target_json FROM direct_conversations WHERE project_id IS ?
+      AND (? IS NULL OR id=?) ORDER BY updated_at DESC, id DESC`)
+      .all(
+        projectId,
+        filter.conversationId ?? null,
+        filter.conversationId ?? null,
+      ) as unknown as ConversationRow[];
     const conversations: DirectConversation[] = rows.map((row) => ({
       id: row.id,
       title: row.title,
@@ -134,25 +177,45 @@ export class DirectChatService {
       permission: this.permission(row),
       target: DispatchTargetSchema.parse(JSON.parse(row.target_json)),
     }));
-    const turns = (
-      this.db
-        .prepare(`SELECT t.* FROM direct_turns t JOIN direct_conversations c
-      ON t.conversation_id=c.id WHERE c.project_id IS ? ORDER BY t.rowid DESC LIMIT 200`)
-        .all(projectId) as unknown as TurnRow[]
-    )
-      .reverse()
-      .map(({ conversation_id, ...turn }) => ({
-        ...turn,
-        conversationId: conversation_id,
-        tools: (
-          this.db
-            .prepare(
-              'SELECT id,name,state,at FROM direct_activity WHERE turn_id=? ORDER BY id DESC LIMIT 30',
-            )
-            .all(turn.id) as NonNullable<DirectTurn['tools']>
-        ).reverse(),
-      }));
-    return { conversations, turns };
+    if (filter.indexOnly) return { conversations, turns: [] };
+    const limit = filter.conversationId ? 30 : 200;
+    const recent = this.db
+      .prepare(`SELECT t.* FROM direct_turns t JOIN direct_conversations c
+      ON t.conversation_id=c.id WHERE c.project_id IS ?
+      AND (? IS NULL OR t.conversation_id=?)
+      AND (? IS NULL OR t.rowid < (SELECT rowid FROM direct_turns WHERE id=? AND conversation_id=t.conversation_id))
+      ORDER BY t.rowid DESC LIMIT ?`)
+      .iterate(
+        projectId,
+        filter.conversationId ?? null,
+        filter.conversationId ?? null,
+        filter.before ?? null,
+        filter.before ?? null,
+        limit + 1,
+      );
+    const page: TurnRow[] = [];
+    let bytes = 0;
+    let hasOlder = false;
+    for (const row of recent) {
+      bytes += Buffer.byteLength(JSON.stringify(row));
+      if (page.length === limit || (page.length && bytes > 4 * 1024 * 1024)) {
+        hasOlder = true;
+        break;
+      }
+      page.push(row as unknown as TurnRow);
+    }
+    const turns = page.reverse().map(({ conversation_id, ...turn }) => ({
+      ...turn,
+      conversationId: conversation_id,
+      tools: (
+        this.db
+          .prepare(
+            'SELECT id,name,state,at FROM direct_activity WHERE turn_id=? ORDER BY id DESC LIMIT 30',
+          )
+          .all(turn.id) as NonNullable<DirectTurn['tools']>
+      ).reverse(),
+    }));
+    return { conversations, turns, ...(hasOlder ? { hasOlder } : {}) };
   }
 
   storeSummary(projectId: string | null) {
@@ -218,12 +281,10 @@ export class DirectChatService {
 
   private assertProvider(context: ProviderContext | null, target: DirectSend['target']) {
     if (!context?.identityEpoch || !context.cliVersion) return blocked('coverage_unverified');
-    if (!this.operations.hasReadOnlyProfile(target)) return blocked('profile_unavailable');
     if (
-      this.db
-        .prepare(`SELECT 1 FROM operational_model_blocks
-      WHERE provider=? AND cli_version=? AND target_json=?`)
-        .get(target.provider, context.cliVersion, JSON.stringify(target))
+      !this.providers().some(({ targets }) =>
+        targets.some((candidate) => sameTarget(candidate, target)),
+      )
     ) {
       return blocked('profile_unavailable');
     }
@@ -307,6 +368,8 @@ export class DirectChatService {
       const permission =
         request.permission ??
         (request.files === 'write' ? 'write' : row ? previousPermission : 'read');
+      if (request.confirmCommands && (!folder || permission === 'off'))
+        return blocked('folder_unavailable');
       const key = JSON.stringify(request);
       const approval = ticket ? this.confirmations.get(ticket) : undefined;
       if (ticket) this.confirmations.delete(ticket);
@@ -379,6 +442,7 @@ export class DirectChatService {
       const turnId = randomUUID();
       const workspace = await this.privateWorkspace(conversationId);
       await this.folder(request);
+      if (this.closed) return blocked('cancelled');
       if (row && this.permission(row) !== previousPermission)
         return blocked('conversation_unavailable');
       this.db
@@ -462,10 +526,15 @@ export class DirectChatService {
     let violation: DirectBlock | null = null;
     let activityCount = 0;
     let admitted = false;
-    const idle = setTimeout(() => controller.abort(), idleLimit);
+    let timedOut = false;
+    const idle = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, idleLimit);
     const active = async () => {
       signal.throwIfAborted();
       if ((await this.folder(request)) !== folder) blocked('folder_unavailable');
+      signal.throwIfAborted();
     };
     const recordTool = (name: string, state: 'started' | 'finished' | 'file') => {
       if (this.closed || ++activityCount > 2000) return;
@@ -495,62 +564,90 @@ export class DirectChatService {
       await active();
       transport = await this.operations.openDirectTransport(target.provider, workspace);
       const runningTransport = transport;
-      if (folder && permission !== 'off')
-        bridge = await openMcpBridge(
-          projectFileTools(
-            folder,
-            permission === 'write' || permission === 'ask',
+      let acpFiles: ReturnType<typeof acpClientFiles> | undefined;
+      const projectId = request.projectId;
+      if (folder && projectId && permission !== 'off') {
+        const authorized = () =>
+          admitted &&
+          !this.closed &&
+          !signal.aborted &&
+          this.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) === projectId &&
+          this.repos.settings.get(permissionKey(conversationId)) === permission;
+        const ensureAccess = async () => {
+          if (!authorized()) blocked('coverage_unverified');
+          await active();
+        };
+        const ask = (path: string | null, detail: string) =>
+          this.operations.approvals.ask({
+            projectId,
+            runId: turnId,
+            worktree: folder,
             signal,
-            async () => {
-              if (!admitted) blocked('coverage_unverified');
-              await active();
-            },
-            undefined,
-            permission === 'ask' && request.projectId
-              ? (path, detail) =>
-                  this.operations.approvals.ask({
-                    projectId: request.projectId as string,
-                    runId: turnId,
-                    worktree: folder,
-                    operation: 'project_patch',
-                    paths: [path],
-                    detail,
-                    signal,
-                    check: () =>
-                      admitted &&
-                      !this.closed &&
-                      !signal.aborted &&
-                      this.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) === request.projectId &&
-                      this.repos.settings.get(permissionKey(conversationId)) === permission,
-                    notify: () => undefined,
-                  })
-              : undefined,
-          ),
+            detail,
+            operation: path === null ? 'project_command' : 'project_patch',
+            paths: path === null ? [] : [path],
+            check: authorized,
+            notify: (card, state) =>
+              recordTool(
+                `${card.operation} · ${state}`,
+                state === 'pending' ? 'started' : 'finished',
+              ),
+          });
+        const tools = projectFileTools(
+          folder,
+          permission === 'write' || permission === 'ask',
           signal,
-          (name, state, result) => {
-            recordTool(name, state);
-            if (
-              name === 'save_project_text' &&
-              typeof result === 'object' &&
-              result !== null &&
-              'saved' in result &&
-              typeof result.saved === 'string'
-            )
-              recordTool(result.saved, 'file');
-          },
+          ensureAccess,
+          undefined,
+          permission === 'ask' ? ask : undefined,
         );
+        if (target.provider === 'antigravity')
+          acpFiles = acpClientFiles(workspace, tools, recordTool);
+        if (request.confirmCommands)
+          tools.push(
+            projectCommandTool(folder, signal, ensureAccess, (detail) => ask(null, detail)),
+          );
+        bridge = await openMcpBridge(tools, signal, (name, state, result) => {
+          recordTool(name, state);
+          if (
+            name === 'save_project_text' &&
+            typeof result === 'object' &&
+            result !== null &&
+            'saved' in result &&
+            typeof result.saved === 'string'
+          )
+            recordTool(result.saved, 'file');
+          if (
+            name === 'run_project_command' &&
+            typeof result === 'object' &&
+            result &&
+            'code' in result
+          )
+            recordTool(`exit ${String(result.code)}`, 'finished');
+        });
+      }
       const result = await transport.run({
         target,
         worktree: workspace,
         access: 'read_only',
         directChat: true,
+        acpFiles,
+        editableBridge: !!bridge && (permission === 'ask' || permission === 'write'),
         signal,
         prompt: bridge
-          ? `The selected project is available through the Harness Studio MCP tools. Use list_project_files and read_project_text for the live local files, including untracked and uncommitted files. ${permission === 'ask' || permission === 'write' ? 'Use save_project_text for edits and new files. ' : ''}The native working directory is scratch space.\n\n${request.prompt}`
+          ? `Use the Harness Studio MCP tools for the live project, including untracked and uncommitted files. The native working directory is scratch space. Use list_project_files with path "" for the root and read_project_text with nextOffset until complete. ${permission === 'ask' || permission === 'write' ? 'Use save_project_text for edits and new files (sha256: null to create). ' : 'Files are read-only. '}${request.confirmCommands ? 'Use run_project_command to request a test or build.' : ''}\n\n${request.prompt}`
           : request.prompt,
         ...(nativeSession ? { resumeSession: nativeSession } : {}),
         bridgeUrl: bridge?.url,
-        waitForBridge: bridge?.waitForTools,
+        waitForBridge: bridge
+          ? async () => {
+              try {
+                await bridge?.waitForTools();
+              } catch {
+                blocked('bridge_unavailable');
+              }
+            }
+          : undefined,
         beforeSend: async (profile?: PreparedProfile) => {
           const current = this.assertProvider(
             await this.operations.observeDirectTransport(runningTransport, scope, profile),
@@ -578,15 +675,21 @@ export class DirectChatService {
           controller.abort();
         },
       });
-      status = violation ? 'failed' : result.status;
+      status = violation ? 'failed' : signal.aborted ? 'interrupted' : result.status;
       error =
         violation ??
         (status === 'waiting_quota'
           ? 'quota_exhausted'
           : status === 'failed'
-            ? 'turn_failed'
+            ? result.failureCode === 'provider_no_response'
+              ? 'provider_no_response'
+              : 'turn_failed'
             : null);
-      if (!violation) response = result.text ?? response;
+      if (!violation && result.text?.trim()) response = result.text;
+      if (status === 'done' && !response.trim()) {
+        status = 'failed';
+        error = 'provider_no_response';
+      }
       if (
         status === 'done' &&
         (!result.effectiveTarget || !sameTarget(result.effectiveTarget, target))
@@ -616,6 +719,12 @@ export class DirectChatService {
             : null);
     } finally {
       clearTimeout(idle);
+      if (timedOut) {
+        status = 'failed';
+        error = 'idle_timeout';
+      }
+      admitted = false;
+      controller.abort();
       bridge?.close();
       await transport?.close().catch(() => undefined);
       this.workers.delete(turnId);

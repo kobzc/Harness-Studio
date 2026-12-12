@@ -7,8 +7,8 @@ import {
   CatalogPreferenceSchema,
   ContinuationSchema,
   DelegationKeySchema,
+  DirectHistorySchema,
   DirectPermissionKeySchema,
-  DirectScopeSchema,
   DirectSendSchema,
   DirectTurnKeySchema,
   type DispatchCheck,
@@ -1888,10 +1888,11 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       },
     });
     registry.register('direct.history', {
-      paramsSchema: DirectScopeSchema,
+      paramsSchema: DirectHistorySchema,
       handler: (raw, ctx) => {
         desktopChat(ctx);
-        return direct.history((raw as z.output<typeof DirectScopeSchema>).projectId);
+        const { projectId, ...filter } = raw as z.output<typeof DirectHistorySchema>;
+        return direct.history(projectId, filter);
       },
     });
     const NativeDirectSend = DirectSendSchema.extend({ nativeTicket: z.uuid().optional() });

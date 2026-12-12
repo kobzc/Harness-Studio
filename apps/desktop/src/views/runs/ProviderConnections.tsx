@@ -10,7 +10,7 @@ import { runButton } from './RunDetails';
 const onboarding = {
   codex: 'codex login',
   claude: 'claude auth login',
-  antigravity: 'agy',
+  antigravity: 'agy login',
 };
 
 export function ProviderConnections({ compact = false }: { compact?: boolean }) {
@@ -27,6 +27,7 @@ export function ProviderConnections({ compact = false }: { compact?: boolean }) 
       coreCall('providers.discover', { provider }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['provider-connections'] });
+      void client.invalidateQueries({ queryKey: ['direct', 'providers'] });
       void client.invalidateQueries({ queryKey: ['dispatch'] });
       void client.invalidateQueries({ queryKey: ['recommendation'] });
       void client.invalidateQueries({ queryKey: ['catalog-status'] });
@@ -63,7 +64,10 @@ export function ProviderConnections({ compact = false }: { compact?: boolean }) 
                 )}
               </div>
               <p className="text-muted">
-                {t(`ops.connection.${row?.state ?? 'unchecked'}`)} · {t('ops.coverageUnverified')}
+                {t(`ops.connection.${row?.state ?? 'unchecked'}`)}
+                {row?.auth === 'subscription'
+                  ? ` · ${t('direct.subscription')}`
+                  : ` · ${t('ops.coverageUnverified')}`}
               </p>
               {!!row?.plan && <p className="text-muted">{t('ops.plan', { plan: row.plan })}</p>}
               {!!row?.workspaceName && (
@@ -71,7 +75,9 @@ export function ProviderConnections({ compact = false }: { compact?: boolean }) 
                   {t('ops.workspace', { name: row.workspaceName })}
                 </p>
               )}
-              {row?.accountObserved && <p className="text-muted">{t('ops.identityUnbound')}</p>}
+              {row?.accountObserved && !row.stableWorkspaceObserved && (
+                <p className="text-muted">{t('ops.identityUnbound')}</p>
+              )}
               {row?.state === 'sign_in_required' && (
                 <p className="text-muted">
                   {t('ops.signInHelp')} <code>{onboarding[provider]}</code>
@@ -81,10 +87,9 @@ export function ProviderConnections({ compact = false }: { compact?: boolean }) 
                 <p className="text-muted">{t('intel.installCli')}</p>
               )}
               {!compact &&
-                provider !== 'antigravity' &&
-                (row?.state === 'sign_in_required' || row?.state === 'connected') && (
-                  <ProviderLogin provider={provider} ready={ready} />
-                )}
+                (row?.state === 'sign_in_required' ||
+                  row?.state === 'connected' ||
+                  row?.auth === 'api_key') && <ProviderLogin provider={provider} ready={ready} />}
               {!!row?.models.length && !compact && (
                 <details>
                   <summary className="cursor-pointer text-fg">{t('ops.models')}</summary>

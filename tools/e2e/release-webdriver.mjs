@@ -23,6 +23,7 @@ const supportedFlags = new Set([
   '--intelligence',
   '--planned',
   '--setup-upgrade',
+  '--direct-fixture',
   '--live-codex',
   '--live-claude',
   '--live-antigravity',
@@ -36,6 +37,20 @@ const liveProviders = Object.keys(pilots).filter((id) => flags.includes(`--live-
 const liveProvider = liveProviders[0];
 const livePilot = pilots[liveProvider];
 const livePlanPath = process.env.HS_QA_LIVE_PLAN;
+async function sendAuthorizedTurn(scenario) {
+  const { reserveLiveTurn } = await import('./live-budget.mjs');
+  const grant = JSON.parse(process.env.HS_QA_AUTHORIZATION ?? 'null');
+  const receipt = reserveLiveTurn(
+    join(process.env.LOCALAPPDATA, 'HarnessStudio-QA'),
+    grant,
+    liveProvider,
+    scenario,
+  );
+  await writeFile(join(evidence, `attempt-${receipt.attempt}.json`), JSON.stringify(receipt), {
+    flag: 'wx',
+  });
+  await button('Enviar');
+}
 const continueFlag = flags.find((flag) =>
   /^--continue-pilot=hs-release-webdriver-[a-z0-9]{6}$/i.test(flag),
 );
@@ -44,6 +59,7 @@ const operationsEnabled = flags.includes('--operations');
 const intelligenceEnabled = flags.includes('--intelligence');
 const plannedEnabled = flags.includes('--planned');
 const setupUpgrade = flags.includes('--setup-upgrade');
+const directFixture = flags.includes('--direct-fixture');
 const upgradeFromApp = process.env.HARNESS_STUDIO_UPGRADE_FROM_EXECUTABLE;
 const nativePicker = flags.includes('--native') || flags.includes('--native-picker');
 const fixtureRunsEnabled = flags.includes('--fixture-runs');
@@ -57,6 +73,7 @@ if (
   !driverArg ||
   flags.some((flag) => flag !== continueFlag && !supportedFlags.has(flag)) ||
   liveProviders.length > 1 ||
+  (directFixture && flags.length !== 1) ||
   (livePilot && flags.length !== 1 + Number(!!continueFlag)) ||
   (continueFlag && livePilot?.turns !== 2) ||
   (setupUpgrade && (flags.length !== 1 || !upgradeFromApp))
@@ -312,12 +329,48 @@ const debugPort = await reserveLocalPort();
 let driverPort = await reserveLocalPort();
 while (driverPort === debugPort) driverPort = await reserveLocalPort();
 const launchedAt = performance.now();
+const isolatedEnv = { ...process.env };
+if (directFixture) {
+  const bin = join(evidence, 'fixture-bin');
+  await mkdir(bin);
+  const frames = (
+    await readFile(
+      new URL('../../fixtures/codex/0.173.0/quota-read/stream.ndjson', import.meta.url),
+      'utf8',
+    )
+  )
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => JSON.parse(line))
+    .filter(({ dir }) => dir === 'in')
+    .map(({ line }) => JSON.parse(line));
+  const limits = frames.find((frame) => frame.result?.ordinaryUsageAllowed === true).result;
+  for (const item of [limits.rateLimits, limits.rateLimitsByLimitId.codex]) {
+    item.primary.resetsAt = Math.floor(Date.now() / 1000) + 600;
+    item.secondary.resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    item.credits.hasCredits = false;
+    item.credits.balance = null;
+  }
+  await writeFile(join(bin, 'limits.json'), JSON.stringify(limits));
+  await writeFile(
+    join(bin, 'direct-fixture.mjs'),
+    await readFile(new URL('./direct-fixture.mjs', import.meta.url)),
+  );
+  await writeFile(join(bin, 'codex.cmd'), '@node "%~dp0\\direct-fixture.mjs" %*\r\n');
+  for (const key of Object.keys(isolatedEnv))
+    if (key.toLowerCase() === 'path') delete isolatedEnv[key];
+  isolatedEnv.PATH = [
+    bin,
+    dirname(process.execPath),
+    join(process.env.SystemRoot, 'System32'),
+  ].join(';');
+}
 const startShell = () =>
   spawn(app, [], {
     windowsHide: true,
     env: {
-      ...process.env,
-      HARNESS_STUDIO_DISABLE_PROVIDER_READS: livePilot || setupUpgrade ? '0' : '1',
+      ...isolatedEnv,
+      HARNESS_STUDIO_DISABLE_PROVIDER_READS: livePilot || setupUpgrade || directFixture ? '0' : '1',
       HARNESS_STUDIO_DATA_DIR: dataDir,
       HARNESS_STUDIO_PIPE: pipe,
       HARNESS_STUDIO_TOKEN_FILE: tokenPath,
@@ -581,7 +634,7 @@ async function runLivePilot() {
     const field = await findElement(`${directView} textarea`);
     await command(`/element/${field}/clear`, 'POST', {});
     await command(`/element/${field}/value`, 'POST', { text: prompt });
-    await button('Enviar');
+    await sendAuthorizedTurn(previous ? 'resume' : 'conversation');
     if (liveProvider !== 'codex') {
       process.stderr.write(
         'Confirm the native billing dialog if required. Antigravity requires a current Google One zero balance for the same account.\n',
@@ -631,9 +684,8 @@ async function runLivePilot() {
   return livePilotEvidence;
 }
 
-async function runLiveProject(webviewVersion) {
-  const turnReceipt = process.env.HS_QA_LIVE_TURN_RECEIPT;
-  if (!turnReceipt) throw Error('The authorized turn requires a unique receipt path');
+async function runProject(webviewVersion) {
+  const provider = directFixture ? 'codex' : liveProvider;
   const declaredAt = Date.parse(process.env.HS_QA_AGY_ZERO_CONFIRMED_AT ?? '');
   const currentZero = () => declaredAt <= Date.now() && Date.now() - declaredAt < 240_000;
   if (liveProvider === 'antigravity' && !currentZero())
@@ -645,10 +697,12 @@ async function runLiveProject(webviewVersion) {
     ),
   );
   const marker = `HS_CONTEXT_${randomUUID().slice(0, 8)}`;
-  const plan = await readFile(livePlanPath, 'utf8');
+  const plan = directFixture
+    ? `# Plano\n${'a'.repeat(25000)}`
+    : await readFile(livePlanPath, 'utf8');
   const copy = `${plan}\n\nQA: ${marker}\n`;
   const name = 'PLANO_PORTFOLIO.md';
-  const output = `SPEC-HS-QA-${liveProvider}.md`;
+  const output = `SPEC-HS-QA-${provider}.md`;
   await writeFile(join(fixture, name), copy, { flag: 'wx' });
   const zero = await desktopRpc('chat.ask', {
     ...scope,
@@ -659,26 +713,37 @@ async function runLiveProject(webviewVersion) {
   checks.push('Zero-Quota found the project plan by a natural question');
   await button('Harness Studio · abrir o Dispatcher');
   await clickText('Direto', 'label');
-  await directProviderFor(liveProvider);
+  await directProviderFor(provider);
   await selectValue(`${directView} form label:nth-of-type(4) select`, 'ask');
+  if (directFixture) {
+    await writeFile(
+      join(fixture, 'hs.test.cjs'),
+      "require('node:assert').ok(require('node:fs').readFileSync('SPEC-HS-QA-codex.md','utf8').includes('HS_CONTEXT_'));console.log('HS_EXEC_OK');",
+      { flag: 'wx' },
+    );
+    await click(`${directView} input[type=checkbox]`);
+  }
   const prompt = `Read ${name} in the project folder, including its last page. Find the QA marker on the last line. Create only ${output} with that exact marker and one short acceptance criterion based on the document. Use the Harness Studio project tools, request approval for the one write, and do not change any other file. Answer with the marker and one sentence about the plan.`;
   const field = await findElement(`${directView} textarea`);
   await command(`/element/${field}/value`, 'POST', { text: prompt });
   if (liveProvider === 'antigravity' && !currentZero())
     throw Error('Antigravity zero-credit declaration expired before the send');
-  await writeFile(
-    turnReceipt,
-    `${JSON.stringify({ provider: liveProvider, requestedAt: new Date().toISOString() })}\n`,
-    { flag: 'wx' },
-  );
-  await button('Enviar');
-  if (liveProvider !== 'codex') {
+  if (directFixture) {
+    const profiles = await desktopRpc('direct.providers', {});
+    assert.equal(
+      profiles.find((row) => row.connection.provider === 'codex')?.connection.workspaceName,
+      'HS-OFFLINE-FIXTURE',
+    );
+    await button('Enviar');
+  } else await sendAuthorizedTurn('project');
+  if (provider !== 'codex') {
     process.stderr.write(`Awaiting authorized billing dialog for ${liveProvider}.\n`);
     if (liveProvider === 'claude') handleNativeDialog('confirm-direct-claude', fixture);
     else if (currentZero()) handleNativeDialog('confirm-direct-antigravity', fixture);
     else throw Error('Antigravity still needs a current zero-credit declaration');
   }
   let handled = false;
+  let testApproved = false;
   const turn = await eventually(
     'authorized project turn',
     async () => {
@@ -690,7 +755,7 @@ async function runLiveProject(webviewVersion) {
       const state = await desktopRpc('direct.history', scope);
       const item = state.turns.find((entry) => entry.prompt === prompt);
       if (!item) return false;
-      if (item.status === 'running' && !handled) {
+      if (item.status === 'running' && (!handled || (directFixture && !testApproved))) {
         const approvals = await desktopRpc('approvals.list', { ...scope, runId: item.id });
         const approval = approvals.find(
           ({ operation, paths, detail }) =>
@@ -699,10 +764,30 @@ async function runLiveProject(webviewVersion) {
             paths[0] === output &&
             detail?.includes(marker),
         );
-        if (approval) {
+        if (approval && !handled) {
+          if (directFixture) await screenshot('direct-approval');
           await clickText('Permitir uma vez', `${directView} button`);
           handleNativeDialog('confirm-direct-test-edit', output);
           handled = true;
+        }
+        const commandCard = approvals.find(
+          (card) =>
+            card.operation === 'project_command' &&
+            card.paths.length === 1 &&
+            card.paths[0] === fixture &&
+            card.detail.split('\n')[0] === 'node --test',
+        );
+        if (directFixture && handled && commandCard && !testApproved) {
+          await eventually('project command is visible', () =>
+            execute(
+              'return document.querySelector(arguments[0]).innerText.includes("node --test")',
+              directView,
+            ),
+          );
+          await screenshot('direct-command');
+          await clickText('Permitir uma vez', `${directView} button`);
+          handleNativeDialog('confirm-direct-test-command', fixture);
+          testApproved = true;
         }
       }
       return item.status === 'running' ? false : item;
@@ -710,10 +795,46 @@ async function runLiveProject(webviewVersion) {
     180_000,
   );
   const result = await readFile(join(fixture, output), 'utf8').catch(() => '');
+  if (directFixture && turn.status === 'done') {
+    assert.ok(testApproved && turn.response.includes('Testes concluídos.'));
+    await eventually('completed project test rendered', () =>
+      execute(
+        'return document.querySelector(arguments[0]).innerText.includes("Testes concluídos.")',
+        directView,
+      ),
+    );
+    await screenshot('direct-written');
+    await selectValue(`${directView} form label:nth-of-type(4) select`, 'off');
+    await eventually(
+      'revocation',
+      async () =>
+        (await desktopRpc('direct.history', scope)).conversations[0]?.permission === 'off',
+    );
+    await clickText('Zero-Cota', 'label');
+    await clickText('Direto', 'label');
+    const next = await findElement(`${directView} textarea`);
+    await command(`/element/${next}/value`, 'POST', { text: 'Continue sem arquivos' });
+    await button('Enviar');
+    await eventually('same session with revoked access', async () => {
+      const state = await desktopRpc('direct.history', scope);
+      return (
+        state.conversations.length === 1 && state.turns[1]?.response.includes('retomada sem acesso')
+      );
+    });
+    await clickText('Solicitar interrupção', `${directView} button`);
+    await eventually(
+      'interruption persisted',
+      async () => (await desktopRpc('direct.history', scope)).turns[1]?.status === 'interrupted',
+    );
+    checks.push(
+      'Approved project test, revoked access, resumed and interrupted the same simulated conversation',
+    );
+  }
   const evidenceData = {
-    provider: liveProvider,
+    provider,
+    fixture: directFixture,
     projectId: project.id,
-    model: livePilot.model,
+    model: pilots[provider].model,
     status: turn.status,
     reason: turn.error,
     readTool:
@@ -721,6 +842,7 @@ async function runLiveProject(webviewVersion) {
       false,
     responseMarker: turn.response.includes(marker),
     approvedEdit: handled,
+    ...(directFixture ? { testApproved, checks } : {}),
     specContainsMarker: result.includes(marker),
     originalUnchanged: (await readFile(join(fixture, name), 'utf8')) === copy,
     webviewVersion,
@@ -732,6 +854,10 @@ async function runLiveProject(webviewVersion) {
   );
   process.stdout.write(`${JSON.stringify(evidenceData)}\n`);
   assert.equal(turn.status, 'done');
+  if (directFixture) {
+    assert.ok(handled);
+    await screenshot('direct-interrupted');
+  }
   assert.ok(
     evidenceData.readTool &&
       evidenceData.responseMarker &&
@@ -2285,8 +2411,8 @@ async function verifyDesktop(webviewVersion) {
 
 try {
   const webviewVersion = await attachWebview();
-  if (livePilot && livePlanPath) {
-    await runLiveProject(webviewVersion);
+  if (directFixture || (livePilot && livePlanPath)) {
+    await runProject(webviewVersion);
   } else if (continuedEvidence) {
     await eventually('isolated QA project is active', () =>
       withCoreRpc(

@@ -376,7 +376,24 @@ async fn confirm_tool(
                 "¿Aplicar este cambio directamente en la carpeta del proyecto?"
             }
             (Some("project_patch"), _) => "Aplicar esta alteração diretamente na pasta do projeto?",
+            (Some("project_command"), Some("en")) => "Run this command once? Project scripts run with your user privileges and can change files outside the project and access the network.",
+            (Some("project_command"), Some("es")) => "¿Ejecutar este comando una vez? Los scripts se ejecutan con tus permisos y pueden modificar archivos fuera del proyecto y acceder a la red.",
+            (Some("project_command"), _) => "Executar este comando uma vez? Os scripts usam suas permissões e podem alterar arquivos fora do projeto e acessar a rede.",
             _ => return Err(denied()),
+        };
+        let detail = card["detail"].as_str().unwrap_or_default();
+        let preview = if detail.chars().count() > 1200 {
+            let more = match locale.as_str() {
+                Some("en") => "Review the full proposal in Harness Studio before confirming.",
+                Some("es") => "Revisa la propuesta completa en Harness Studio antes de confirmar.",
+                _ => "Confira a proposta completa no Harness Studio antes de confirmar.",
+            };
+            format!(
+                "{}…\n\n{more}",
+                detail.chars().take(1200).collect::<String>()
+            )
+        } else {
+            detail.to_owned()
         };
         let (send, receive) = oneshot::channel();
         window
@@ -385,10 +402,10 @@ async fn confirm_tool(
                 "{operation}\n\n{}\n\n{}",
                 paths
                     .iter()
-                    .map(Value::to_string)
-                    .collect::<Vec<_>>()
+                    .map(|path| path.as_str().ok_or_else(denied))
+                    .collect::<Result<Vec<_>, _>>()?
                     .join("\n"),
-                card["detail"].as_str().unwrap_or_default()
+                preview
             ))
             .title("Harness Studio")
             .parent(window)

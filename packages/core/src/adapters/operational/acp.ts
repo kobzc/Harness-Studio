@@ -49,11 +49,16 @@ const updateSchema = z.object({
   sessionId: id,
   update: z.object({
     sessionUpdate: id,
-    content: z.object({ type: id, text: z.string().max(100_000).optional() }).optional(),
+    // ACP uses a ContentBlock for message chunks and an array for tool updates.
+    content: z
+      .union([
+        z.object({ type: id, text: z.string().max(1_000_000).optional() }),
+        z.array(z.unknown()),
+      ])
+      .nullish(),
     toolCallId: id.optional(),
     status: id.optional(),
     kind: id.optional(),
-    title: z.string().max(240).optional(),
     configOptions: configSchema.shape.configOptions.optional(),
     used: z.number().nonnegative().optional(),
     size: z.number().positive().optional(),
@@ -84,13 +89,17 @@ const permission = z.object({
   options: z.array(z.object({ kind: id, optionId: id })).max(12),
 });
 
-async function initializeAcp(peer: JsonlPeerLike, cliVersion: string) {
+async function initializeAcp(
+  peer: JsonlPeerLike,
+  cliVersion: string,
+  files?: TurnRequest['acpFiles'],
+) {
   const expected = antigravityAcpVersion(cliVersion);
   if (!expected) throw new Error('Antigravity CLI version has not been validated.');
   const result = initSchema.parse(
     await peer.request('initialize', {
       protocolVersion: 1,
-      clientCapabilities: {},
+      clientCapabilities: files ? { fs: files.capabilities } : {},
       clientInfo: { name: 'harness-studio', version: '0.1.0' },
     }),
   );
@@ -128,6 +137,7 @@ async function configureAcp(
   }
   if (expected.some(([category, value]) => find(category)?.currentValue !== value))
     throw new Error('ACP effective profile differs from the verified target.');
+  return options;
 }
 
 export async function runAcp(
@@ -145,6 +155,10 @@ export async function runAcp(
     throw new Error('ACP requires an explicit, standard target.');
   signal.throwIfAborted();
   const writes = request.access === 'isolated_write';
+  const mode =
+    writes || (request.directChat && request.editableBridge && request.bridgeUrl)
+      ? 'default'
+      : 'plan';
   if (writes && !request.approveTool) throw new Error('ACP write approval is unavailable.');
   const seen = new Set<string>();
   const approvedEdits = new Set<string>();
@@ -153,10 +167,46 @@ export async function runAcp(
   const matchesPath = (one: string, two: string) =>
     sameFilesystemPath(resolve(request.worktree, one), resolve(request.worktree, two));
   let sessionId: string | undefined;
+  let prompted = false;
   const removePermission = peer.onServerRequest(async (method, raw) => {
+    if (method === 'fs/read_text_file' || method === 'fs/write_text_file') {
+      if (!prompted || !sessionId || !request.acpFiles || signal.aborted)
+        throw new Error('ACP file access unavailable');
+      return request.acpFiles.handle(sessionId, method, raw);
+    }
     if (method !== 'session/request_permission')
       throw new Error('ACP server request is outside the client capability set.');
-    const refused = { outcome: { outcome: 'cancelled' } };
+    const cancelled = { outcome: { outcome: 'cancelled' } };
+    const envelope = z
+      .object({
+        sessionId: id,
+        toolCall: z.object({ toolCallId: id, kind: id.optional() }),
+        options: z.array(z.object({ kind: id, optionId: id })).max(12),
+      })
+      .safeParse(raw);
+    if (
+      !prompted ||
+      !sessionId ||
+      !envelope.success ||
+      envelope.data.sessionId !== sessionId ||
+      signal.aborted
+    )
+      return cancelled;
+    // Cancelling the permission request can end the entire ACP turn. Decline just this
+    // operation when offered, so the agent can continue with the scoped project tools.
+    const reject = envelope.data.options.filter((item) => item.kind === 'reject_once');
+    const refused =
+      reject.length === 1 && reject[0]
+        ? { outcome: { outcome: 'selected', optionId: reject[0].optionId } }
+        : cancelled;
+    if (request.directChat && !writes) {
+      request.onEvent({
+        type: 'tool_finished',
+        id: envelope.data.toolCall.toolCallId,
+        tool: `ACP · ${envelope.data.toolCall.kind ?? 'tool'} · denied`,
+      });
+      return refused;
+    }
     const parsed = permission.safeParse(raw);
     if (
       !parsed.success ||
@@ -208,14 +258,18 @@ export async function runAcp(
   });
   let resultText = '';
   let contextUsedFraction: number | undefined;
-  let prompted = false;
   const pending = new Set<string>();
   const removeEvents = peer.onNotification((method, raw) => {
     if (method !== 'session/update' || !prompted) return;
     const parsed = updateSchema.safeParse(raw);
     if (!parsed.success || parsed.data.sessionId !== sessionId) return;
     const update = parsed.data.update;
-    if (update.sessionUpdate === 'agent_message_chunk' && update.content?.text) {
+    if (
+      update.sessionUpdate === 'agent_message_chunk' &&
+      !Array.isArray(update.content) &&
+      update.content?.type === 'text' &&
+      update.content.text
+    ) {
       resultText = (resultText + update.content.text).slice(0, 1_000_000);
       request.onEvent({ type: 'message', text: update.content.text });
     }
@@ -228,7 +282,7 @@ export async function runAcp(
         const expected: Record<string, string | null> = {
           model: target.model,
           thought_level: target.effort,
-          mode: writes ? 'default' : 'plan',
+          mode,
         };
         const category = item.category ?? item.id;
         return category in expected && expected[category] !== item.currentValue;
@@ -240,7 +294,7 @@ export async function runAcp(
       if (observedEdits.size >= 256) unexpectedWrite = true;
       else observedEdits.add(update.toolCallId);
     }
-    if (update.status && ['completed', 'failed'].includes(update.status)) {
+    if (update.status && ['completed', 'failed', 'cancelled'].includes(update.status)) {
       if (
         update.status === 'completed' &&
         observedEdits.has(update.toolCallId) &&
@@ -250,7 +304,7 @@ export async function runAcp(
       observedEdits.delete(update.toolCallId);
       pending.delete(update.toolCallId);
       request.onEvent({ type: 'tool_finished', id: update.toolCallId, tool: update.kind });
-    } else {
+    } else if (!pending.has(update.toolCallId)) {
       pending.add(update.toolCallId);
       request.onEvent({ type: 'tool_started', id: update.toolCallId, tool: update.kind });
     }
@@ -260,12 +314,11 @@ export async function runAcp(
   };
   signal.addEventListener('abort', interrupt);
   try {
-    const init = await initializeAcp(peer, cliVersion);
+    const init = await initializeAcp(peer, cliVersion, request.acpFiles);
     const resume = request.resumeSession;
     const canResume = !!init.agentCapabilities?.sessionCapabilities?.resume;
     if (resume && !canResume && !init.agentCapabilities?.loadSession)
       throw new Error('ACP resume is unavailable.');
-    const mode = writes ? 'default' : 'plan';
     if (request.bridgeUrl && init.agentCapabilities?.mcpCapabilities?.http !== true)
       throw new Error('Antigravity ACP does not advertise HTTP MCP for the project tools.');
     const mcpServers = request.bridgeUrl
@@ -282,9 +335,9 @@ export async function runAcp(
     );
     sessionId = session.sessionId ?? resume;
     if (!sessionId || (resume && resume !== sessionId)) throw new Error('Unexpected ACP session.');
-    await configureAcp(peer, sessionId, session, target, mode);
+    const configOptions = await configureAcp(peer, sessionId, session, target, mode);
     await request.waitForBridge?.();
-    await request.beforeSend(readAcpProfile(session));
+    await request.beforeSend(readAcpProfile({ ...session, configOptions }));
     request.onSession?.(sessionId);
     signal.throwIfAborted();
     prompted = true;
@@ -353,7 +406,7 @@ export async function probeAcp(
     cwd,
     env: resolved.env,
     stdin: 'pipe',
-    timeoutMs: 7500,
+    timeoutMs: 20_000,
     streamStdout: true,
   });
   const { stdin, stdout } = child;
@@ -367,7 +420,7 @@ export async function probeAcp(
     const session = sessionSchema.parse(await peer.request('session/new', { cwd, mcpServers: [] }));
     if (target) {
       if (!session.sessionId) throw new Error('ACP readiness session missing.');
-      await configureAcp(peer, session.sessionId, session, target, 'plan');
+      session.configOptions = await configureAcp(peer, session.sessionId, session, target, 'plan');
     }
     return { ...readAcpProfile(session), serverVersion: response.agentInfo?.version };
   } finally {

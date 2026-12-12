@@ -74,7 +74,8 @@ export function ExplorerView() {
   const files = filesQuery.data ?? [];
   const changes = changesQuery.data ?? [];
   const notGitRepo = changesQuery.data === null;
-  const mode: ExplorerMode = pickedMode ?? (notGitRepo ? 'tree' : 'changes');
+  const mode: ExplorerMode =
+    pickedMode ?? (notGitRepo || changesQuery.isError ? 'tree' : 'changes');
 
   const activePath = useLayoutStore((s) => {
     const active = s.editor.tabs.find((tab) => tab.id === s.editor.activeTabId);

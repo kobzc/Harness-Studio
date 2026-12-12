@@ -199,6 +199,20 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       text: 'E o conteúdo?',
     });
     expect(followup.blocks[0]?.data).toEqual({ text: '# Portfolio atual\n' });
+    writeFileSync(join(repoDir, 'Plano amplo.md'), `${'a'.repeat(24000)}final`);
+    const next = await answerChatLayer0({
+      ...input,
+      previous: 'Ler "Plano amplo.md"',
+      text: 'Próxima parte',
+    });
+    expect(next.blocks[0]?.data).toEqual({ text: 'final' });
+    const permissions = await answerChatLayer0({
+      ...input,
+      text: 'Como mudar as permissões do Claude?',
+    });
+    expect(JSON.stringify(permissions.blocks)).toContain('Cada comando pede confirmação');
+    const models = await answerChatLayer0({ ...input, text: 'Quais modelos posso usar?' });
+    expect(JSON.stringify(models.blocks)).toContain('Sem leitura da CLI');
     const tasks = await answerChatLayer0({ ...input, text: 'Quais tarefas ainda faltam?' });
     expect(JSON.stringify(tasks.blocks)).toContain('Validar a navegação');
   });

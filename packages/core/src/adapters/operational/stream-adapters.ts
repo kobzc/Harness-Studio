@@ -63,7 +63,10 @@ function sameClaudeIdentity(first: z.infer<typeof AuthStatus>, second: z.infer<t
   return first.orgId === second.orgId && first.subscriptionType === second.subscriptionType;
 }
 export function claudeToolArgs(
-  request: Pick<TurnRequest, 'access' | 'bridgeUrl' | 'directChat' | 'projectContext'>,
+  request: Pick<
+    TurnRequest,
+    'access' | 'bridgeUrl' | 'directChat' | 'projectContext' | 'editableBridge'
+  >,
 ): string[] {
   const writes = request.access === 'isolated_write';
   const scoped = request.directChat || request.projectContext;
@@ -77,7 +80,9 @@ export function claudeToolArgs(
     : ['--mcp-config', '{"mcpServers":{}}'];
   return [
     '--permission-mode',
-    writes ? 'default' : 'plan',
+    writes || (request.directChat && request.editableBridge && request.bridgeUrl)
+      ? 'default'
+      : 'plan',
     '--restricted',
     '--strict-mcp-config',
     '--tools',
@@ -179,7 +184,11 @@ export function claudeStreamReceiver(
       if (frame.apiKeySource !== 'none') fail('billing');
       if (
         frame.model !== target.model ||
-        frame.permissionMode !== (request.access === 'isolated_write' ? 'default' : 'plan') ||
+        frame.permissionMode !==
+          (request.access === 'isolated_write' ||
+          (request.directChat && request.editableBridge && request.bridgeUrl)
+            ? 'default'
+            : 'plan') ||
         (request.resumeSession && sessionRef !== request.resumeSession)
       )
         fail('target');

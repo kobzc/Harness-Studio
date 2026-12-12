@@ -190,7 +190,7 @@ export const ToolApprovalKeySchema = OperationalRunSchema.extend({ id: z.uuid() 
 export interface ToolApproval {
   id: string;
   runId: string;
-  operation: 'read_file' | 'isolated_patch' | 'project_patch';
+  operation: 'read_file' | 'isolated_patch' | 'project_patch' | 'project_command';
   paths: string[];
   detail?: string;
   expiresAt: string;

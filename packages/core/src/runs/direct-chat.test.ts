@@ -86,7 +86,11 @@ beforeEach(async () => {
                 stableWorkspaceObserved: true,
                 workspaceName: null,
                 plan,
-                models: [{ id: target.model, efforts: ['low'], tier: null }],
+                models: [
+                  { id: target.model, efforts: ['low', 'medium'], tier: null },
+                  { id: 'not-covered', efforts: ['high'], tier: null },
+                  { id: 'gpt-6.1-terra', efforts: ['high'], tier: 'priority' },
+                ],
                 quota,
                 ordinaryUsageAllowed: allowed,
                 coverage: 'unverified',
@@ -315,15 +319,104 @@ it('denies protected paths and stale text edits without overwriting the file', a
   expect(await readFile(join(dir, 'current.txt'), 'utf8')).toBe('updated');
 });
 
-it('publishes the approval for a new project file, records the delivery and revokes access in place', async () => {
-  const folder = join(dir, 'test project');
-  await mkdir(folder);
-  const project = repos.projects.add({ rootPath: folder });
+it.each(['codex', 'claude', 'antigravity'] as const)(
+  'approves an edit and revokes direct access for %s',
+  async (provider) => {
+    const folder = join(dir, 'test project');
+    await mkdir(folder);
+    const project = repos.projects.add({ rootPath: folder });
+    repos.settings.set(ACTIVE_PROJECT_SETTING_KEY, project.id);
+    const request = { ...requestFor(provider), projectId: project.id, permission: 'ask' as const };
+    const authorized = async (input: DirectSend) => {
+      const first = await service.send(input);
+      return first.kind === 'confirmation' ? service.send(input, first.ticket) : first;
+    };
+    runTurn.mockImplementationOnce(async ({ bridgeUrl }) => {
+      if (!bridgeUrl) throw new Error('Missing bridge');
+      const call = async (method: string, params?: object) =>
+        (
+          await fetch(bridgeUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+          })
+        ).json();
+      await call('initialize');
+      const created = await call('tools/call', {
+        name: 'save_project_text',
+        arguments: {
+          path: 'SPEC.md',
+          content: `# Spec${'文'.repeat(12000)}`,
+          sha256: null,
+        },
+      });
+      expect(created.result.isError).toBeUndefined();
+    });
+    const turn = await authorized(request);
+    if (turn.kind !== 'started') throw new Error(turn.kind);
+    const approval = await vi.waitFor(() => {
+      const card = ops.approvals.list(project.id, turn.turnId)[0];
+      if (!card) throw new Error('Missing direct write approval');
+      return card;
+    });
+    expect(approval).toMatchObject({ operation: 'project_patch', paths: ['SPEC.md'] });
+    await ops.approvals.resolve(project.id, turn.turnId, approval.id, true);
+    await vi.waitFor(() => expect(service.history(project.id).turns[0]?.status).toBe('done'));
+    expect(await readFile(join(folder, 'SPEC.md'), 'utf8')).toBe(`# Spec${'文'.repeat(12000)}`);
+    expect(service.history(project.id).turns[0]?.tools).toContainEqual(
+      expect.objectContaining({ name: 'SPEC.md', state: 'file' }),
+    );
+    service.setPermission(project.id, turn.conversationId, 'off');
+    runTurn.mockImplementationOnce(async ({ bridgeUrl, resumeSession }) => {
+      expect(bridgeUrl).toBeUndefined();
+      expect(resumeSession).toBe('native-session');
+    });
+    expect(
+      await authorized({
+        ...requestFor(provider),
+        projectId: project.id,
+        conversationId: turn.conversationId,
+      }),
+    ).toMatchObject({ kind: 'started' });
+    await vi.waitFor(() => expect(service.history(project.id).turns[1]?.status).toBe('done'));
+  },
+);
+
+it('uses observed efforts, ignores uncovered targets and pages one conversation at a time', async () => {
+  await ops.probe('codex');
+  const targets = service.providers().find((p) => p.connection.provider === 'codex')?.targets;
+  expect(targets?.map((t) => t.effort)).toEqual(['low', 'medium']);
+  const request = requestFor('codex');
+  const first = await service.send({ ...request, target: { ...request.target, effort: 'medium' } });
+  if (first.kind !== 'started') throw new Error(first.kind);
+  await vi.waitFor(() => expect(service.history(null).turns[0]?.status).toBe('done'));
+  const insert = db.db.prepare(
+    "INSERT INTO direct_turns (id,conversation_id,prompt,status) VALUES (?,?,?,'done')",
+  );
+  for (let i = 1; i <= 40; i++) insert.run(String(i), first.conversationId, String(i));
+  const filter = { conversationId: first.conversationId };
+  const page = service.history(null, filter);
+  expect(page.hasOlder).toBe(true);
+  expect(page.turns[0]?.prompt).toBe('11');
+  expect(service.history(null, { ...filter, before: page.turns[0]?.id }).turns.at(-1)?.prompt).toBe(
+    '10',
+  );
+  expect(service.history(null, { indexOnly: true }).turns).toEqual([]);
+  expect(
+    await service.send({ ...request, target: { ...request.target, effort: 'unknown' } }),
+  ).toMatchObject({ reason: 'profile_unavailable' });
+});
+
+it('runs a real project test only with one explicit command approval and no Git', async () => {
+  const rootPath = join(dir, 'project');
+  await mkdir(rootPath);
+  const project = repos.projects.add({ rootPath });
   repos.settings.set(ACTIVE_PROJECT_SETTING_KEY, project.id);
-  const request = { ...requestFor('codex'), projectId: project.id, permission: 'ask' as const };
+  await writeFile(join(rootPath, 'sample.test.cjs'), "console.log('test-project-ok');");
+  let output = '';
   runTurn.mockImplementationOnce(async ({ bridgeUrl }) => {
     if (!bridgeUrl) throw new Error('Missing bridge');
-    const call = async (method: string, params?: object) =>
+    const rpc = async (method: string, params?: object) =>
       (
         await fetch(bridgeUrl, {
           method: 'POST',
@@ -331,42 +424,33 @@ it('publishes the approval for a new project file, records the delivery and revo
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
         })
       ).json();
-    await call('initialize');
-    const created = await call('tools/call', {
-      name: 'save_project_text',
-      arguments: {
-        path: 'SPEC.md',
-        content: '# Spec',
-        sha256: null,
-      },
-    });
-    expect(created.result.isError).toBeUndefined();
+    await rpc('initialize');
+    const command = (command: string) =>
+      rpc('tools/call', { name: 'run_project_command', arguments: { command } });
+    expect((await command('node --test && echo invalid')).result.isError).toBe(true);
+    const result = await command('node --test');
+    output = result.result.content[0].text;
   });
-  const turn = await service.send(request);
-  if (turn.kind !== 'started') throw new Error(turn.kind);
-  const approval = await vi.waitFor(() => {
-    const card = ops.approvals.list(project.id, turn.turnId)[0];
-    if (!card) throw new Error('Missing direct write approval');
-    return card;
+  const start = await service.send({
+    ...requestFor('codex'),
+    projectId: project.id,
+    confirmCommands: true,
   });
-  expect(approval).toMatchObject({ operation: 'project_patch', paths: ['SPEC.md'] });
-  await ops.approvals.resolve(project.id, turn.turnId, approval.id, true);
-  await vi.waitFor(() => expect(service.history(project.id).turns[0]?.status).toBe('done'));
-  expect(await readFile(join(folder, 'SPEC.md'), 'utf8')).toBe('# Spec');
-  expect(service.history(project.id).turns[0]?.tools).toContainEqual(
-    expect.objectContaining({ name: 'SPEC.md', state: 'file' }),
+  if (start.kind !== 'started') throw new Error(start.kind);
+  await vi.waitFor(
+    () =>
+      expect(ops.approvals.list(project.id, start.turnId)[0]).toMatchObject({
+        operation: 'project_command',
+        paths: [rootPath],
+        detail: expect.stringContaining('node --test'),
+      }),
+    { timeout: 4000 },
   );
-  service.setPermission(project.id, turn.conversationId, 'off');
-  runTurn.mockImplementationOnce(async ({ bridgeUrl, resumeSession }) => {
-    expect(bridgeUrl).toBeUndefined();
-    expect(resumeSession).toBe('native-session');
-  });
-  expect(
-    await service.send({
-      ...requestFor('codex'),
-      projectId: project.id,
-      conversationId: turn.conversationId,
-    }),
-  ).toMatchObject({ kind: 'started' });
-  await vi.waitFor(() => expect(service.history(project.id).turns[1]?.status).toBe('done'));
-});
+  const [card] = ops.approvals.list(project.id, start.turnId);
+  if (!card) throw new Error('No command approval');
+  expect(output).toBe('');
+  await ops.approvals.resolve(project.id, start.turnId, card.id, true);
+  await vi.waitFor(() => expect(output).toContain('test-project-ok'), { timeout: 8000 });
+  await vi.waitFor(() => expect(service.history(project.id).turns[0]?.status).toBe('done'));
+  expect(ops.approvals.list(project.id, start.turnId)).toHaveLength(0);
+}, 15000);

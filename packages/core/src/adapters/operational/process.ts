@@ -41,7 +41,7 @@ export async function readCommand(
   const result = await spawnSafe(resolved.command, argv, {
     cwd,
     env: resolved.env,
-    timeoutMs: 7500,
+    timeoutMs: 15_000,
     maxStdoutBytes: 512 * 1024,
   }).result;
   if (result.timedOut || result.truncated) throw new Error('Provider discovery did not finish');

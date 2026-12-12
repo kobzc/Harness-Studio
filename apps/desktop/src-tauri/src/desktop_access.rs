@@ -95,7 +95,10 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         "routing.studio.get" => (Access::Workspace, &["projectId"]),
         "dispatch.setup" => (Access::Read, &["projectId"]),
         "direct.providers" => (Access::Read, &[]),
-        "direct.history" => (Access::Read, &["projectId"]),
+        "direct.history" => (
+            Access::Read,
+            &["projectId", "conversationId", "before", "indexOnly"],
+        ),
         "direct.stop" => (Access::Workspace, &["projectId", "turnId"]),
         "direct.permissions" => (
             Access::Workspace,
@@ -109,6 +112,7 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
                 "target",
                 "files",
                 "permission",
+                "confirmCommands",
                 "prompt",
             ],
         ),

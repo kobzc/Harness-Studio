@@ -675,6 +675,23 @@ export const ptBR: Record<MessageKey, string> = {
   'direct.reason.conversation_unavailable':
     'A sessão anterior não pode ser retomada com estas permissões. Inicie uma nova conversa.',
   'direct.reason.busy': 'Já existe uma resposta em andamento.',
+  'direct.resume': 'Retomar conversa',
+  'direct.subscription': 'Assinatura detectada',
+  'direct.approved': 'Aprovado',
+  'direct.older': 'Ver mensagens anteriores',
+  'direct.commands': 'Pedir aprovação para comandos neste turno',
+  'direct.command': 'Comando na pasta do projeto',
+  'direct.reason.provider_no_response':
+    'O provedor encerrou o turno sem resposta. Confira a atividade antes de tentar de novo.',
+  'direct.reason.bridge_unavailable':
+    'O agente não carregou as ferramentas da pasta. Verifique a conexão e tente de novo.',
+  'direct.reason.idle_timeout': 'O turno foi interrompido após 10 minutos sem atividade.',
+  'direct.folderHint': 'A pasta inclui arquivos sem commit. A permissão vale para esta conversa.',
+  'direct.loading': 'Carregando conversa…',
+  'direct.approvalError': 'Não foi possível consultar as aprovações.',
+  'direct.approvalExpired': 'O pedido expirou ou já foi respondido.',
+  'direct.new': 'Nova conversa',
+  'direct.help': 'Escreva uma mensagem. Enter envia e Shift+Enter quebra a linha.',
   'direct.reason.turn_failed':
     'O provedor não concluiu a resposta. Verifique a conexão antes de tentar novamente.',
   'direct.reason.cancelled': 'Envio cancelado.',

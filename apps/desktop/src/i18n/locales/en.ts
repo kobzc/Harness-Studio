@@ -669,6 +669,24 @@ export const en = {
   'direct.reason.conversation_unavailable':
     'This conversation cannot resume with the current permissions. Start a new conversation.',
   'direct.reason.busy': 'A response is already in progress.',
+  'direct.resume': 'Resume conversation',
+  'direct.subscription': 'Subscription detected',
+  'direct.approved': 'Approved',
+  'direct.older': 'Show earlier messages',
+  'direct.commands': 'Request command approval this turn',
+  'direct.command': 'Project command',
+  'direct.reason.provider_no_response':
+    'The provider ended the turn without a reply. Check activity before trying again.',
+  'direct.reason.bridge_unavailable':
+    'The agent did not load project tools. Check the connection and try again.',
+  'direct.reason.idle_timeout': 'The turn stopped after 10 minutes without activity.',
+  'direct.folderHint':
+    'The folder includes uncommitted files. Access applies to this conversation.',
+  'direct.loading': 'Loading conversation…',
+  'direct.approvalError': 'Could not check approvals.',
+  'direct.approvalExpired': 'The request expired or was already answered.',
+  'direct.new': 'New conversation',
+  'direct.help': 'Enter sends your message. Shift+Enter starts a new line.',
   'direct.reason.turn_failed':
     'The provider did not finish responding. Check the connection before trying again.',
   'direct.reason.cancelled': 'Send cancelled.',

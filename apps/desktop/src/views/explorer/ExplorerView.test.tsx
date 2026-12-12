@@ -90,6 +90,8 @@ describe('ExplorerView (side bar)', () => {
       },
     });
     renderWithQuery(<ExplorerView />);
+    expect(await screen.findByTestId('tree-mode')).toHaveTextContent('package.json');
+    await userEvent.setup().click(screen.getByRole('tab', { name: /alterações/i }));
     const error = await screen.findByTestId('explorer-changes-error');
     expect(error).toHaveTextContent('Não foi possível ler as alterações Git.');
     expect(within(error).getByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument();

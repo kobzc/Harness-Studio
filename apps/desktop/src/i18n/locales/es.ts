@@ -680,6 +680,24 @@ export const es: Record<MessageKey, string> = {
   'direct.reason.conversation_unavailable':
     'La conversación no se puede reanudar con estos permisos. Inicia otra conversación.',
   'direct.reason.busy': 'Ya hay una respuesta en curso.',
+  'direct.resume': 'Retomar conversación',
+  'direct.subscription': 'Suscripción detectada',
+  'direct.approved': 'Aprobado',
+  'direct.older': 'Ver mensajes anteriores',
+  'direct.commands': 'Solicitar aprobación de comandos en este turno',
+  'direct.command': 'Comando en la carpeta del proyecto',
+  'direct.reason.provider_no_response':
+    'El proveedor terminó sin responder. Consulta la actividad antes de reintentar.',
+  'direct.reason.bridge_unavailable':
+    'El agente no cargó las herramientas de la carpeta. Verifica la conexión y vuelve a intentarlo.',
+  'direct.reason.idle_timeout': 'El turno se interrumpió tras 10 minutos sin actividad.',
+  'direct.folderHint':
+    'La carpeta incluye archivos sin commit. El permiso se aplica a esta conversación.',
+  'direct.loading': 'Cargando conversación…',
+  'direct.approvalError': 'No se pudieron consultar las aprobaciones.',
+  'direct.approvalExpired': 'La solicitud expiró o ya fue respondida.',
+  'direct.new': 'Nueva conversación',
+  'direct.help': 'Enter envía el mensaje. Mayús+Enter empieza otra línea.',
   'direct.reason.turn_failed':
     'El proveedor no terminó de responder. Verifica la conexión antes de reintentar.',
   'direct.reason.cancelled': 'Envío cancelado.',

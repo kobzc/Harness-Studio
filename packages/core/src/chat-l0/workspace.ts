@@ -16,7 +16,6 @@ type Input = {
   operations?: OperationalService;
 };
 
-const directoryPage = { path: '', offset: 0 };
 type Directory = { entries: { name: string; directory: boolean }[]; nextOffset: number | null };
 const doc =
   /(?:^|[\s_./-])(?:specs?|especifica[^\s_./-]*|architecture|arquitetura|arquitectura|plans?|planos?|planejamento|adr|roadmap|requisitos)(?:[\s_./-]|\d|$)/iu;
@@ -36,7 +35,11 @@ const blockers =
   /\b(bloque\w*|indispon\w*|blocked|unavailable|disabled|nao consigo|not working|no puedo)\b/;
 const config =
   /\b(configur\w*|setup|onboarding|como (?:uso|usar|comeco|comecar)|how (?:do i|to) (?:start|set up|use))\b/;
-const followup = /^(?:e |mas |and |y |entao |so |entonces |agora |now )/;
+const followup =
+  /^(?:e |mas |and |y |entao |so |entonces |agora |now |continue\b|continuar\b|proxim[ao]\b|next\b|siguiente\b)/;
+const fileName = (text: string) =>
+  text.match(/["`“]([^"`”]+)["`”]/u)?.[1] ??
+  text.match(/(?:^|\s)([\p{L}\p{N}_./-]+\.[\p{L}\p{N}]{1,12})(?=[\s?.!,]|$)/iu)?.[1];
 const providerOf = (text: string) =>
   ['codex', 'claude', 'antigravity'].find((id) => new RegExp(`\\b${id}\\b`).test(text));
 const t = (locale: AppLocale, pt: string, en: string, es: string) =>
@@ -145,16 +148,9 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
   const files = () =>
     projectFileTools(project.rootPath, false, AbortSignal.timeout(4500), async () => {});
   const read = /\b(?:ler|leia|abra|mostra\w*|read|open|leer|muestra)\b/iu.test(input.text);
-  const path =
-    input.text.match(/["`“]([^"`”]+)["`”]/u)?.[1] ??
-    input.text.match(
-      /(?:^|\s)([\p{L}\p{N}_./-]+\.(?:md|txt|json|yaml|toml|ts|py|rst))(?=[\s?.!,]|$)/iu,
-    )?.[1];
-  const lastPath =
-    previous &&
-    input.previous?.match(
-      /(?:^|\s)([\p{L}\p{N}_./-]+\.(?:md|txt|json|yaml|toml|ts|py|rst))(?=[\s?.!,]|$)/iu,
-    )?.[1];
+  const path = fileName(input.text);
+  const lastPath = previous && fileName(input.previous ?? '');
+  const nextPage = /\b(continu[ea]\w*|proxim[ao]|next|siguiente)\b/.test(normalized);
   const fileTitle = t(locale, 'Arquivos do projeto', 'Project files', 'Archivos del proyecto');
   const unavailable = t(
     locale,
@@ -164,12 +160,27 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
   );
   if (
     (read && path) ||
-    (lastPath && /\b(conteudo|content|contenido|ler|leia|read|leer)\b/.test(normalized))
+    (lastPath &&
+      (nextPage || /\b(conteudo|content|contenido|ler|leia|read|leer)\b/.test(normalized)))
   ) {
     const target = path ?? lastPath;
     try {
       const tool = files().find(({ name }) => name === 'read_project_text');
-      const offset = Number(input.text.match(/\b(?:offset|posição)\s+(\d+)/u)?.[1] ?? 0);
+      const position = /\b(?:offset|posição)\s+(\d+)/u;
+      let offset = Number(input.text.match(position)?.[1] ?? 0);
+      if (nextPage && lastPath === target && !position.test(input.text)) {
+        const last = (await tool?.call({
+          path: target,
+          offset: Number(input.previous?.match(position)?.[1] ?? 0),
+        })) as { nextOffset: number | null };
+        if (last.nextOffset === null)
+          return answer(
+            fileTitle,
+            ['project.local'],
+            [textBlock(t(locale, 'Fim do arquivo.', 'End of file.', 'Fin del archivo.'))],
+          );
+        offset = last.nextOffset;
+      }
       const data = (await tool?.call({ path: target, offset })) as {
         content: string;
         nextOffset: number | null;
@@ -192,6 +203,72 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
     }
   }
 
+  const profiles =
+    /\b(modelos?|models?|efforts?|esforcos?|esfuerzos?|assinaturas?|subscriptions?|suscripciones?)\b/;
+  if (profiles.test(normalized) || (provider && profiles.test(previous))) {
+    const connections =
+      direct?.providers().filter((row) => !provider || row.connection.provider === provider) ?? [];
+    const items = connections.map((row) => {
+      const { provider, plan, version, observedAt } = row.connection;
+      const choices = row.targets.map((target) => `${target.model} / ${target.effort}`);
+      return {
+        label: [provider, plan, version].filter(Boolean).join(' · '),
+        detail: [choices.join(', '), connectionDetail(row, locale), observedAt]
+          .filter(Boolean)
+          .join('\n'),
+      };
+    });
+    return answer(
+      t(locale, 'Perfis do Direto', 'Direct profiles', 'Perfiles de Directo'),
+      ['providers.connection'],
+      [items.length ? listBlock(items) : textBlock(connectionDetail(undefined, locale))],
+    );
+  }
+  if (
+    /\b(permissoes|permissao|permissions?|permisos?|comandos?|commands?|editar|escrever|gravar)\b/.test(
+      normalized,
+    )
+  ) {
+    const chats =
+      direct
+        ?.history(project.id, { indexOnly: true })
+        .conversations.filter((row) => !provider || row.target.provider === provider) ?? [];
+    const labels = {
+      read: t(locale, 'Ler a pasta', 'Read folder', 'Leer carpeta'),
+      ask: t(locale, 'Aprovar cada edição', 'Approve each edit', 'Aprobar cada edición'),
+      write: t(locale, 'Editar a pasta', 'Edit folder', 'Editar carpeta'),
+      off: t(locale, 'Acesso revogado', 'Access revoked', 'Acceso revocado'),
+    };
+    return answer(
+      t(
+        locale,
+        'Permissões das conversas',
+        'Conversation permissions',
+        'Permisos de las conversaciones',
+      ),
+      ['direct_conversations', 'settings'],
+      [
+        textBlock(
+          t(
+            locale,
+            'No Direto, escolha Arquivos para mudar o acesso da conversa. Para rodar testes, marque a opção de comandos antes de enviar. Cada comando pede confirmação. Revogar acesso interrompe o turno ativo.',
+            'Use Files in Direct to change access. Enable command requests before sending to run tests. Each command requires confirmation. Revoking access stops the active turn.',
+            'Usa Archivos en Directo para cambiar el acceso. Activa los comandos antes de enviar para ejecutar pruebas. Cada comando requiere confirmación. Revocar el acceso detiene el turno activo.',
+          ),
+        ),
+        ...(chats.length
+          ? [
+              listBlock(
+                chats.slice(0, 15).map((row) => ({
+                  label: row.title,
+                  detail: `${row.target.provider} · ${labels[row.permission ?? 'read']}`,
+                })),
+              ),
+            ]
+          : []),
+      ],
+    );
+  }
   if (
     (provider && (blockers.test(normalized) || config.test(normalized))) ||
     (blockers.test(normalized) && agents.test(normalized))
@@ -358,8 +435,16 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
   const docsOnly = documents.test(normalized) && !pending.test(normalized);
   if (listing.test(normalized) || docsOnly) {
     const list = files().find(({ name }) => name === 'list_project_files');
-    const readDir = async (path: string): Promise<Directory> =>
-      (await list?.call({ ...directoryPage, path })) as Directory;
+    const readDir = async (path: string): Promise<Directory> => {
+      const entries: Directory['entries'] = [];
+      let offset: number | null = 0;
+      do {
+        const page = (await list?.call({ path, offset })) as Directory;
+        entries.push(...page.entries);
+        offset = page.nextOffset;
+      } while (offset !== null && entries.length < 2000);
+      return { entries, nextOffset: offset };
+    };
     try {
       const root = await readDir('');
       const rootItems = root.entries.map((entry) => ({ ...entry, path: entry.name }));
@@ -386,14 +471,16 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
       const relevant = found.filter(
         (entry) => !docsOnly || (!entry.directory && doc.test(entry.path)),
       );
+      const start = Math.max(1, Number(normalized.match(/\b(?:pagina|page)\s+(\d+)/)?.[1] ?? 1));
+      const offset = (start - 1) * 40;
       return answer(
         fileTitle,
         ['project.local'],
         [
-          ...(relevant.length
+          ...(relevant.length > offset
             ? [
                 listBlock(
-                  relevant.slice(0, 40).map(({ path, directory }) => ({
+                  relevant.slice(offset, offset + 40).map(({ path, directory }) => ({
                     label: directory ? `${path}/` : path,
                     ...(!directory
                       ? { prompt: `${t(locale, 'Ler', 'Read', 'Leer')} "${path}"` }
@@ -411,6 +498,16 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
                   ),
                 ),
               ]),
+          ...(relevant.length > offset + 40
+            ? [
+                listBlock([
+                  {
+                    label: t(locale, 'Próxima página', 'Next page', 'Página siguiente'),
+                    prompt: `${input.text.replace(/\s*(?:página|page)\s+\d+$/iu, '')} ${t(locale, 'página', 'page', 'página')} ${start + 1}`,
+                  },
+                ]),
+              ]
+            : []),
           ...(docsOnly
             ? [
                 textBlock(

@@ -584,7 +584,7 @@ export function ApprovalCards({
   const approvals = useQuery({
     queryKey: key,
     enabled: active,
-    refetchInterval: active ? 1500 : false,
+    refetchInterval: active ? 750 : false,
     queryFn: () => coreCall('approvals.list', { projectId, runId }),
   });
   const resolve = useMutation({
@@ -592,6 +592,7 @@ export function ApprovalCards({
       coreCall('approvals.resolve', { projectId, runId, id, approve }),
     onSettled: () => void client.invalidateQueries({ queryKey: key }),
   });
+  if (active && approvals.isError) return <p role="alert">{t('direct.approvalError')}</p>;
   if (!active || !approvals.data?.length) return null;
   return (
     <section aria-label={t('bridge.approvals')} className="space-y-2" aria-live="polite">
@@ -599,16 +600,21 @@ export function ApprovalCards({
         <div key={card.id} className="space-y-2 rounded border border-line bg-ground p-2">
           <p className="font-medium">
             {t(
-              card.operation === 'read_file'
-                ? 'bridge.readFile'
-                : card.operation === 'project_patch'
-                  ? 'direct.projectPatch'
-                  : 'bridge.patch',
+              card.operation === 'project_command'
+                ? 'direct.command'
+                : card.operation === 'read_file'
+                  ? 'bridge.readFile'
+                  : card.operation === 'project_patch'
+                    ? 'direct.projectPatch'
+                    : 'bridge.patch',
             )}
           </p>
-          <p className="whitespace-pre-line font-code">{card.paths.join('\n')}</p>
+          <p className="break-all whitespace-pre-line font-code">{card.paths.join('\n')}</p>
+          {resolve.isError && resolve.variables?.id === card.id && (
+            <p role="alert">{t('direct.approvalExpired')}</p>
+          )}
           {card.detail && (
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-code">
+            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-code">
               {card.detail}
             </pre>
           )}

@@ -8,11 +8,17 @@ export const DirectPermissionSchema = z.enum(['off', 'read', 'ask', 'write']);
 export type DirectPermission = z.infer<typeof DirectPermissionSchema>;
 
 export const DirectScopeSchema = z.strictObject({ projectId: z.string().min(1).nullable() });
+export const DirectHistorySchema = DirectScopeSchema.extend({
+  conversationId: z.uuid().optional(),
+  before: z.uuid().optional(),
+  indexOnly: z.boolean().optional(),
+});
 export const DirectSendSchema = DirectScopeSchema.extend({
   conversationId: z.uuid().optional(),
   target: DispatchTargetSchema,
   files: DirectFilesSchema,
   permission: DirectPermissionSchema.optional(),
+  confirmCommands: z.literal(true).optional(),
   prompt: z.string().trim().min(1).max(10_000),
 });
 export const DirectTurnKeySchema = DirectScopeSchema.extend({ turnId: z.uuid() });
@@ -59,6 +65,9 @@ export type DirectBlock =
   | 'conversation_unavailable'
   | 'busy'
   | 'turn_failed'
+  | 'provider_no_response'
+  | 'bridge_unavailable'
+  | 'idle_timeout'
   | 'cancelled';
 
 export type DirectSendResult =

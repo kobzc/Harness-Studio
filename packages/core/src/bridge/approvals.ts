@@ -103,7 +103,12 @@ export class ToolApprovals {
     notify(card: ToolApproval, state: 'pending' | 'approved' | 'declined'): void;
   }): Promise<boolean> {
     const write = operation !== 'read_file';
-    const safe = await confinedPaths(worktree, paths, write).catch(() => null);
+    const validate = async () => {
+      if (operation !== 'project_command') return confinedPaths(worktree, paths, write);
+      if (paths.length || !detail || (await realpath(worktree)) !== worktree) return null;
+      return [worktree];
+    };
+    const safe = await validate().catch(() => null);
     if (!safe || signal.aborted || !check() || this.list(projectId, runId).length) return false;
     const id = randomUUID();
     const card = {
@@ -135,7 +140,7 @@ export class ToolApprovals {
         card,
         finish,
         revalidate: async () => {
-          const pathsNow = await confinedPaths(worktree, paths, write);
+          const pathsNow = await validate();
           return !signal.aborted && check() && JSON.stringify(pathsNow) === JSON.stringify(safe);
         },
       });
