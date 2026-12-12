@@ -2,6 +2,30 @@
 
 **Atualizado:** 2026-12-11, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
 
+## Permissões do Direto e assistente local
+
+A [ADR-0028](../adr/0028-permissoes-nativas-e-zero-cota.md) detalha as permissões do Direto. Com uma pasta aberta, **Sem arquivos** mantém a leitura da pasta e indica que o turno segue sem anexos. **Aprovar cada edição** pede decisão a cada alteração. **Editar a pasta** confirma a concessão para a conversa. **Revogar acesso** retira a permissão e interrompe o turno ativo. Sessões e Agent Dock registram ferramentas, arquivos gravados, resultados e erros. A migração 016 adiciona o registro de atividade.
+
+O Codex App Server carrega a ponte MCP com escopo por conversa. O Claude Code usa a ponte em modo estrito. O Antigravity 1.5.29 anuncia MCP HTTP e, com processo por sessão, lista as ferramentas do HS antes do prompt. A ponte exige caminho local válido e revisão atual para gravar. O terminal no Dispatcher é manual. A paridade de ferramentas e de permissões nativas permanece pendente.
+
+O Zero-Cota consulta a pasta, os turnos, as tarefas, as entregas e as evidências de conexão da área de trabalho. As consultas sobre as pendências de uma Spec continuam lendo os itens da Spec. Perguntas sobre quais Specs e planos existem consultam os arquivos locais. A consulta funciona sem Git e usa zero turnos.
+
+O candidato NSIS x64 tem SHA-256 `9a9a231ce944f65e7bb4f7edef5d678f278a7a756d3e8283f6afec3922485181`. Os ensaios usam o payload extraído e um perfil descartável. O original do PORTFÓLIO e a instalação do PO foram preservados.
+
+O ensaio de atualização carregou um perfil criado pelo candidato anterior e passou cinco verificações, com zero turnos. O projeto existente sem Git e sem política abriu o plano local e chegou ao compositor apto a enviar. Depois do reinício, a tela inicial abriu uma conversa sem projeto com os três perfis detectados. O Antigravity exigiu uma atualização da conexão por estar inicialmente indisponível. A ponte rejeitou uma aprovação forjada. Evidência em `%TEMP%\hs-release-webdriver-YctqGo\upgrade-report.json`.
+
+O payload final passou 32 verificações WebDriver com leitores de provedores desativados, incluindo Zero-Cota, reinício, Radar e execução governada por fixture. Evidência em `%TEMP%\hs-release-webdriver-zqMEzB\report.json`.
+
+Na suíte ampla, 1.065 de 1.069 testes JS/TS passaram na primeira execução. Os dois arquivos com falhas de espera passaram os 28 testes no reensaio serial. Passaram também 93 testes Rust, typecheck, lint e a validação do [diagrama](../architecture/permissoes-direto-zero-cota.html) do Archify. O diagrama tem conteúdo em português e controles do visualizador em inglês.
+
+| Perfil | Evidência de ensaio real |
+| --- | --- |
+| Codex `gpt-6-luna` / `low` | Leu o plano por MCP e devolveu o marcador. O diálogo da edição expirou. Foram iniciados três turnos, um acima do limite autorizado de dois. A bateria foi encerrada. |
+| Claude Code `claude-sonnet-5-5` / `low` | Dois turnos leram o plano e devolveram o marcador. A automação da aprovação usava o rótulo incorreto. A gravação da Spec ficou sem homologação. |
+| Antigravity `gemini-4-hydrogen` / `low` | Dois turnos foram enviados. A CLI listou as ferramentas do HS na segunda preparação. O segundo turno terminou sem resposta, leitura MCP ou Spec. O candidato registra esse encerramento como falha. |
+
+Os relatórios locais de leitura ficam em `%TEMP%\hs-release-webdriver-EqCSoD\native-context-report.json`, `%TEMP%\hs-release-webdriver-NpBbIL\native-context-report.json` e `%TEMP%\hs-release-webdriver-hZ4UwM\native-context-report.json`. A edição com confirmação e a revogação passaram no teste integrado com transporte de fixture. O script do ensaio agora exige um comprovante exclusivo por tentativa de envio. Um novo ensaio real exige autorização específica.
+
 ## Contexto local dos agentes
 
 A [ADR-0027](../adr/0027-contexto-local-e-worktrees.md) torna a pasta aberta a fonte do contexto de arquivos. **Sem arquivos** indica ausência de anexos. Conversas existentes passam a consultar a pasta no próximo turno. O core compartilha ferramentas de listagem, leitura paginada e escrita autorizada entre Direto, Orquestrador, delegados e sucessores. Em execução governada, alterações existentes da worktree prevalecem no mesmo caminho. É possível consultar a versão local atual separadamente. Em pastas sem Git ou sem primeiro commit, as worktrees usam Git privado para a base de auditoria.

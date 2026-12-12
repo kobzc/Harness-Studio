@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Harness Studio — permissões do Direto e Zero-Cota",
+    "output": "docs/architecture/permissoes-direto-zero-cota.html",
+    "quality_profile": "showcase",
+    "locale": "pt-BR",
+    "repository": {
+      "url": "https://github.com/kobzc/Harness-Studio.git",
+      "revision": "acbc05f5b12e485e1a3e82083d5c97ad25e63590"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "desktop",
+      "type": "frontend",
+      "label": "Dispatcher e Agent Dock",
+      "sublabel": "Conversa, atividades e aprovação",
+      "sources": [
+        {
+          "path": "apps/desktop/src/views/dispatcher/DirectConversation.tsx",
+          "line": 77,
+          "end_line": 107
+        },
+        {
+          "path": "apps/desktop/src/views/dispatcher/DirectActivity.tsx",
+          "line": 16,
+          "end_line": 49
+        }
+      ]
+    },
+    {
+      "id": "core",
+      "type": "security",
+      "label": "Serviço de conversas diretas",
+      "sublabel": "Sessão, política financeira e revisão",
+      "sources": [
+        {
+          "path": "packages/core/src/runs/direct-chat.ts",
+          "line": 552,
+          "end_line": 568
+        }
+      ]
+    },
+    {
+      "id": "harness",
+      "type": "external",
+      "label": "Harness autenticado",
+      "sublabel": "Codex, Claude ou Antigravity",
+      "sources": [
+        {
+          "path": "packages/core/src/adapters/operational/acp.ts",
+          "line": 264,
+          "end_line": 298
+        },
+        {
+          "path": "packages/core/src/adapters/operational/codex.ts",
+          "line": 293,
+          "end_line": 315
+        },
+        {
+          "path": "packages/core/src/adapters/operational/stream-adapters.ts",
+          "line": 65,
+          "end_line": 90
+        }
+      ]
+    },
+    {
+      "id": "bridge",
+      "type": "security",
+      "label": "Ferramentas da pasta",
+      "sublabel": "Ponte MCP local por turno",
+      "sources": [
+        {
+          "path": "packages/core/src/bridge/mcp.ts",
+          "line": 23,
+          "end_line": 50
+        },
+        {
+          "path": "packages/core/src/runs/direct-chat.ts",
+          "line": 499,
+          "end_line": 539
+        }
+      ]
+    },
+    {
+      "id": "zero",
+      "type": "backend",
+      "label": "Zero-Cota",
+      "sublabel": "Consultas locais sem provedor",
+      "sources": [
+        {
+          "path": "packages/core/src/chat-l0/workspace.ts",
+          "line": 132,
+          "end_line": 156
+        }
+      ]
+    },
+    {
+      "id": "disk",
+      "type": "database",
+      "label": "Pasta local e SQLite",
+      "sublabel": "Arquivos, sessões, tarefas e entregas",
+      "sources": [
+        {
+          "path": "packages/core/src/bridge/project-files.ts",
+          "line": 280,
+          "end_line": 317
+        },
+        {
+          "path": "packages/core/src/db/migrations/016_direct_activity.sql",
+          "line": 1,
+          "end_line": 8
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "desktop-core",
+      "from": "desktop",
+      "to": "core",
+      "label": "envia e decide permissões",
+      "variant": "security"
+    },
+    {
+      "id": "desktop-zero",
+      "from": "desktop",
+      "to": "zero",
+      "label": "faz consulta local",
+      "variant": "emphasis"
+    },
+    {
+      "id": "core-harness",
+      "from": "core",
+      "to": "harness",
+      "label": "admite o envio",
+      "variant": "security"
+    },
+    {
+      "id": "harness-bridge",
+      "from": "harness",
+      "to": "bridge",
+      "label": "chama ferramentas",
+      "variant": "emphasis"
+    },
+    {
+      "id": "bridge-disk",
+      "from": "bridge",
+      "to": "disk",
+      "label": "lê e grava com permissão",
+      "variant": "security"
+    },
+    {
+      "id": "zero-disk",
+      "from": "zero",
+      "to": "disk",
+      "label": "lê fontes locais",
+      "variant": "default"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Sem arquivos",
+      "items": [
+        "A pasta aberta permanece disponível para leitura."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Aprovar cada edição",
+      "items": [
+        "A proposta fica vinculada ao caminho e à revisão."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Revogar acesso",
+      "items": [
+        "O turno ativo é interrompido e a concessão é retirada."
+      ]
+    }
+  ]
+}

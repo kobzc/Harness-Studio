@@ -116,7 +116,11 @@ A [ADR-0027](../adr/0027-contexto-local-e-worktrees.md) define a pasta aberta co
 
 Abrir a pasta habilita leitura. O agente pode listar ou consultar arquivos salvos no disco com **Sem arquivos**, inclusive arquivos fora do índice Git. A escrita no Direto exige a permissão explícita da conversa. Na execução governada, o core confirma alterações na worktree e revalida o escopo a cada chamada. A base privada permite esse isolamento em pastas sem histórico Git.
 
+Os adaptadores Codex App Server, Claude Code stream-json e Antigravity ACP convergem para uma ponte local com autorização por conversa. O Agent Dock apresenta atividade e aprovações de escrita da ponte. Codex configura o servidor da sessão, Claude usa `--allowedTools` limitado à ponte e Antigravity negocia a ponte com ACP. O Zero-Cota usa a mesma leitura local sem processo de harness. [ADR-0028](../adr/0028-permissoes-nativas-e-zero-cota.md)
+
 [Diagrama de contexto local e worktrees](../architecture/contexto-local-worktrees.html)
+
+[Diagrama de permissões do Direto e do Zero-Cota](../architecture/permissoes-direto-zero-cota.html)
 
 ## 7. Sessões e Agent Dock
 
