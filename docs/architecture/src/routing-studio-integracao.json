@@ -2,49 +2,312 @@
   "schema_version": 1,
   "diagram_type": "dataflow",
   "meta": {
-    "title": "Routing Studio — da política editada à decisão de rota (ADR-0019)",
+    "title": "Routing Studio — edição e despacho governado",
     "output": "docs/architecture/routing-studio-integracao.html",
     "quality_profile": "showcase",
-    "locale": "pt-BR"
+    "locale": "pt-BR",
+    "repository": {
+      "url": "https://github.com/kobzc/Harness-Studio.git",
+      "revision": "cd9a931adcadcd23a93d9c36dd1026143f6b392b"
+    }
   },
   "stages": [
-    { "label": "Fontes" },
-    { "label": "Validação" },
-    { "label": "Política e guard" },
-    { "label": "Decisão" },
-    { "label": "Consumidores" }
+    {
+      "label": "Fontes"
+    },
+    {
+      "label": "Validação"
+    },
+    {
+      "label": "Política e guard"
+    },
+    {
+      "label": "Decisão"
+    },
+    {
+      "label": "Consumidores"
+    }
   ],
   "nodes": [
-    { "id": "studio", "type": "frontend", "label": "Routing Studio", "sublabel": "papel × classe", "stage": 0, "row": 0, "change": "modified" },
-    { "id": "caps", "type": "database", "label": "capabilities", "sublabel": "modelos reais (M0)", "stage": 0, "row": 2, "change": "unchanged" },
-    { "id": "quota", "type": "database", "label": "quota_snapshots", "sublabel": "cota observada", "stage": 0, "row": 3, "change": "unchanged" },
-    { "id": "atest", "type": "database", "label": "attestations", "sublabel": "overages = Never", "stage": 0, "row": 4, "change": "unchanged" },
-    { "id": "validate", "type": "security", "label": "Validador", "sublabel": "schema v2 + invariantes", "stage": 1, "row": 0, "change": "added" },
-    { "id": "yaml", "type": "database", "label": "routing.yaml v2", "sublabel": ".harness-studio/", "stage": 2, "row": 0, "change": "modified" },
-    { "id": "versions", "type": "database", "label": "policy_version", "sublabel": "histórico + diff", "stage": 2, "row": 1, "change": "modified" },
-    { "id": "guard", "type": "security", "label": "Guard de cobrança", "sublabel": "checkDispatch", "stage": 2, "row": 3, "change": "unchanged" },
-    { "id": "decide", "type": "security", "label": "decideRoute()", "sublabel": "função pura", "tag": "ordem da spec §3.2", "stage": 3, "row": 2, "emphasis": true, "change": "added",
-      "explanation": "Ordem: pronto → permissão (allowlist, 1 escritor por worktree) → cota e cobrança (guard, piso, orçamento) → adequação (papel × classe, alternativas) → cache. Devolve alvo, motivo e alternativas autorizadas." },
-    { "id": "sim", "type": "frontend", "label": "Simulador", "sublabel": "no Routing Studio", "stage": 4, "row": 0, "change": "added" },
-    { "id": "options", "type": "backend", "label": "dispatch.options", "sublabel": "modo Direto", "stage": 4, "row": 2, "change": "added" },
-    { "id": "delegate", "type": "backend", "label": "hs_delegate_peer", "sublabel": "modo Orquestrador", "stage": 4, "row": 4, "change": "added" }
+    {
+      "id": "studio",
+      "type": "frontend",
+      "label": "Routing Studio",
+      "sublabel": "Cards ou Canvas",
+      "stage": 0,
+      "row": 0,
+      "sources": [
+        {
+          "path": "apps/desktop/src/views/routing/RoutingStudioEditor.tsx",
+          "line": 275
+        },
+        {
+          "path": "packages/protocol/src/routing-v2.ts",
+          "line": 70
+        }
+      ]
+    },
+    {
+      "id": "caps",
+      "type": "database",
+      "label": "capabilities",
+      "sublabel": "modelos e esforços",
+      "stage": 0,
+      "row": 2,
+      "sources": [
+        {
+          "path": "packages/core/src/routing/decision.ts",
+          "line": 25
+        },
+        {
+          "path": "packages/core/src/runs/direct-chat.ts",
+          "line": 117
+        }
+      ]
+    },
+    {
+      "id": "quota",
+      "type": "database",
+      "label": "quota_snapshots",
+      "sublabel": "cota observada",
+      "stage": 0,
+      "row": 3,
+      "sources": [
+        {
+          "path": "packages/core/src/routing/decision.ts",
+          "line": 26
+        }
+      ]
+    },
+    {
+      "id": "atest",
+      "type": "database",
+      "label": "attestations",
+      "sublabel": "proteção de cobrança",
+      "stage": 0,
+      "row": 4,
+      "sources": [
+        {
+          "path": "packages/core/src/billing/provider-context.ts",
+          "line": 68
+        }
+      ]
+    },
+    {
+      "id": "validate",
+      "type": "security",
+      "label": "Validador",
+      "sublabel": "schema v2 + invariantes",
+      "stage": 1,
+      "row": 0,
+      "sources": [
+        {
+          "path": "packages/core/src/routing/service.ts",
+          "line": 99
+        }
+      ]
+    },
+    {
+      "id": "yaml",
+      "type": "database",
+      "label": "routing.yaml v2",
+      "sublabel": ".harness-studio/",
+      "stage": 2,
+      "row": 0,
+      "sources": [
+        {
+          "path": "packages/core/src/routing/service.ts",
+          "line": 428
+        }
+      ]
+    },
+    {
+      "id": "versions",
+      "type": "database",
+      "label": "policy_version",
+      "sublabel": "histórico + diff",
+      "stage": 2,
+      "row": 1,
+      "sources": [
+        {
+          "path": "packages/core/src/routing/service.ts",
+          "line": 428
+        }
+      ]
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "label": "Guard de cobrança",
+      "sublabel": "checkDispatch",
+      "stage": 2,
+      "row": 3,
+      "sources": [
+        {
+          "path": "packages/core/src/billing/guard.ts",
+          "line": 436
+        },
+        {
+          "path": "packages/core/src/billing/provider-context.ts",
+          "line": 147
+        }
+      ]
+    },
+    {
+      "id": "decide",
+      "type": "security",
+      "label": "decideRoute()",
+      "sublabel": "função pura",
+      "stage": 3,
+      "row": 2,
+      "emphasis": true,
+      "explanation": "A decisão considera a política, o papel, a classe, o escopo, os limites e a elegibilidade observada. A autorização efetiva é conferida novamente na operação.",
+      "sources": [
+        {
+          "path": "packages/core/src/routing/decision.ts",
+          "line": 242
+        }
+      ]
+    },
+    {
+      "id": "sim",
+      "type": "frontend",
+      "label": "Simulador",
+      "sublabel": "no Routing Studio",
+      "stage": 4,
+      "row": 0,
+      "sources": [
+        {
+          "path": "apps/desktop/src/views/routing/RoutingView.tsx",
+          "line": 276
+        }
+      ]
+    },
+    {
+      "id": "options",
+      "type": "backend",
+      "label": "dispatch.options",
+      "sublabel": "opções governadas",
+      "stage": 4,
+      "row": 2,
+      "sources": [
+        {
+          "path": "packages/core/src/rpc/methods.ts",
+          "line": 2825
+        }
+      ]
+    },
+    {
+      "id": "delegate",
+      "type": "backend",
+      "label": "hs_delegate_peer",
+      "sublabel": "modo Orquestrador",
+      "stage": 4,
+      "row": 4,
+      "sources": [
+        {
+          "path": "packages/core/src/runs/operational.ts",
+          "line": 1208
+        }
+      ]
+    }
   ],
   "flows": [
-    { "id": "f1", "from": "studio", "to": "validate", "label": "política editada", "variant": "emphasis" },
-    { "id": "f2", "from": "validate", "to": "yaml", "label": "grava v2", "variant": "emphasis" },
-    { "id": "f3", "from": "validate", "to": "versions", "label": "nova versão" },
-    { "id": "f4", "from": "yaml", "to": "decide", "label": "preferências", "variant": "emphasis" },
-    { "id": "f5", "from": "caps", "to": "decide", "label": "modelos reais" },
-    { "id": "f6", "from": "quota", "to": "guard", "label": "cota atual" },
-    { "id": "f7", "from": "atest", "to": "guard", "label": "atestados", "variant": "security" },
-    { "id": "f8", "from": "guard", "to": "decide", "label": "veredito", "variant": "security" },
-    { "id": "f9", "from": "decide", "to": "sim", "label": "decisão simulada" },
-    { "id": "f10", "from": "decide", "to": "options", "label": "alvos + motivos", "variant": "emphasis" },
-    { "id": "f11", "from": "decide", "to": "delegate", "label": "aceita ou recusa", "variant": "security" }
+    {
+      "id": "f1",
+      "from": "studio",
+      "to": "validate",
+      "label": "política editada",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f2",
+      "from": "validate",
+      "to": "yaml",
+      "label": "grava v2",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f3",
+      "from": "validate",
+      "to": "versions",
+      "label": "nova versão"
+    },
+    {
+      "id": "f4",
+      "from": "yaml",
+      "to": "decide",
+      "label": "preferências",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f5",
+      "from": "caps",
+      "to": "decide",
+      "label": "modelos reais"
+    },
+    {
+      "id": "f6",
+      "from": "quota",
+      "to": "guard",
+      "label": "cota atual"
+    },
+    {
+      "id": "f7",
+      "from": "atest",
+      "to": "guard",
+      "label": "atestados",
+      "variant": "security"
+    },
+    {
+      "id": "f8",
+      "from": "guard",
+      "to": "decide",
+      "label": "veredito",
+      "variant": "security"
+    },
+    {
+      "id": "f9",
+      "from": "decide",
+      "to": "sim",
+      "label": "decisão simulada"
+    },
+    {
+      "id": "f10",
+      "from": "decide",
+      "to": "options",
+      "label": "alvos + motivos",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f11",
+      "from": "decide",
+      "to": "delegate",
+      "label": "aceita ou recusa",
+      "variant": "security"
+    }
   ],
   "cards": [
-    { "dot": "emerald", "title": "Uma função, três usos", "items": ["O simulador, o modo Direto e o Orquestrador chamam o mesmo decideRoute()", "O que o simulador mostra é exatamente o que o core fará"] },
-    { "dot": "amber", "title": "Migração v1 → v2", "items": ["Automática e idempotente, com backup routing.v1.bak.yaml", "classes × provedor viram papel × classe com alternativas"] },
-    { "dot": "rose", "title": "Invariantes", "items": ["writes.* não podem ser afrouxados (cadeado na UI)", "Despacho manual nunca sai da allowlist nem do guard"] }
+    {
+      "dot": "emerald",
+      "title": "Uma política",
+      "items": [
+        "Cards e Canvas editam o mesmo rascunho. Só a aplicação cria uma nova versão. N0 é local."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Coordenação",
+      "items": [
+        "Escolha nenhuma, por harness ou global. O modo global conserva os perfis individuais."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Admissão",
+      "items": [
+        "Simular não autoriza um turno. O Direto usa a assinatura observada e dispensa a política de equipe."
+      ]
+    }
   ]
 }

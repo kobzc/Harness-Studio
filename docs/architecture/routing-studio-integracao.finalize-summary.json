@@ -7,13 +7,13 @@
   "quality": "showcase",
   "specification": {
     "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\routing-studio-integracao.json",
-    "sha256": "95dbdd6a85f1dfe2628b3145efe928d2a21b34ff146afeefc3f61c61754ac290",
-    "bytes": 4149
+    "sha256": "702554afb305e66cba13e4c7d21dd156d09e8c5831ec200aa03025ed9a3568c0",
+    "bytes": 6734
   },
   "artifact": {
     "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.html",
-    "sha256": "5e229cc5357d989e8faf662a5cd8e8b3a0c45a64f2cd5a575e32a611cd273325",
-    "bytes": 949398
+    "sha256": "fb65eedc91d7bed6fcc361ac528e4bf1e7504eca1c4a83747682cb10a5b95123",
+    "bytes": 946896
   },
   "gates": {
     "validate": "pass",
@@ -59,8 +59,13 @@
     "summaryReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.finalize-summary.json",
     "browserCheckReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.browser-check.json"
   },
+  "repositoryReferences": {
+    "status": "verified",
+    "revision": "cd9a931adcadcd23a93d9c36dd1026143f6b392b",
+    "count": 15
+  },
   "visualReview": "not-requested",
-  "durationMs": 4337,
+  "durationMs": 6948,
   "browserCheck": {
     "requested": true,
     "ran": true

@@ -5,16 +5,16 @@
   "status": "pass",
   "type": "dataflow",
   "quality": "showcase",
-  "startedAt": "2026-12-07T19:58:06.387Z",
+  "startedAt": "2026-12-12T06:45:29.915Z",
   "specification": {
     "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\routing-studio-integracao.json",
-    "sha256": "95dbdd6a85f1dfe2628b3145efe928d2a21b34ff146afeefc3f61c61754ac290",
-    "bytes": 4149
+    "sha256": "702554afb305e66cba13e4c7d21dd156d09e8c5831ec200aa03025ed9a3568c0",
+    "bytes": 6734
   },
   "artifact": {
     "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.html",
-    "sha256": "5e229cc5357d989e8faf662a5cd8e8b3a0c45a64f2cd5a575e32a611cd273325",
-    "bytes": 949398
+    "sha256": "fb65eedc91d7bed6fcc361ac528e4bf1e7504eca1c4a83747682cb10a5b95123",
+    "bytes": 946896
   },
   "stages": {
     "validate": {
@@ -31,6 +31,8 @@
         "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.html",
         "--quality",
         "showcase",
+        "--repo-root",
+        "C:\\Users\\PrgLu\\Projetos\\Harness Studio",
         "--json"
       ],
       "receipt": {
@@ -38,8 +40,8 @@
         "ok": true,
         "command": "validate",
         "specification": {
-          "sha256": "95dbdd6a85f1dfe2628b3145efe928d2a21b34ff146afeefc3f61c61754ac290",
-          "bytes": 4149
+          "sha256": "702554afb305e66cba13e4c7d21dd156d09e8c5831ec200aa03025ed9a3568c0",
+          "bytes": 6734
         },
         "validation": {
           "checksPassed": 9,
@@ -54,7 +56,7 @@
     "deliver": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 613,
+      "durationMs": 824,
       "command": [
         "C:\\Program Files\\nodejs\\node.exe",
         "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\.agents\\skills\\archify\\bin\\archify.mjs",
@@ -64,23 +66,25 @@
         "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.html",
         "--quality",
         "showcase",
+        "--repo-root",
+        "C:\\Users\\PrgLu\\Projetos\\Harness Studio",
         "--json"
       ],
       "receipt": {
         "schemaVersion": 1,
-        "receiptId": "de0ea8fc-4b42-44a6-852f-dcc0e0455c20",
+        "receiptId": "d4ef4dbc-ee87-4d38-97b0-137dc6433741",
         "ok": true,
         "command": "deliver",
         "type": "dataflow",
         "input": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\routing-studio-integracao.json",
         "output": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.html",
         "specification": {
-          "sha256": "95dbdd6a85f1dfe2628b3145efe928d2a21b34ff146afeefc3f61c61754ac290",
-          "bytes": 4149
+          "sha256": "702554afb305e66cba13e4c7d21dd156d09e8c5831ec200aa03025ed9a3568c0",
+          "bytes": 6734
         },
         "artifact": {
-          "sha256": "5e229cc5357d989e8faf662a5cd8e8b3a0c45a64f2cd5a575e32a611cd273325",
-          "bytes": 949398
+          "sha256": "fb65eedc91d7bed6fcc361ac528e4bf1e7504eca1c4a83747682cb10a5b95123",
+          "bytes": 946896
         },
         "validation": {
           "checksPassed": 9,
@@ -89,6 +93,12 @@
           "compositionStatus": "pass",
           "errors": 0,
           "warnings": 0
+        },
+        "evidence": {
+          "verified": true,
+          "repository": "https://github.com/kobzc/Harness-Studio",
+          "revision": "cd9a931adcadcd23a93d9c36dd1026143f6b392b",
+          "references": 15
         },
         "diagnostics": [
           {
@@ -135,7 +145,7 @@
     "check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 234,
+      "durationMs": 409,
       "command": [
         "C:\\Program Files\\nodejs\\node.exe",
         "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\.agents\\skills\\archify\\bin\\archify.mjs",
@@ -147,8 +157,8 @@
         "ok": true,
         "file": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.html",
         "artifact": {
-          "sha256": "5e229cc5357d989e8faf662a5cd8e8b3a0c45a64f2cd5a575e32a611cd273325",
-          "bytes": 949398
+          "sha256": "fb65eedc91d7bed6fcc361ac528e4bf1e7504eca1c4a83747682cb10a5b95123",
+          "bytes": 946896
         },
         "checks": [
           {
@@ -265,13 +275,13 @@
           "issues": []
         },
         "provenance": "current",
-        "deliveryReceiptId": "de0ea8fc-4b42-44a6-852f-dcc0e0455c20"
+        "deliveryReceiptId": "d4ef4dbc-ee87-4d38-97b0-137dc6433741"
       }
     },
     "browser-check": {
       "status": "pass",
       "exitCode": 0,
-      "durationMs": 2738,
+      "durationMs": 4734,
       "command": [
         "C:\\Program Files\\nodejs\\node.exe",
         "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\.agents\\skills\\archify\\bin\\archify.mjs",
@@ -289,11 +299,11 @@
         "status": "pass",
         "visualReview": "not-requested",
         "provenance": "current",
-        "deliveryReceiptId": "de0ea8fc-4b42-44a6-852f-dcc0e0455c20",
+        "deliveryReceiptId": "d4ef4dbc-ee87-4d38-97b0-137dc6433741",
         "artifact": {
           "path": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.html",
-          "sha256": "5e229cc5357d989e8faf662a5cd8e8b3a0c45a64f2cd5a575e32a611cd273325",
-          "bytes": 949398
+          "sha256": "fb65eedc91d7bed6fcc361ac528e4bf1e7504eca1c4a83747682cb10a5b95123",
+          "bytes": 946896
         },
         "state": {
           "detail": "read",
@@ -328,21 +338,21 @@
               "primaryLabelCollisions": [],
               "primaryLabelCheckStatus": "checked",
               "ok": true,
-              "readerWidth": 1084,
-              "diagramWidth": 1054,
+              "readerWidth": 1107,
+              "diagramWidth": 1077,
               "pageComposition": {
                 "bodyPaddingPx": 12,
-                "headerPx": 68,
+                "headerPx": 52,
                 "diagramChromePx": 78,
-                "svgPx": 730,
+                "svgPx": 746,
                 "cardsPx": 0,
                 "viewBoxHeight": 740
               },
               "viewBoxWidth": 1068,
-              "minimumProjectedNodeTextPx": 6.908239700374532,
-              "minimumProjectedNonEdgeTextPx": 6.908239700374532,
-              "minimumProjectedEdgeTextPx": 7.895131086142322,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeTextPx": 7,
+              "minimumProjectedNonEdgeTextPx": 7,
+              "minimumProjectedEdgeTextPx": 8,
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -382,13 +392,13 @@
               "primaryLabelCollisions": [],
               "primaryLabelCheckStatus": "checked",
               "ok": true,
-              "readerWidth": 1133,
-              "diagramWidth": 1103,
+              "readerWidth": 1156,
+              "diagramWidth": 1126,
               "pageComposition": {
                 "bodyPaddingPx": 64,
-                "headerPx": 76,
+                "headerPx": 60,
                 "diagramChromePx": 84,
-                "svgPx": 764,
+                "svgPx": 780,
                 "cardsPx": 0,
                 "viewBoxHeight": 740
               },
@@ -396,7 +406,7 @@
               "minimumProjectedNodeTextPx": 7,
               "minimumProjectedNonEdgeTextPx": 7,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -450,7 +460,7 @@
               "minimumProjectedNodeTextPx": 7,
               "minimumProjectedNonEdgeTextPx": 7,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -504,7 +514,7 @@
               "minimumProjectedNodeTextPx": 7,
               "minimumProjectedNonEdgeTextPx": 7,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -597,21 +607,21 @@
               "primaryLabelCollisions": [],
               "primaryLabelCheckStatus": "checked",
               "ok": true,
-              "readerWidth": 1084,
-              "diagramWidth": 1054,
+              "readerWidth": 1107,
+              "diagramWidth": 1077,
               "pageComposition": {
                 "bodyPaddingPx": 12,
-                "headerPx": 68,
+                "headerPx": 52,
                 "diagramChromePx": 78,
-                "svgPx": 730,
+                "svgPx": 746,
                 "cardsPx": 0,
                 "viewBoxHeight": 740
               },
               "viewBoxWidth": 1068,
-              "minimumProjectedNodeTextPx": 6.908239700374532,
-              "minimumProjectedNonEdgeTextPx": 6.908239700374532,
-              "minimumProjectedEdgeTextPx": 7.895131086142322,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeTextPx": 7,
+              "minimumProjectedNonEdgeTextPx": 7,
+              "minimumProjectedEdgeTextPx": 8,
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -651,13 +661,13 @@
               "primaryLabelCollisions": [],
               "primaryLabelCheckStatus": "checked",
               "ok": true,
-              "readerWidth": 1133,
-              "diagramWidth": 1103,
+              "readerWidth": 1156,
+              "diagramWidth": 1126,
               "pageComposition": {
                 "bodyPaddingPx": 64,
-                "headerPx": 76,
+                "headerPx": 60,
                 "diagramChromePx": 84,
-                "svgPx": 764,
+                "svgPx": 780,
                 "cardsPx": 0,
                 "viewBoxHeight": 740
               },
@@ -665,7 +675,7 @@
               "minimumProjectedNodeTextPx": 7,
               "minimumProjectedNonEdgeTextPx": 7,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -719,7 +729,7 @@
               "minimumProjectedNodeTextPx": 7,
               "minimumProjectedNonEdgeTextPx": 7,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -773,7 +783,7 @@
               "minimumProjectedNodeTextPx": 7,
               "minimumProjectedNonEdgeTextPx": 7,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -818,21 +828,21 @@
               "primaryLabelCollisions": [],
               "primaryLabelCheckStatus": "checked",
               "ok": true,
-              "readerWidth": 1084,
-              "diagramWidth": 1054,
+              "readerWidth": 1107,
+              "diagramWidth": 1077,
               "pageComposition": {
                 "bodyPaddingPx": 12,
-                "headerPx": 68,
+                "headerPx": 52,
                 "diagramChromePx": 78,
-                "svgPx": 730,
+                "svgPx": 746,
                 "cardsPx": 0,
                 "viewBoxHeight": 740
               },
               "viewBoxWidth": 1068,
-              "minimumProjectedNodeTextPx": 6.908239700374532,
-              "minimumProjectedNonEdgeTextPx": 6.908239700374532,
-              "minimumProjectedEdgeTextPx": 7.895131086142322,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeTextPx": 7,
+              "minimumProjectedNonEdgeTextPx": 7,
+              "minimumProjectedEdgeTextPx": 8,
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -872,13 +882,13 @@
               "primaryLabelCollisions": [],
               "primaryLabelCheckStatus": "checked",
               "ok": true,
-              "readerWidth": 1133,
-              "diagramWidth": 1103,
+              "readerWidth": 1156,
+              "diagramWidth": 1126,
               "pageComposition": {
                 "bodyPaddingPx": 64,
-                "headerPx": 76,
+                "headerPx": 60,
                 "diagramChromePx": 84,
-                "svgPx": 764,
+                "svgPx": 780,
                 "cardsPx": 0,
                 "viewBoxHeight": 740
               },
@@ -886,7 +896,7 @@
               "minimumProjectedNodeTextPx": 7,
               "minimumProjectedNonEdgeTextPx": 7,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -940,7 +950,7 @@
               "minimumProjectedNodeTextPx": 7,
               "minimumProjectedNonEdgeTextPx": 7,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -994,7 +1004,7 @@
               "minimumProjectedNodeTextPx": 7,
               "minimumProjectedNonEdgeTextPx": 7,
               "minimumProjectedEdgeTextPx": 8,
-              "minimumProjectedNodeText": "papel × classe",
+              "minimumProjectedNodeText": "Cards ou Canvas",
               "minimumProjectedNodeTextDetail": "context",
               "minimumProjectedNodeTextOwner": {
                 "kind": "node",
@@ -1066,8 +1076,13 @@
     "browserCheckReceipt": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.browser-check.json"
   },
   "visualReview": "not-requested",
-  "finishedAt": "2026-12-07T19:58:10.725Z",
-  "durationMs": 4337,
+  "repositoryReferences": {
+    "status": "verified",
+    "revision": "cd9a931adcadcd23a93d9c36dd1026143f6b392b",
+    "count": 15
+  },
+  "finishedAt": "2026-12-12T06:45:36.863Z",
+  "durationMs": 6948,
   "update": {
     "status": "unavailable",
     "installedVersion": null,

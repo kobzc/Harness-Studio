@@ -236,3 +236,17 @@ Na v0.1-R, os cartões cuja fonte ainda não existe (custo, economia, roteado ×
 - O Agent Dock renderiza no máximo 3 painéis, e cada lista de eventos é virtualizada.
 - Sem novas dependências pesadas: os plugins Tauri `dialog` e `opener` são oficiais e pequenos. O E2E (ADR-0020) é só dependência de desenvolvimento.
 - Meta proposta, a confirmar pelo PO: RAM privada da árvore sem sessões até 15% acima da baseline v0.1 (234,86 MiB), ou seja, ≤ 270 MiB. O tempo até o primeiro dado útil **real** será medido pela primeira vez depois da correção D-05, porque o número de 707,8 ms não serve de baseline.
+
+## 12. Studio local e acesso opcional · 12 de dezembro de 2026
+
+A [ADR-0029](../adr/0029-studio-sdd-e-acesso-privado.md) complementa os fluxos das seções 6 a 10. As telas de preparação são opcionais. A reserva do Direto começa em zero. Os controles obrigatórios de faturamento independem da reserva.
+
+| Entrada | Estado e operação | Limite |
+| --- | --- | --- |
+| Routing Studio | RoutingView mantém um rascunho v2. RoutingStudioEditor alterna Cards e Canvas. A versão e a cobertura são validadas pelo core. | O navegador de perfis consulta direct.providers. A execução governada pode exigir admissão adicional. |
+| Explorer e Dispatcher | O guia das Tarefas lê os Markdown da raiz, grava SPEC-HS.md com hash esperado e cria o plano. Zero-Cota localiza documentos, lê trechos e abre abas. | Aprovação local de conteúdo. Ação explícita para cada tarefa ou rascunho. |
+| Terminal e prévia | ConPTY no shell, comandos via ponte MCP ou ACP e registros transitórios por projeto. WebView de desenvolvimento isolada das permissões da janela principal. | Sem compartilhamento do teclado do terminal ou injeção de script arbitrário. |
+| Configurações | Marketplace e Agenda por projeto no perfil local. O Scheduler acompanha o projeto ativo e processa vencimentos a cada 15 segundos. | Uma ocorrência por entrada. O processo precisa estar aberto para executar. |
+| Acesso móvel | Confirmação Tauri, serviço HTTPS no core, chave efêmera e cliente web responsivo. Status e ações limitados ao projeto da sessão. | Sem interface genérica de RPC, aprovação final remota ou acesso de agente ao sistema operacional. |
+
+Diagramas de [roteamento](../architecture/routing-studio-integracao.html) e [permissões](../architecture/permissoes-direto-zero-cota.html). O [plano de integrações](../plans/Integracao-Grok-Cursor-OpenCode.md) contém apenas propostas.

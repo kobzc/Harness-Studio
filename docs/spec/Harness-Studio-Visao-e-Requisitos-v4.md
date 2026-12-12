@@ -197,6 +197,23 @@ Legenda de fase: **R** = correção e reformulação v0.1 (Gate v0.1-R) · **0.2
 | QA-03 | Medir de novo inicialização (com dado útil real), RAM privada e árvore de processos | R | M | `first-useful-data` emitido uma vez, após a primeira cota observada |
 | QA-04 | Ressalvas do Gate M0, guard de cobrança e Gates de escrita preservados | todas | M | Checklist de invariantes em cada Gate |
 
+### Adendo de 12 de dezembro de 2026 · Studio e operação local
+
+Este adendo atualiza as decisões de apresentação e o escopo de expansão. Os critérios de segurança, continuidade e proteção de cobrança das ADRs anteriores continuam vigentes. A [ADR-0029](../adr/0029-studio-sdd-e-acesso-privado.md) delimita o recorte entregue. A existência do requisito não implica conclusão do Gate.
+
+| ID | Experiência e critério verificável |
+| --- | --- |
+| ST-01 | Abrir uma pasta, selecionar o harness conectado, modelo e esforço e conversar no Direto sem exigir Git, Spec, tarefa ou roteamento. Contexto local inclui arquivos novos e alterações sem commit dentro das permissões. |
+| ST-02 | Preservar identidade HS, três indicadores junto à marca, temas e pt-BR, en e es. Cards resumem o estado. Detalhes técnicos e configurações avançadas ficam sob demanda. Diálogos respeitam teclado, foco e autorização nativa. |
+| ST-03 | Cards e Canvas editam o mesmo rascunho v2, com preferência local. Selecionar um harness e um papel, editar sete níveis e manter a divisão de N2+ no Codex. N0 local. Modelo e esforço limitados à assinatura observada. |
+| ST-04 | Selecionar nenhuma coordenação, coordenação por harness ou global. A global preserva as escolhas individuais e as oculta. O core valida modelo, esforço, escopo e política vigente. |
+| ST-05 | Consultar localmente documentos, atividades, conversas, agentes, entregas, permissões, configurações e cotas. Oferecer seguimentos determinísticos, ações de leitura e fonte. Sinalizar dado indisponível ou limitado. |
+| ST-06 | Preparar, revisar e aprovar diretrizes, requisitos, esclarecimentos, desenho, plano e critérios em SDD local. Relacionar versão a tarefa, dependências, Verify e rascunho no Orquestrador. Edição externa exige nova conferência. |
+| ST-07 | Terminal manual e comandos de agentes com consentimento. Navegador e Computer Use com escopo configurável, controle por operação e revogação. Nesta entrega a automação se limita à prévia de aplicação local. |
+| ST-08 | Adicionar, usar e remover agentes, skills, plugins e extensões declarativos. Agendar tarefa ou atividade sem disparar consumo implícito. |
+| ST-09 | Cliente móvel e hospedagem própria opcionais, autenticados e com escopo por projeto. Consultar conversas e atividades, conversar com Zero-Cota e revisar solicitações. Exigir confirmação nativa para efetivar cada autorização positiva. |
+| ST-10 | Planejar Grok, Cursor e OpenCode sem habilitar um provedor ou adicionar uma cota. Ver [plano de incorporação](../plans/Integracao-Grok-Cursor-OpenCode.md). |
+
 ## 4. Decisões do PO no Gate visual (2026-12-07)
 
 - Direção visual, arquitetura do workspace, Dispatcher e Insights **aprovados**. Não haverá nova rodada ampla de exploração visual.

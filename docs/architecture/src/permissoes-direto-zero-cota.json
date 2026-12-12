@@ -2,13 +2,13 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Harness Studio — permissões do Direto e Zero-Cota",
+    "title": "Harness Studio — consultas, permissões e acesso privado",
     "output": "docs/architecture/permissoes-direto-zero-cota.html",
     "quality_profile": "showcase",
     "locale": "pt-BR",
     "repository": {
       "url": "https://github.com/kobzc/Harness-Studio.git",
-      "revision": "5702ac089cd66a89d7ad295e0674f5182709418c"
+      "revision": "cd9a931adcadcd23a93d9c36dd1026143f6b392b"
     }
   },
   "layout": {
@@ -23,18 +23,15 @@
       "sources": [
         {
           "path": "apps/desktop/src/views/dispatcher/DirectConversation.tsx",
-          "line": 354,
-          "end_line": 391
+          "line": 398
         },
         {
-          "path": "apps/desktop/src/views/dispatcher/DirectActivity.tsx",
-          "line": 40,
-          "end_line": 83
+          "path": "apps/desktop/src/views/runs/OperationalRuns.tsx",
+          "line": 620
         },
         {
           "path": "apps/desktop/src-tauri/src/commands.rs",
-          "line": 351,
-          "end_line": 407
+          "line": 455
         }
       ]
     },
@@ -46,18 +43,15 @@
       "sources": [
         {
           "path": "packages/core/src/runs/direct-chat.ts",
-          "line": 102,
-          "end_line": 147
+          "line": 117
         },
         {
           "path": "packages/core/src/runs/direct-chat.ts",
-          "line": 603,
-          "end_line": 649
+          "line": 625
         },
         {
           "path": "packages/core/src/runs/direct-chat.ts",
-          "line": 663,
-          "end_line": 693
+          "line": 658
         }
       ]
     },
@@ -91,19 +85,16 @@
       "sublabel": "Arquivos e comandos via MCP e ACP",
       "sources": [
         {
+          "path": "packages/core/src/bridge/project-files.ts",
+          "line": 116
+        },
+        {
           "path": "packages/core/src/bridge/project-command.ts",
-          "line": 42,
-          "end_line": 105
+          "line": 70
         },
         {
           "path": "packages/core/src/adapters/operational/acp-terminals.ts",
-          "line": 52,
-          "end_line": 94
-        },
-        {
-          "path": "packages/core/src/adapters/operational/acp-files.ts",
-          "line": 25,
-          "end_line": 59
+          "line": 53
         }
       ]
     },
@@ -111,17 +102,15 @@
       "id": "zero",
       "type": "backend",
       "label": "Zero-Cota",
-      "sublabel": "Documentos, modelos e reserva local",
+      "sublabel": "Documentos, agentes e atividades",
       "sources": [
         {
           "path": "packages/core/src/chat-l0/workspace.ts",
-          "line": 85,
-          "end_line": 114
+          "line": 149
         },
         {
-          "path": "packages/core/src/chat-l0/workspace.ts",
-          "line": 205,
-          "end_line": 258
+          "path": "apps/desktop/src/views/dispatcher/AnswerCard.tsx",
+          "line": 430
         }
       ]
     },
@@ -140,6 +129,54 @@
           "path": "packages/core/src/db/migrations/016_direct_activity.sql",
           "line": 1,
           "end_line": 8
+        }
+      ]
+    },
+    {
+      "id": "preview",
+      "type": "frontend",
+      "label": "Prévia local",
+      "sublabel": "Confirmação por ação",
+      "sources": [
+        {
+          "path": "packages/core/src/bridge/browser.ts",
+          "line": 18
+        },
+        {
+          "path": "apps/desktop/src-tauri/src/preview.rs",
+          "line": 55
+        }
+      ]
+    },
+    {
+      "id": "companion",
+      "type": "security",
+      "label": "Cliente móvel",
+      "sublabel": "HTTPS privado por 30 minutos",
+      "sources": [
+        {
+          "path": "packages/core/src/companion/service.ts",
+          "line": 25
+        },
+        {
+          "path": "packages/core/src/companion/mobile.ts",
+          "line": 2
+        }
+      ]
+    },
+    {
+      "id": "sdd",
+      "type": "frontend",
+      "label": "Preparação SDD",
+      "sublabel": "Versão aprovada e plano",
+      "sources": [
+        {
+          "path": "apps/desktop/src/views/tasks/SpecBuilder.tsx",
+          "line": 113
+        },
+        {
+          "path": "apps/desktop/src/views/tasks/spec.ts",
+          "line": 25
         }
       ]
     }
@@ -186,28 +223,49 @@
       "to": "disk",
       "label": "lê fontes locais",
       "variant": "default"
+    },
+    {
+      "id": "browser",
+      "from": "bridge",
+      "to": "preview",
+      "label": "ação autorizada",
+      "variant": "security"
+    },
+    {
+      "id": "ask",
+      "from": "companion",
+      "to": "zero",
+      "label": "consulta limitada",
+      "variant": "security"
+    },
+    {
+      "id": "prepare",
+      "from": "sdd",
+      "to": "disk",
+      "label": "grava Spec e plano",
+      "variant": "emphasis"
     }
   ],
   "cards": [
     {
       "dot": "emerald",
-      "title": "Ler a pasta",
+      "title": "Pasta ativa",
       "items": [
-        "Inclui arquivos locais sem Git ou sem commit."
+        "O Direto lê arquivos locais autorizados, inclusive sem Git. A aprovação da Spec vale para o hash salvo."
       ]
     },
     {
       "dot": "amber",
-      "title": "Aprovar cada edição",
+      "title": "Consentimento nativo",
       "items": [
-        "A proposta fica vinculada ao caminho e à revisão."
+        "Comandos e ações da prévia exigem confirmação individual. O agente não recebe acesso ao terminal pessoal."
       ]
     },
     {
       "dot": "rose",
-      "title": "Comandos por turno",
+      "title": "Revisão móvel",
       "items": [
-        "Cada comando exige aprovação. Revogar interrompe o turno."
+        "A chave permite consultar o projeto, enviar rascunhos, recomendar ou recusar. A autorização final fica no desktop."
       ]
     }
   ]

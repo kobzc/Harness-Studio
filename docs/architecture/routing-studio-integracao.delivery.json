@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "de0ea8fc-4b42-44a6-852f-dcc0e0455c20",
+  "receiptId": "d4ef4dbc-ee87-4d38-97b0-137dc6433741",
   "status": "current",
   "command": "deliver",
   "type": "dataflow",
   "input": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\routing-studio-integracao.json",
   "output": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\routing-studio-integracao.html",
   "specification": {
-    "sha256": "95dbdd6a85f1dfe2628b3145efe928d2a21b34ff146afeefc3f61c61754ac290",
-    "bytes": 4149
+    "sha256": "702554afb305e66cba13e4c7d21dd156d09e8c5831ec200aa03025ed9a3568c0",
+    "bytes": 6734
   },
   "artifact": {
-    "sha256": "5e229cc5357d989e8faf662a5cd8e8b3a0c45a64f2cd5a575e32a611cd273325",
-    "bytes": 949398
+    "sha256": "fb65eedc91d7bed6fcc361ac528e4bf1e7504eca1c4a83747682cb10a5b95123",
+    "bytes": 946896
   }
 }

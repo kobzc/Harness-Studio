@@ -81,3 +81,9 @@ Nos gráficos, a série do Claude entra misturada à superfície (≈ 66%) para 
 - Entradas de 220 ms com `cubic-bezier(0.16, 1, 0.3, 1)`.
 - A marca revela o nome em 360 ms.
 - `prefers-reduced-motion` zera as transições.
+
+## Studio e exposição progressiva
+
+O card de complexidade prioriza nível, modelo e esforço. O papel altera o conjunto em foco. A estrela indica preferência. A seleção também tem contorno e estado acessível. Em Cards, três colunas dão lugar a duas e depois a uma conforme a largura útil do painel. Em Canvas, a conexão destaca a origem do ramo editável. As duas apresentações abrem o mesmo diálogo.
+
+No Zero-Cota, sugestões iniciam a conversa. Um documento oferece leitura e abertura no editor. Indicadores de estado e blocos curtos precedem os detalhes. No painel inferior o formulário ocupa menos altura e o histórico tem rolagem própria. O shell mantém a marca, indicadores de cota, tokens de tema e tipografia. O aviso de segurança do sistema operacional continua sendo a última etapa de consentimento.

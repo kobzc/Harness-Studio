@@ -2,9 +2,15 @@
 
 **Atualizado em 12 de dezembro de 2026**, America/Sao_Paulo. **Gate v0.1-R aberto.**
 
+## Studio local, edição visual e acesso privado
+
+O candidato sobre o checkpoint `731410b` está no [relatório consolidado](../qa/Studio-local-2026-12-12.md). O NSIS x64 desta entrega começa com SHA-256 `9d324e8ebf`. O [guia local](../spec/Studio-local-guia.md) explica as telas, o formato do catálogo, o certificado e a ativação privada. A [ADR-0029](../adr/0029-studio-sdd-e-acesso-privado.md) registra as fronteiras do desktop e do acesso móvel. O [plano Grok, Cursor e OpenCode](../plans/Integracao-Grok-Cursor-OpenCode.md) não habilita os candidatos. Openbot e OpenCode são identidades distintas.
+
+A homologação real de Codex, Claude e Antigravity continua sendo a do checkpoint anterior. Não houve turno novo. O saldo permanece esgotado. O serviço privado foi verificado em loopback com janela móvel emulada. Uso em outro aparelho, Computer Use com um harness real e instalação e desinstalação em Windows descartável continuam sem evidência.
+
 ## Direto com os três provedores reais em 12 de dezembro
 
-O [relatório do candidato Windows x64](../qa/Direto-nativo-2026-12-12.md) identifica os pacotes e as evidências. O NSIS atual começa com SHA-256 `71b9c7506f`. A [ADR-0028](../adr/0028-permissoes-nativas-e-zero-cota.md) e o [diagrama](../architecture/permissoes-direto-zero-cota.html) descrevem as concessões por turno e a reserva opcional. O Direto inicia sem reserva. As proteções contra cobranças adicionais permanecem obrigatórias.
+O [relatório do candidato Windows x64](../qa/Direto-nativo-2026-12-12.md) identifica os pacotes e as evidências. O NSIS daquele checkpoint começa com SHA-256 `71b9c7506f`. A [ADR-0028](../adr/0028-permissoes-nativas-e-zero-cota.md) e o [diagrama](../architecture/permissoes-direto-zero-cota.html) descrevem as concessões por turno e a reserva opcional. O Direto inicia sem reserva. As proteções contra cobranças adicionais permanecem obrigatórias.
 
 Os três harnesses leram o plano de uma pasta sem Git, criaram a Spec e executaram `node --test` com saída 0. Codex e Claude retomaram com acesso revogado. O Antigravity retomou com acesso à pasta após a correção de `call_mcp_tool`. O pacote final reabriu as três conversas sem enviar mensagens. As seis tentativas autorizadas foram registradas em SQLite, inclusive a falha inicial. **Saldo autorizado esgotado.** Qualquer novo ensaio com consumo exige nova autorização. O ciclo de instalação e remoção do NSIS continua pendente em Windows descartável.
 

@@ -1,0 +1,236 @@
+{
+  "installerSHA256": "9d324e8ebfe797699433beb17fd92cd946604b9dee00a8986ee2fb5d3a84e620",
+  "appSHA256": "8e33dd4a37361c7234a2b75430d6ad60c0ebeef54e6f91503143832c473bceff",
+  "coreSHA256": "0c7d9f38f46c2827def459d6c198c0990e46820cb099a361528756456d6b05e3",
+  "webviewVersion": "158.0.4370.61",
+  "providerReadsDisabled": true,
+  "syntheticQuota": true,
+  "checks": [
+    "Three global quota circles rendered",
+    "Release CSP blocked an unsigned inline script and loaded bundled fonts",
+    "The packaged desktop rejected an unlisted method and malformed settings parameters",
+    "Opened the source file from Explorer in the Unicode project without Git",
+    "The packaged watcher refreshed the clean editor after an external change",
+    "A concurrent packaged shell could not replace the endpoint or its current token",
+    "Restart rotated the tool token and rejected the previous credential",
+    "The selected and still registered project resumed watching after a core restart",
+    "The isolated core restarted automatically after an abrupt exit and answered the tool client",
+    "Conflict comparison preserved the disk and cancel preserved the draft before confirmed reload",
+    "The packaged editor recreated an externally deleted file after confirmation",
+    "Project switch preserved separate editor buffers and write destinations for the same path",
+    "Switching dark to light changed the computed ground color",
+    "Packaged settings reconciled local storage and measured process RAM with three official quota circles",
+    "Native confirmation gated archive and restore, with byte-identical evidence recovered",
+    "Applied and simulated a schema v2 routing policy from the packaged shell",
+    "Packaged dispatch options and preview refused the exact target without authenticated coverage",
+    "Zero-Cota returned a local SPEC.md card with an editor action.",
+    "The same Dispatcher composer, local conversation and draft were preserved through all three placements",
+    "Zero-Cota prompts rendered deterministic local answers",
+    "Saved a structured task plan through the packaged desktop",
+    "Created a task with Spec AC-1 and followed the Antigravity fixture through its persisted events to completion",
+    "Native confirmation ran the deterministic Verify step on the isolated Git fixture",
+    "Recommendations used the active routing policy and kept unauthenticated candidates ineligible",
+    "Project and task context retained revisions and protected decisions with scoped resource measurements",
+    "Reviewed an isolated commit and confirmed its local review ref without touching the original checkout",
+    "Attributed a fixture interactive turn to a task and persisted native Verify and report evidence",
+    "Native login and automatic continuation rejected forged consent and catalog preferences used isolated data",
+    "Prompt Lab assembled an explicitly chosen project file, sanitized the preview and saved the prompt",
+    "The lower panel started an approved manual ConPTY, displayed command output and closed",
+    "Created a task on the Git fixture and rendered its deterministic report",
+    "Verify ran via native consent and its persisted event appeared both in the Agent Dock and in the task report",
+    "Paused after progress, handed off to Codex from the task, restarted the core mid-run, and completed the recovered checkpoint in Claude",
+    "Zero-Cota, Routing Studio and the Radar displayed projections from the same fixture runs",
+    "The local tool credential could not start a fixture via the supervised core",
+    "The distributed CLI authenticated the supervised Windows handle and rejected a different pipe and unprotected registration",
+    "The packaged Direct composer exposed governed send and omitted fixture controls",
+    "The desktop displayed unavailable provider readings, prepared a blocked turn, and rejected forged native approval",
+    "Integrated title bar maximized and restored the native window",
+    "F11 entered and left native fullscreen",
+    "QA-02 covered all six logical viewport and theme combinations on the packaged WebView",
+    "The Radar separated current, absent, unavailable and expired quota, with one synthetic UI startup marker",
+    "Close cancellation preserved the draft, discard preserved the disk and the direct app children exited",
+    "The app relaunched with the prior active Git project after normal shutdown",
+    "The tool token can read the packaged registry and cannot remove a project",
+    "Relaunch restored the structured plan in both formats of the task report",
+    "Relaunch restored persisted Verify evidence and regenerated the report with the recovered checkpoint",
+    "The relaunched workspace hydrated and closed with its direct children"
+  ],
+  "privateChecks": [
+    "Native approval started the packaged companion on loopback.",
+    "390px private web client paired, queried Zero-Cota, delivered a desktop draft and lost access on stop.",
+    "Preview refused a file URL and opened an ephemeral local HTTP application."
+  ],
+  "matrix": [
+    {
+      "geometry": {
+        "documentOverflow": false,
+        "dpr": 1.0000000149011612,
+        "ground": "#070b17",
+        "offset": 0.0000152587890625,
+        "separated": true,
+        "viewport": [
+          1280,
+          720
+        ]
+      },
+      "theme": "dark",
+      "viewport": [
+        1280,
+        720
+      ],
+      "captureCount": 5
+    },
+    {
+      "geometry": {
+        "documentOverflow": false,
+        "dpr": 1.0000000149011612,
+        "ground": "#e9ebef",
+        "offset": 0.0000152587890625,
+        "separated": true,
+        "viewport": [
+          1280,
+          720
+        ]
+      },
+      "theme": "light",
+      "viewport": [
+        1280,
+        720
+      ],
+      "captureCount": 5
+    },
+    {
+      "geometry": {
+        "documentOverflow": false,
+        "dpr": 1.0000000149011612,
+        "ground": "#070b17",
+        "offset": 0,
+        "separated": true,
+        "viewport": [
+          1440,
+          900
+        ]
+      },
+      "theme": "dark",
+      "viewport": [
+        1440,
+        900
+      ],
+      "captureCount": 5
+    },
+    {
+      "geometry": {
+        "documentOverflow": false,
+        "dpr": 1.0000000149011612,
+        "ground": "#e9ebef",
+        "offset": 0,
+        "separated": true,
+        "viewport": [
+          1440,
+          900
+        ]
+      },
+      "theme": "light",
+      "viewport": [
+        1440,
+        900
+      ],
+      "captureCount": 5
+    },
+    {
+      "geometry": {
+        "documentOverflow": false,
+        "dpr": 1.0000000149011612,
+        "ground": "#070b17",
+        "offset": 0,
+        "separated": true,
+        "viewport": [
+          1920,
+          1080
+        ]
+      },
+      "theme": "dark",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "captureCount": 5
+    },
+    {
+      "geometry": {
+        "documentOverflow": false,
+        "dpr": 1.0000000149011612,
+        "ground": "#e9ebef",
+        "offset": 0,
+        "separated": true,
+        "viewport": [
+          1920,
+          1080
+        ]
+      },
+      "theme": "light",
+      "viewport": [
+        1920,
+        1080
+      ],
+      "captureCount": 5
+    }
+  ],
+  "files": {
+    "routing-cards.png": {
+      "width": 1600,
+      "height": 1025,
+      "sha256": "cef90732cb46b1b01a18ca2246d934e1da9b5b0dff91069f6925ca1c2d2e9322"
+    },
+    "routing-canvas.png": {
+      "width": 1600,
+      "height": 1025,
+      "sha256": "d56146a158a0158cbd5ad9dacf34a71720136b64ac8ef0bfe68cec1fed82fdfa"
+    },
+    "zero-start.png": {
+      "width": 1600,
+      "height": 1025,
+      "sha256": "e4b6a4f5fa4dfae7b67432911312b57daa52547d77575e787a08d18ffffeac8c"
+    },
+    "zero-docs.png": {
+      "width": 1600,
+      "height": 1025,
+      "sha256": "aa41729e60bb09bb82357c5f0e6e466a2790c1c803eaa4a6f2688beb7862e23b"
+    },
+    "sdd.png": {
+      "width": 1600,
+      "height": 1025,
+      "sha256": "15473339693e93123dada05db562d1ee00ef99b013daff1dbf0b66cf27def2bc"
+    },
+    "tools.png": {
+      "width": 1600,
+      "height": 1025,
+      "sha256": "c01081f06ec8144aa50d98d984d4d28211e05ddc36d3022570053965a689568f"
+    },
+    "fixture-agent-dock.png": {
+      "width": 1600,
+      "height": 1025,
+      "sha256": "6e8bf96218d0cfc136e4ed0637a88c3630744ad5837dbb3fc80c4e269adaa855"
+    },
+    "qa02-1280x720-dark-dispatcher-inferior.png": {
+      "width": 1280,
+      "height": 720,
+      "sha256": "a8fc71557405a40972f6747f02604016368138321c00d1d25f12d807865e7013"
+    },
+    "qa02-1440x900-light-dispatcher-lateral.png": {
+      "width": 1440,
+      "height": 900,
+      "sha256": "89741fa88ea63f9be8fa27b04758f544f8ebbfa461958e11fd453be787946f93"
+    },
+    "mobile.png": {
+      "width": 390,
+      "height": 844,
+      "sha256": "20ded014209aed8fd19c0e9e4f3381efb9343db82cdea132759c9642dc7b8d06"
+    },
+    "radar-fixtures.png": {
+      "width": 1600,
+      "height": 1025,
+      "sha256": "c59bec29b1e8b9547497645180c5d70e6f44756a85794f47df100f83a871ef62"
+    }
+  }
+}

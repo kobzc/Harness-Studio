@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "9c279ec9-edc7-4c71-973a-138c1d604154",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\src\\permissoes-direto-zero-cota.json",
+  "output": "C:\\Users\\PrgLu\\Projetos\\Harness Studio\\docs\\architecture\\permissoes-direto-zero-cota.html",
+  "specification": {
+    "sha256": "939e2156bb04a08239ef1fb1e522fce5e3c888f1aadba4c1225e1b2c0c1b067b",
+    "bytes": 6610
+  },
+  "artifact": {
+    "sha256": "238cb3f1d29a9ca7ab44768f38420342a840a062683066f611d9e93a50b1ae24",
+    "bytes": 957689
+  }
+}
