@@ -698,7 +698,7 @@ async function runProject(webviewVersion) {
   );
   const marker = `HS_CONTEXT_${randomUUID().slice(0, 8)}`;
   const plan = directFixture
-    ? `# Plano\n${'a'.repeat(25000)}`
+    ? `# Plano\n${'a'.repeat(25000)}\nSomar dois inteiros.`
     : await readFile(livePlanPath, 'utf8');
   const copy = `${plan}\n\nQA: ${marker}\n`;
   const name = 'PLANO_PORTFOLIO.md';
@@ -714,28 +714,59 @@ async function runProject(webviewVersion) {
   await button('Harness Studio · abrir o Dispatcher');
   await clickText('Direto', 'label');
   await directProviderFor(provider);
-  await selectValue(`${directView} form label:nth-of-type(4) select`, 'ask');
-  if (directFixture) {
-    await writeFile(
-      join(fixture, 'hs.test.cjs'),
-      "require('node:assert').ok(require('node:fs').readFileSync('SPEC-HS-QA-codex.md','utf8').includes('HS_CONTEXT_'));console.log('HS_EXEC_OK');",
-      { flag: 'wx' },
-    );
-    await click(`${directView} input[type=checkbox]`);
-  }
-  const prompt = `Read ${name} in the project folder, including its last page. Find the QA marker on the last line. Create only ${output} with that exact marker and one short acceptance criterion based on the document. Use the Harness Studio project tools, request approval for the one write, and do not change any other file. Answer with the marker and one sentence about the plan.`;
-  const field = await findElement(`${directView} textarea`);
-  await command(`/element/${field}/value`, 'POST', { text: prompt });
-  if (liveProvider === 'antigravity' && !currentZero())
-    throw Error('Antigravity zero-credit declaration expired before the send');
-  if (directFixture) {
+  const sendFixture = async () => {
     const profiles = await desktopRpc('direct.providers', {});
     assert.equal(
       profiles.find((row) => row.connection.provider === 'codex')?.connection.workspaceName,
       'HS-OFFLINE-FIXTURE',
     );
     await button('Enviar');
-  } else await sendAuthorizedTurn('project');
+  };
+  if (directFixture) {
+    await writeFile(join(fixture, 'somar.cjs'), 'module.exports = (a, b) => a - b;', {
+      flag: 'wx',
+    });
+    await writeFile(
+      join(fixture, 'hs.test.cjs'),
+      `const assert = require('node:assert/strict');
+       assert.ok(require('node:fs').readFileSync('SPEC-HS-QA-codex.md','utf8').includes('${marker}'));
+       assert.equal(require('./somar.cjs')(2, 3), 5);
+       console.log('HS_EXEC_OK');`,
+      { flag: 'wx' },
+    );
+    const first = await findElement(`${directView} textarea`);
+    await command(`/element/${first}/value`, 'POST', { text: `Leia ${name}. O que o plano pede?` });
+    await sendFixture();
+    await eventually('read-only plan discussion', () =>
+      execute(
+        `const view = document.querySelector(arguments[0]);
+         return view.innerText.includes('O plano pede somar dois inteiros. Referência ' + arguments[1])
+           && !view.innerText.includes('Solicitar interrupção');`,
+        directView,
+        marker,
+      ),
+    );
+    checks.push('Discussed the last page with read-only access and no command tool');
+    await screenshot('direct-discussion');
+  }
+  await selectValue(`${directView} form label:nth-of-type(4) select`, 'ask');
+  if (directFixture) {
+    await eventually(
+      'edit approval policy persisted',
+      async () =>
+        (await desktopRpc('direct.history', scope)).conversations[0]?.permission === 'ask',
+    );
+    await click(`${directView} input[type=checkbox]`);
+  }
+  const prompt = directFixture
+    ? `Crie ${output} com a referência e um critério de aceite, corrija somar.cjs e rode node --test.`
+    : `Read ${name} in the project folder, including its last page. Find the QA marker on the last line. Create only ${output} with that exact marker and one short acceptance criterion based on the document. Use the Harness Studio project tools, request approval for the one write, and do not change any other file. Answer with the marker and one sentence about the plan.`;
+  const field = await findElement(`${directView} textarea`);
+  await command(`/element/${field}/value`, 'POST', { text: prompt });
+  if (liveProvider === 'antigravity' && !currentZero())
+    throw Error('Antigravity zero-credit declaration expired before the send');
+  if (directFixture) await sendFixture();
+  else await sendAuthorizedTurn('project');
   if (provider !== 'codex') {
     process.stderr.write(`Awaiting authorized billing dialog for ${liveProvider}.\n`);
     if (liveProvider === 'claude') handleNativeDialog('confirm-direct-claude', fixture);
@@ -743,6 +774,7 @@ async function runProject(webviewVersion) {
     else throw Error('Antigravity still needs a current zero-credit declaration');
   }
   let handled = false;
+  let codeApproved = false;
   let testApproved = false;
   const turn = await eventually(
     'authorized project turn',
@@ -770,6 +802,25 @@ async function runProject(webviewVersion) {
           handleNativeDialog('confirm-direct-test-edit', output);
           handled = true;
         }
+        const implementation = approvals.find(
+          (card) =>
+            card.operation === 'project_patch' &&
+            card.paths.length === 1 &&
+            card.paths[0] === 'somar.cjs' &&
+            card.detail.endsWith('\nmodule.exports = (a, b) => a + b;'),
+        );
+        if (directFixture && handled && !codeApproved && implementation) {
+          await eventually('proposed code is visible', () =>
+            execute(
+              'return document.querySelector(arguments[0]).innerText.includes("a + b;")',
+              directView,
+            ),
+          );
+          await screenshot('direct-code');
+          await clickText('Permitir uma vez', `${directView} button`);
+          handleNativeDialog('confirm-fixture-sum', 'somar.cjs');
+          codeApproved = true;
+        }
         const commandCard = approvals.find(
           (card) =>
             card.operation === 'project_command' &&
@@ -777,7 +828,7 @@ async function runProject(webviewVersion) {
             card.paths[0] === fixture &&
             card.detail.split('\n')[0] === 'node --test',
         );
-        if (directFixture && handled && commandCard && !testApproved) {
+        if (directFixture && codeApproved && commandCard && !testApproved) {
           await eventually('project command is visible', () =>
             execute(
               'return document.querySelector(arguments[0]).innerText.includes("node --test")',
@@ -797,6 +848,13 @@ async function runProject(webviewVersion) {
   const result = await readFile(join(fixture, output), 'utf8').catch(() => '');
   if (directFixture && turn.status === 'done') {
     assert.ok(testApproved && turn.response.includes('Testes concluídos.'));
+    assert.equal(
+      await readFile(join(fixture, 'somar.cjs'), 'utf8'),
+      'module.exports = (a, b) => a + b;',
+    );
+    checks.push(
+      'Approved the Spec and a revision-checked source edit separately, then ran node --test',
+    );
     await eventually('completed project test rendered', () =>
       execute(
         'return document.querySelector(arguments[0]).innerText.includes("Testes concluídos.")',
@@ -814,20 +872,30 @@ async function runProject(webviewVersion) {
     await clickText('Direto', 'label');
     const next = await findElement(`${directView} textarea`);
     await command(`/element/${next}/value`, 'POST', { text: 'Continue sem arquivos' });
-    await button('Enviar');
+    await sendFixture();
     await eventually('same session with revoked access', async () => {
       const state = await desktopRpc('direct.history', scope);
       return (
-        state.conversations.length === 1 && state.turns[1]?.response.includes('retomada sem acesso')
+        state.conversations.length === 1 && state.turns[2]?.response.includes('retomada sem acesso')
       );
     });
     await clickText('Solicitar interrupção', `${directView} button`);
     await eventually(
       'interruption persisted',
-      async () => (await desktopRpc('direct.history', scope)).turns[1]?.status === 'interrupted',
+      async () => (await desktopRpc('direct.history', scope)).turns[2]?.status === 'interrupted',
+    );
+    await eventually('interruption and partial reply rendered', () =>
+      execute(
+        `const view = document.querySelector(arguments[0]);
+         return view.innerText.includes('Interrompida') &&
+           view.innerText.includes('retomada sem acesso') &&
+           !view.innerText.includes('Solicitar interrupção');`,
+        directView,
+      ),
     );
     checks.push(
       'Approved project test, revoked access, resumed and interrupted the same simulated conversation',
+      'The composer showed the interruption and retained the partial response',
     );
   }
   const evidenceData = {
@@ -842,7 +910,7 @@ async function runProject(webviewVersion) {
       false,
     responseMarker: turn.response.includes(marker),
     approvedEdit: handled,
-    ...(directFixture ? { testApproved, checks } : {}),
+    ...(directFixture ? { codeApproved, testApproved, checks } : {}),
     specContainsMarker: result.includes(marker),
     originalUnchanged: (await readFile(join(fixture, name), 'utf8')) === copy,
     webviewVersion,

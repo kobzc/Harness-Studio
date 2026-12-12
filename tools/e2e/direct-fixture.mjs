@@ -27,6 +27,7 @@ async function tool(method, params) {
   ).json();
   assert.ok(!result.error && !result.result.isError);
   if (method === 'tools/call') return JSON.parse(result.result.content[0].text);
+  return result.result;
 }
 const call = (name, args) => tool('tools/call', { name, arguments: args });
 for await (const line of createInterface({ input: process.stdin })) {
@@ -81,27 +82,47 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({ turn: { id: turnId } });
       const message = (delta) =>
         send({ method: 'item/agentMessage/delta', params: { threadId, turnId, delta } });
-      if (resumed) {
-        assert.equal(params.threadId, threadId);
-        assert.equal(url, undefined);
+      if (resumed) assert.equal(params.threadId, threadId);
+      if (resumed && url === undefined) {
         message('Conversa retomada sem acesso à pasta.');
         break;
       }
       message('Consultando o plano local…\n');
       await tool('initialize');
-      await tool('tools/list');
+      const catalog = await tool('tools/list');
+      assert.equal(
+        catalog.tools.some(({ name }) => name === 'run_project_command'),
+        resumed,
+      );
       const path = 'PLANO_PORTFOLIO.md';
       const first = await call('read_project_text', { path });
       assert.ok(first.nextOffset);
       const last = await call('read_project_text', { path, offset: first.nextOffset });
       const marker = last.content.match(/HS_CONTEXT_[a-f0-9]{8}/)?.[0];
       assert.ok(marker);
+      assert.match(last.content, /Somar dois inteiros/);
+      if (!resumed) {
+        assert.ok(!catalog.tools.some(({ name }) => name === 'save_project_text'));
+        message(`O plano pede somar dois inteiros. Referência ${marker}.`);
+        send({
+          method: 'turn/completed',
+          params: { threadId, turn: { id: turnId, status: 'completed' } },
+        });
+        break;
+      }
       await call('save_project_text', {
         path: 'SPEC-HS-QA-codex.md',
-        content: `# Spec\n${marker}\n`,
+        content: `# Spec\n${marker}\nAC-1: somar(2, 3) deve retornar 5.\n`,
         sha256: null,
       });
       message(`Spec gravada com o marcador ${marker}.`);
+      const source = await call('read_project_text', { path: 'somar.cjs' });
+      assert.match(source.content, /a - b/);
+      await call('save_project_text', {
+        path: 'somar.cjs',
+        content: source.content.replace('a - b', 'a + b'),
+        sha256: source.sha256,
+      });
       const test = await call('run_project_command', { command: 'node --test' });
       assert.equal(test.code, 0);
       assert.match(test.output, /HS_EXEC_OK/);
