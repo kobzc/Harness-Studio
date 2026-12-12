@@ -1,0 +1,176 @@
+{
+  "attempts": [
+    {
+      "provider": "antigravity",
+      "scenario": "acceptance-project",
+      "reserved_at": "2026-12-12T05:26:32.948Z"
+    },
+    {
+      "provider": "codex",
+      "scenario": "acceptance-project",
+      "reserved_at": "2026-12-12T05:27:49.011Z"
+    },
+    {
+      "provider": "codex",
+      "scenario": "acceptance-resume",
+      "reserved_at": "2026-12-12T05:28:12.457Z"
+    },
+    {
+      "provider": "claude",
+      "scenario": "acceptance-project",
+      "reserved_at": "2026-12-12T05:28:45.566Z"
+    },
+    {
+      "provider": "claude",
+      "scenario": "acceptance-resume",
+      "reserved_at": "2026-12-12T05:29:26.461Z"
+    },
+    {
+      "provider": "antigravity",
+      "scenario": "acceptance-resume-project",
+      "reserved_at": "2026-12-12T05:34:45.196Z"
+    }
+  ],
+  "providers": [
+    {
+      "provider": "codex",
+      "cli": "0.173.0",
+      "target": {
+        "provider": "codex",
+        "model": "gpt-6-luna",
+        "effort": "low",
+        "speed": "standard",
+        "serviceTier": "standard"
+      },
+      "turns": [
+        {
+          "status": "done",
+          "error": null,
+          "marker": "HS_CONTEXT_e3460396",
+          "code": "HS_TEST_93e6d289",
+          "activities": [
+            "project_patch · approved",
+            "project_command · approved",
+            "exit 0"
+          ]
+        },
+        {
+          "status": "done",
+          "error": null,
+          "marker": "HS_CONTEXT_e3460396",
+          "code": "HS_TEST_93e6d289",
+          "activities": []
+        }
+      ],
+      "real": {
+        "read": true,
+        "write": true,
+        "command": true,
+        "continuity": true,
+        "unchangedPlan": true
+      },
+      "history": {
+        "provider": "codex",
+        "webviewVersion": "158.0.4370.61",
+        "restored": true,
+        "turnsSent": 0,
+        "appSha256": "d67b4046c5c01d8d058a378496bb413b8a43d3f4c03e854bb11a0db26f6bb1cd"
+      },
+      "capture": "codex.png"
+    },
+    {
+      "provider": "claude",
+      "cli": "2.1.334",
+      "target": {
+        "provider": "claude",
+        "model": "claude-sonnet-5-5",
+        "effort": "low",
+        "speed": "standard",
+        "serviceTier": "standard"
+      },
+      "turns": [
+        {
+          "status": "done",
+          "error": null,
+          "marker": "HS_CONTEXT_1c2d08a1",
+          "code": "HS_TEST_50096e88",
+          "activities": [
+            "project_patch · approved",
+            "project_command · approved",
+            "exit 0"
+          ]
+        },
+        {
+          "status": "done",
+          "error": null,
+          "marker": "HS_CONTEXT_1c2d08a1",
+          "code": "HS_TEST_50096e88",
+          "activities": []
+        }
+      ],
+      "real": {
+        "read": true,
+        "write": true,
+        "command": true,
+        "continuity": true,
+        "unchangedPlan": true
+      },
+      "history": {
+        "provider": "claude",
+        "webviewVersion": "158.0.4370.61",
+        "restored": true,
+        "turnsSent": 0,
+        "appSha256": "d67b4046c5c01d8d058a378496bb413b8a43d3f4c03e854bb11a0db26f6bb1cd"
+      },
+      "capture": "claude.png"
+    },
+    {
+      "provider": "antigravity",
+      "cli": "1.5.29",
+      "target": {
+        "provider": "antigravity",
+        "model": "gemini-4-hydrogen",
+        "effort": "low",
+        "speed": "standard",
+        "serviceTier": "standard"
+      },
+      "turns": [
+        {
+          "status": "failed",
+          "error": "provider_no_response",
+          "marker": null,
+          "code": null,
+          "activities": [
+            "ACP · execute · denied"
+          ]
+        },
+        {
+          "status": "done",
+          "error": null,
+          "marker": "HS_CONTEXT_fc5a4ce8",
+          "code": "HS_TEST_9b28595d",
+          "activities": [
+            "project_patch · approved",
+            "project_command · approved",
+            "exit 0"
+          ]
+        }
+      ],
+      "real": {
+        "read": true,
+        "write": true,
+        "command": true,
+        "continuity": true,
+        "unchangedPlan": true
+      },
+      "history": {
+        "provider": "antigravity",
+        "webviewVersion": "158.0.4370.61",
+        "restored": true,
+        "turnsSent": 0,
+        "appSha256": "d67b4046c5c01d8d058a378496bb413b8a43d3f4c03e854bb11a0db26f6bb1cd"
+      },
+      "capture": "antigravity.png"
+    }
+  ]
+}

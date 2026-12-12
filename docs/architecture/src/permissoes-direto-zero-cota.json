@@ -8,7 +8,7 @@
     "locale": "pt-BR",
     "repository": {
       "url": "https://github.com/kobzc/Harness-Studio.git",
-      "revision": "3e2c2b547427bd837975add53713072c8df18159"
+      "revision": "5702ac089cd66a89d7ad295e0674f5182709418c"
     }
   },
   "layout": {
@@ -23,8 +23,8 @@
       "sources": [
         {
           "path": "apps/desktop/src/views/dispatcher/DirectConversation.tsx",
-          "line": 123,
-          "end_line": 163
+          "line": 354,
+          "end_line": 391
         },
         {
           "path": "apps/desktop/src/views/dispatcher/DirectActivity.tsx",
@@ -42,17 +42,22 @@
       "id": "core",
       "type": "security",
       "label": "Serviço de conversas diretas",
-      "sublabel": "Sessão, política financeira e revisão",
+      "sublabel": "Reserva opcional e proteção de cobrança",
       "sources": [
         {
           "path": "packages/core/src/runs/direct-chat.ts",
-          "line": 629,
-          "end_line": 667
+          "line": 102,
+          "end_line": 147
         },
         {
           "path": "packages/core/src/runs/direct-chat.ts",
-          "line": 573,
-          "end_line": 611
+          "line": 603,
+          "end_line": 649
+        },
+        {
+          "path": "packages/core/src/runs/direct-chat.ts",
+          "line": 663,
+          "end_line": 693
         }
       ]
     },
@@ -64,18 +69,18 @@
       "sources": [
         {
           "path": "packages/core/src/adapters/operational/acp.ts",
-          "line": 317,
-          "end_line": 344
+          "line": 219,
+          "end_line": 271
         },
         {
           "path": "packages/core/src/adapters/operational/codex.ts",
           "line": 293,
-          "end_line": 315
+          "end_line": 318
         },
         {
           "path": "packages/core/src/adapters/operational/stream-adapters.ts",
-          "line": 65,
-          "end_line": 95
+          "line": 117,
+          "end_line": 161
         }
       ]
     },
@@ -83,17 +88,17 @@
       "id": "bridge",
       "type": "security",
       "label": "Ferramentas da pasta",
-      "sublabel": "Ponte MCP e arquivos via ACP",
+      "sublabel": "Arquivos e comandos via MCP e ACP",
       "sources": [
         {
-          "path": "packages/core/src/bridge/mcp.ts",
-          "line": 23,
-          "end_line": 50
+          "path": "packages/core/src/bridge/project-command.ts",
+          "line": 42,
+          "end_line": 105
         },
         {
-          "path": "packages/core/src/bridge/project-command.ts",
-          "line": 31,
-          "end_line": 73
+          "path": "packages/core/src/adapters/operational/acp-terminals.ts",
+          "line": 52,
+          "end_line": 94
         },
         {
           "path": "packages/core/src/adapters/operational/acp-files.ts",
@@ -106,8 +111,13 @@
       "id": "zero",
       "type": "backend",
       "label": "Zero-Cota",
-      "sublabel": "Documentos, modelos e permissões",
+      "sublabel": "Documentos, modelos e reserva local",
       "sources": [
+        {
+          "path": "packages/core/src/chat-l0/workspace.ts",
+          "line": 85,
+          "end_line": 114
+        },
         {
           "path": "packages/core/src/chat-l0/workspace.ts",
           "line": 205,
@@ -167,7 +177,7 @@
       "id": "bridge-disk",
       "from": "bridge",
       "to": "disk",
-      "label": "lê e grava com permissão",
+      "label": "aplica as permissões",
       "variant": "security"
     },
     {

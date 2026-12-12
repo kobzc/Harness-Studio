@@ -7,10 +7,12 @@ Aplicativo local de código aberto para conversar com Codex, Claude Code e Antig
 1. Abra uma pasta ou escolha **Conversar** na tela inicial. No Dispatcher, selecione **Direto** e escolha o harness, o modelo e o esforço. Se necessário, faça login pela CLI oficial e verifique a conexão.
 2. Com **Ler a pasta**, peça para ler um plano salvo no disco e discuta o conteúdo. Git, uma tarefa, uma Spec e uma política de roteamento são opcionais no Direto.
 3. Para criar a Spec ou editar código, escolha **Aprovar cada edição** ou **Editar a pasta**. Confira o destino antes de aprovar. **Revogar acesso** interrompe o turno e impede novas leituras e escritas na pasta.
-4. Para testes ou compilação, marque a opção de comandos no turno desejado. Cada execução pede confirmação. Os scripts do projeto rodam com as permissões do usuário. Autorize apenas projetos de confiança.
+4. Para testes, compilação ou scripts do projeto, marque a opção de comandos no turno desejado. Cada execução pede confirmação com a pasta, o comando e seus argumentos. Os scripts rodam com as permissões do usuário. Autorize apenas projetos de confiança.
 5. Retome a conversa em **Sessões** ou no **Agent Dock**. O **Zero-Cota** consulta as informações locais. O **Orquestrador** usa a política do Routing Studio.
 
-Consulte o [relatório de validação do desktop](docs/qa/Auditoria-Funcional-2026-12-12.md) para distinguir os cenários simulados dos testes com CLIs instaladas.
+**Reserva de cota** começa em **Sem reserva**. Escolha um percentual para pausar o Direto quando a cota disponível ficar abaixo dele. Essa preferência vale para os três harnesses e fica salva neste perfil. O aplicativo ainda exige assinatura válida, cota disponível e proteção contra cobranças adicionais. A configuração do Orquestrador continua independente.
+
+O [relatório do refinamento](docs/qa/Direto-nativo-2026-12-12.md) complementa a [auditoria inicial](docs/qa/Auditoria-Funcional-2026-12-12.md).
 
 ## Visão geral
 

@@ -2,13 +2,19 @@
 
 **Atualizado em 12 de dezembro de 2026**, America/Sao_Paulo. **Gate v0.1-R aberto.**
 
-## Auditoria de 12 de dezembro
+## Direto com os três provedores reais em 12 de dezembro
+
+O [relatório do candidato Windows x64](../qa/Direto-nativo-2026-12-12.md) identifica os pacotes e as evidências. O NSIS atual começa com SHA-256 `71b9c7506f`. A [ADR-0028](../adr/0028-permissoes-nativas-e-zero-cota.md) e o [diagrama](../architecture/permissoes-direto-zero-cota.html) descrevem as concessões por turno e a reserva opcional. O Direto inicia sem reserva. As proteções contra cobranças adicionais permanecem obrigatórias.
+
+Os três harnesses leram o plano de uma pasta sem Git, criaram a Spec e executaram `node --test` com saída 0. Codex e Claude retomaram com acesso revogado. O Antigravity retomou com acesso à pasta após a correção de `call_mcp_tool`. O pacote final reabriu as três conversas sem enviar mensagens. As seis tentativas autorizadas foram registradas em SQLite, inclusive a falha inicial. **Saldo autorizado esgotado.** Qualquer novo ensaio com consumo exige nova autorização. O ciclo de instalação e remoção do NSIS continua pendente em Windows descartável.
+
+## Histórico da auditoria inicial de 12 de dezembro
 
 O candidato Windows x64 em `v0.1-r/stabilize` corresponde ao código de `3e2c2b5`, sobre `89ff282`. O [relatório consolidado](../qa/Auditoria-Funcional-2026-12-12.md) inclui os hashes, o resultado dos testes e os limites da validação. A [ADR-0028](../adr/0028-permissoes-nativas-e-zero-cota.md) e o [diagrama de permissões](../architecture/permissoes-direto-zero-cota.html) descrevem o comportamento atual.
 
 O WebView empacotado passou 50 verificações amplas e quatro de migração. Com o App Server simulado, um projeto sem Git passou por leitura, discussão, criação de Spec, edição de código existente, teste aprovado, revogação, retomada e interrupção. O Antigravity 1.5.29 real carregou a ponte e negociou o perfil ACP sem prompt. Foram enviados **zero turnos reais**. Não há saldo de autorização anterior reutilizável.
 
-A resposta e a gravação ponta a ponta com cada provedor real seguem pendentes de autorização específica, com o mesmo identificador e limites persistentes de QA em todas as tentativas. A instalação e a remoção do NSIS dependem de um Windows descartável. As seções abaixo registram os candidatos anteriores.
+O refinamento posterior documentado acima cobriu a gravação com os provedores reais. As seções abaixo registram os candidatos anteriores.
 
 ## Histórico de 11 de dezembro — permissões do Direto e assistente local
 

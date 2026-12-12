@@ -1,14 +1,14 @@
 # Gate v0.1-R — Relatório para o PO
 
-- **Branch:** `v0.1-r/workspace` (sem merge em `main`, sem tag, nada publicado)
-- **Data:** 2026-12-08 (atualizado após a auditoria independente)
+- **Branch de estabilização** `v0.1-r/stabilize`
+- **Atualização** 12 de dezembro de 2026
 - **Plano:** [Fase-R-Execucao](../plans/Fase-R-Execucao.md)
 
 > **Status: Gate v0.1-R ABERTO — não aprovado.** A [auditoria independente de 2026-12-08](independent-audit-2026-12-08.md) reproduziu quatro falhas P1 de integridade e inicialização que este relatório tinha classificado como menores ou não tinha detectado. As seções abaixo da linha "Relatório original" registram o que o Opus entregou e verificou; quando a auditoria as contradiz, vale a auditoria. A continuidade está em [NEXT_SESSION_HANDOFF.md](../handoff/NEXT_SESSION_HANDOFF.md).
 
 A branch local de estabilização retornou ao Gate com correções, hashes do NSIS e do executável extraído, fluxos empacotados verificados e critérios restantes. [Relatório de estabilização](gate-v0.1-r-estabilizacao-2026-12-08.md)
 
-O candidato de [12 de dezembro de 2026](Auditoria-Funcional-2026-12-12.md) passou 50 verificações WebDriver sobre a carga extraída, quatro de migração e o cenário do Direto com provedor simulado. A validação da escrita com os provedores reais e a homologação do NSIS em Windows descartável continuam pendentes. O [lote funcional de 10 de dezembro](gate-v0.1-r-lote-funcional-2026-12-10.md) preserva as medições anteriores de inicialização e memória.
+O [refinamento do Direto de 12 de dezembro](Direto-nativo-2026-12-12.md) confirmou leitura, escrita e testes com os três provedores reais. O Antigravity concluiu a tarefa em uma retomada após correção do ACP. O pacote final reabriu os três históricos e passou pelas 50 verificações gerais e quatro de migração. Segue pendente a [homologação do NSIS em Windows descartável](homologacao-nsis-windows.md). A [auditoria inicial](Auditoria-Funcional-2026-12-12.md) e o [lote de 10 de dezembro](gate-v0.1-r-lote-funcional-2026-12-10.md) registram os resultados anteriores.
 
 ## Auditoria independente — classificação dos achados
 

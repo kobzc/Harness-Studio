@@ -1,5 +1,7 @@
 # Auditoria funcional do Harness Studio · 12 de dezembro de 2026
 
+> Este relatório registra o primeiro candidato do dia. O [refinamento posterior](Direto-nativo-2026-12-12.md) inclui o ensaio com os três provedores reais e identifica o instalador mais recente.
+
 **Candidato de validação para Windows x64. O gate v0.1-R continua aberto.** Na branch `v0.1-r/stabilize`, a implementação parte de `89ff282` e corresponde ao commit [3e2c2b5](https://github.com/kobzc/Harness-Studio/commit/3e2c2b547427bd837975add53713072c8df18159). Os commits seguintes de QA e documentação não alteram os binários.
 
 No aplicativo empacotado, a conversa percorreu um plano local, uma Spec, uma edição de código e um teste, com continuidade após a revogação das permissões da pasta. O App Server do Codex foi simulado. O desktop, o core, o sistema de arquivos, os diálogos de aprovação e o processo de teste foram reais. **Nenhum prompt foi enviado aos provedores nesta auditoria.**
