@@ -299,7 +299,15 @@ async function prepareCodexThread(peer: CodexPeer, request: ThreadRequest, ephem
     'features.apps': false,
     'features.plugins': false,
     'features.memory_tool': false,
-    mcp_servers: request.bridgeUrl ? { harness_bridge: { url: request.bridgeUrl } } : {},
+    ...(request.bridgeUrl
+      ? {
+          'mcp_servers.harness_bridge': {
+            url: request.bridgeUrl,
+            required: true,
+            default_tools_approval_mode: 'approve',
+          },
+        }
+      : {}),
     'sandbox_workspace_write.network_access': false,
     'sandbox_workspace_write.writable_roots': request.access === 'isolated_write' ? [worktree] : [],
     'sandbox_workspace_write.exclude_tmpdir_env_var': true,
@@ -362,6 +370,40 @@ async function prepareCodexThread(peer: CodexPeer, request: ThreadRequest, ephem
   }
 
   return thread;
+}
+
+async function scopedCodexPeer(peer: CodexPeer, request: TurnRequest): Promise<CodexPeer> {
+  if (!request.directChat && !request.projectContext) return peer;
+  const config = z
+    .object({
+      config: z.object({
+        mcp_servers: z.record(z.string().regex(/^[a-zA-Z0-9_-]+$/), z.unknown()).nullish(),
+      }),
+    })
+    .parse(await peer.request('config/read', { cwd: request.worktree, includeLayers: false }));
+  const disabled = Object.fromEntries(
+    Object.keys(config.config.mcp_servers ?? {})
+      .filter((name) => name !== 'harness_bridge' || !request.bridgeUrl)
+      .map((name) => [`mcp_servers.${name}.enabled`, false]),
+  );
+  return {
+    notify: peer.notify,
+    onNotification: peer.onNotification,
+    onServerRequest: peer.onServerRequest,
+    close: peer.close,
+    stop: peer.stop,
+    request<R>(method: string, params?: unknown) {
+      if (
+        (method === 'thread/start' || method === 'thread/resume') &&
+        params &&
+        typeof params === 'object'
+      ) {
+        const frame = params as { config?: object };
+        return peer.request<R>(method, { ...frame, config: { ...frame.config, ...disabled } });
+      }
+      return peer.request<R>(method, params);
+    },
+  };
 }
 
 export async function runCodex(peer: CodexPeer, request: TurnRequest): Promise<TurnResult> {
@@ -670,7 +712,7 @@ export async function openCodex(cwd: string) {
         if (cliVersion !== APPROVED_READ_ONLY.codex.version)
           throw new Error('Codex runtime schema has not been validated');
         return Promise.race([
-          runCodex(peer, request),
+          scopedCodexPeer(peer, request).then((scoped) => runCodex(scoped, request)),
           child.result.then(() => {
             throw new Error(activity.timedOut() ? 'Codex idle timeout' : 'Codex process exited');
           }),

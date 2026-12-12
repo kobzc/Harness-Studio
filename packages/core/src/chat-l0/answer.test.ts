@@ -177,6 +177,32 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
     return { dataDir, repoDir, repos, project };
   }
 
+  it('finds untracked plans from natural questions and follows up with local file content', async () => {
+    const { repoDir, repos, project } = setupWorkspace();
+    writeFileSync(join(repoDir, 'PLANO_PORTFOLIO.md'), '# Portfolio atual\n', 'utf8');
+    repos.tasks.create({ projectId: project.id, title: 'Validar a navegação', baseSha: 'UNBORN' });
+    const input = {
+      projectId: project.id,
+      repos,
+      locale: 'pt-BR' as const,
+      allowFileContext: true,
+    };
+    const docs = await answerChatLayer0({
+      ...input,
+      text: 'Pode me mostrar os planos e Specs que temos aqui?',
+    });
+    expect(docs.sources).toEqual(['project.local']);
+    expect(JSON.stringify(docs.blocks)).toContain('PLANO_PORTFOLIO.md');
+    const followup = await answerChatLayer0({
+      ...input,
+      previous: 'Você encontrou PLANO_PORTFOLIO.md?',
+      text: 'E o conteúdo?',
+    });
+    expect(followup.blocks[0]?.data).toEqual({ text: '# Portfolio atual\n' });
+    const tasks = await answerChatLayer0({ ...input, text: 'Quais tarefas ainda faltam?' });
+    expect(JSON.stringify(tasks.blocks)).toContain('Validar a navegação');
+  });
+
   it('answers quota intent respecting the strict 3-state invariant (never 0% for unavailable or not_applicable)', async () => {
     const { repos, project } = setupWorkspace();
 

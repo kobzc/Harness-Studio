@@ -36,15 +36,16 @@ export async function confinedPaths(worktree: string, paths: readonly string[], 
       .catch(async (error: NodeJS.ErrnoException) => {
         if (write && error.code === 'ENOENT') {
           let parent = dirname(absolute);
-          while (parent !== root) {
+          while (true) {
             const canonical = await realpath(parent).catch((failure: NodeJS.ErrnoException) => {
               if (failure.code === 'ENOENT') return null;
               throw failure;
             });
             if (canonical) return resolve(canonical) === parent ? absolute : null;
+            if (parent === root) break;
             parent = dirname(parent);
           }
-          return absolute;
+          return null;
         }
         throw error;
       })
@@ -101,7 +102,7 @@ export class ToolApprovals {
     check(): boolean;
     notify(card: ToolApproval, state: 'pending' | 'approved' | 'declined'): void;
   }): Promise<boolean> {
-    const write = operation === 'isolated_patch';
+    const write = operation !== 'read_file';
     const safe = await confinedPaths(worktree, paths, write).catch(() => null);
     if (!safe || signal.aborted || !check() || this.list(projectId, runId).length) return false;
     const id = randomUUID();

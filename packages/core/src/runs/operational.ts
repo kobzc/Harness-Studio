@@ -1432,7 +1432,7 @@ export class OperationalService {
             this.notify(recorded);
           }
         },
-        ...(bridge ? { bridgeUrl: bridge.url } : {}),
+        ...(bridge ? { bridgeUrl: bridge.url, waitForBridge: bridge.waitForTools } : {}),
         approveTool,
       });
       failure = 'provider_reported_failure';

@@ -314,3 +314,59 @@ it('denies protected paths and stale text edits without overwriting the file', a
   ).rejects.toThrow();
   expect(await readFile(join(dir, 'current.txt'), 'utf8')).toBe('updated');
 });
+
+it('publishes the approval for a new project file, records the delivery and revokes access in place', async () => {
+  const folder = join(dir, 'test project');
+  await mkdir(folder);
+  const project = repos.projects.add({ rootPath: folder });
+  repos.settings.set(ACTIVE_PROJECT_SETTING_KEY, project.id);
+  const request = { ...requestFor('codex'), projectId: project.id, permission: 'ask' as const };
+  runTurn.mockImplementationOnce(async ({ bridgeUrl }) => {
+    if (!bridgeUrl) throw new Error('Missing bridge');
+    const call = async (method: string, params?: object) =>
+      (
+        await fetch(bridgeUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        })
+      ).json();
+    await call('initialize');
+    const created = await call('tools/call', {
+      name: 'save_project_text',
+      arguments: {
+        path: 'SPEC.md',
+        content: '# Spec',
+        sha256: null,
+      },
+    });
+    expect(created.result.isError).toBeUndefined();
+  });
+  const turn = await service.send(request);
+  if (turn.kind !== 'started') throw new Error(turn.kind);
+  const approval = await vi.waitFor(() => {
+    const card = ops.approvals.list(project.id, turn.turnId)[0];
+    if (!card) throw new Error('Missing direct write approval');
+    return card;
+  });
+  expect(approval).toMatchObject({ operation: 'project_patch', paths: ['SPEC.md'] });
+  await ops.approvals.resolve(project.id, turn.turnId, approval.id, true);
+  await vi.waitFor(() => expect(service.history(project.id).turns[0]?.status).toBe('done'));
+  expect(await readFile(join(folder, 'SPEC.md'), 'utf8')).toBe('# Spec');
+  expect(service.history(project.id).turns[0]?.tools).toContainEqual(
+    expect.objectContaining({ name: 'SPEC.md', state: 'file' }),
+  );
+  service.setPermission(project.id, turn.conversationId, 'off');
+  runTurn.mockImplementationOnce(async ({ bridgeUrl, resumeSession }) => {
+    expect(bridgeUrl).toBeUndefined();
+    expect(resumeSession).toBe('native-session');
+  });
+  expect(
+    await service.send({
+      ...requestFor('codex'),
+      projectId: project.id,
+      conversationId: turn.conversationId,
+    }),
+  ).toMatchObject({ kind: 'started' });
+  await vi.waitFor(() => expect(service.history(project.id).turns[1]?.status).toBe('done'));
+});

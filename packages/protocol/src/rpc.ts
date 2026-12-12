@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type { Capability, CapabilityKey } from './capability.js';
 import type {
   DirectConversation,
+  DirectPermissionKeySchema,
   DirectProvider,
   DirectScopeSchema,
   DirectSendResult,
@@ -473,6 +474,10 @@ export interface RpcMethods {
     result: { conversations: DirectConversation[]; turns: DirectTurn[] };
   };
   'direct.send': { params: z.input<typeof DirectSendSchema>; result: DirectSendResult };
+  'direct.permissions': {
+    params: z.input<typeof DirectPermissionKeySchema>;
+    result: Record<string, never>;
+  };
   'direct.stop': { params: z.input<typeof DirectTurnKeySchema>; result: Record<string, never> };
   'dispatch.setup': { params: { projectId: string }; result: DispatchSetup };
   'dispatch.setup.apply': {
@@ -574,7 +579,7 @@ export interface RpcMethods {
   };
   'chat.ask': {
     /** `locale` selects the answer language; absent means `en`. */
-    params: { projectId: string; text: string; locale?: AppLocale };
+    params: { projectId: string; text: string; previous?: string; locale?: AppLocale };
     result: ChatAnswer;
   };
   'perf.mark': {

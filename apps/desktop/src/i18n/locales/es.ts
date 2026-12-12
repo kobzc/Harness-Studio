@@ -657,6 +657,10 @@ export const es: Record<MessageKey, string> = {
     'Sin archivos significa sin adjuntos. El agente puede leer la carpeta abierta.',
   'direct.files.read': 'Leer carpeta',
   'direct.files.write': 'Editar carpeta',
+  'direct.files.ask': 'Aprobar cada edición',
+  'direct.files.off': 'Revocar acceso',
+  'direct.projectPatch': 'Edición en la carpeta del proyecto',
+  'direct.changedFile': 'Archivo actualizado',
   'direct.reason.provider_unavailable':
     'La CLI no está disponible. Verifica su instalación y conexión.',
   'direct.reason.profile_unavailable':

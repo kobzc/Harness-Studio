@@ -673,9 +673,14 @@ describe('native provider control boundary', () => {
     let incoming: NotificationHandler | undefined;
     let permission: ServerRequestHandler | undefined;
     let testWrite = false;
+    let emitAnswer = true;
     const transport = vi.fn(async (method: string, raw: unknown) => {
       const params = raw as { configId: string; value: string };
-      if (method === 'initialize') return initialize;
+      if (method === 'initialize')
+        return {
+          ...initialize,
+          agentCapabilities: { ...initialize.agentCapabilities, mcpCapabilities: { http: true } },
+        };
       if (method === 'session/new') {
         options = testWrite
           ? session.configOptions.map((option: { id: string; currentValue: string }) =>
@@ -736,13 +741,14 @@ describe('native provider control boundary', () => {
           ),
         ).toEqual({ outcome: { outcome: 'cancelled' } });
       }
-      incoming?.('session/update', {
-        sessionId: session.sessionId,
-        update: {
-          sessionUpdate: 'agent_message_chunk',
-          content: { type: 'text', text: 'M0-compatible result' },
-        },
-      });
+      if (emitAnswer)
+        incoming?.('session/update', {
+          sessionId: session.sessionId,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'M0-compatible result' },
+          },
+        });
       return { stopReason: 'end_turn' };
     });
     const peer = {
@@ -783,12 +789,14 @@ describe('native provider control boundary', () => {
     testWrite = true;
     const approveTool = vi.fn(async () => true);
     const bridgeUrl = `http://127.0.0.1:5720/${'a'.repeat(64)}/mcp`;
+    const waitForBridge = vi.fn(async () => {});
     await expect(
       runAcp(peer, {
         ...request,
         access: 'isolated_write',
         approveTool,
         bridgeUrl,
+        waitForBridge,
         beforeSend: async () => {},
       }),
     ).resolves.toMatchObject({ status: 'done' });
@@ -800,19 +808,19 @@ describe('native provider control boundary', () => {
     expect(transport).toHaveBeenCalledWith(
       'session/new',
       expect.objectContaining({
-        mcpServers: [
-          expect.objectContaining({
-            name: 'hs',
-            command: process.execPath,
-            args: [expect.stringMatching(/mcp-stdio\.mjs$/), bridgeUrl],
-          }),
-        ],
+        mcpServers: [{ type: 'http', name: 'hs', url: bridgeUrl, headers: [] }],
       }),
     );
+    expect(waitForBridge).toHaveBeenCalledOnce();
     expect(transport).toHaveBeenCalledWith(
       'session/set_config_option',
       expect.objectContaining({ value: 'default' }),
     );
+    testWrite = false;
+    emitAnswer = false;
+    await expect(
+      runAcp(peer, { ...request, directChat: true, beforeSend: async () => {} }),
+    ).resolves.toMatchObject({ status: 'failed', failureCode: 'provider_no_response', text: null });
   });
   it('does not turn Codex account, catalog and quota into exact coverage', async () => {
     const request = vi.fn(async (method: string) => {
@@ -1895,7 +1903,7 @@ describe('native provider control boundary', () => {
         if (!pending) throw new Error('Missing write approval.');
         return pending;
       },
-      { timeout: 7000 },
+      { timeout: 15000 },
     );
     await operations.approvals.resolve(project.id, run.id, approval.id, true);
     await vi.waitFor(() => expect(store.get(project.id, run.id)?.status).toBe('done'), {

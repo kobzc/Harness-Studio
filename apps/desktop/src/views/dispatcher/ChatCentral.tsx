@@ -158,6 +158,9 @@ export function ChatCentral() {
         projectId: activeProjectId,
         text,
         locale,
+        ...(/^(?:e|mas|and|y|então|so|entonces|agora|now)\s/i.test(text) && turns.at(-1)?.question
+          ? { previous: turns.at(-1)?.question.slice(0, 10_000) }
+          : {}),
       });
       if (gen !== requestGenRef.current) {
         return;

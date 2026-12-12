@@ -1,6 +1,5 @@
 import {
-  type DirectFiles,
-  DirectFilesSchema,
+  type DirectPermission,
   type DirectSend,
   PROVIDER_IDS,
   type ProviderId,
@@ -12,8 +11,12 @@ import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall, coreErrorInfo } from '../../lib/core';
 import type { DispatcherMode } from '../../store/layout';
+import { useUiStore } from '../../store/ui';
+import { ApprovalCards } from '../runs/OperationalRuns';
 import { ProviderLogin } from '../runs/ProviderLogin';
+import { openRunInDock } from '../runs/queries';
 import { runButton } from '../runs/RunDetails';
+import { useDirectHistory } from './DirectActivity';
 import { ModeSwitch } from './ModeSwitch';
 
 const selectClass =
@@ -35,7 +38,8 @@ export function DirectConversation({
   const [provider, setProvider] = useState<ProviderId>('codex');
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
-  const [files, setFiles] = useState<DirectFiles>('none');
+  const [permission, setPermission] = useState<DirectPermission | undefined>();
+  const openTerminal = useUiStore((state) => state.setTerminalOpen);
   const [conversationId, setConversationId] = useState('');
   const visited = useRef(new Set<ProviderId>());
   const scope = { projectId };
@@ -44,12 +48,7 @@ export function DirectConversation({
     queryFn: () => coreCall('direct.providers', {}),
   });
   const historyKey = ['direct', 'history', projectId];
-  const history = useQuery({
-    queryKey: historyKey,
-    queryFn: () => coreCall('direct.history', scope),
-    refetchInterval: ({ state }) =>
-      state.data?.turns?.some(({ status }) => status === 'running') ? 350 : false,
-  });
+  const history = useDirectHistory(projectId);
   const discovery = useMutation({
     mutationFn: (id: ProviderId) => coreCall('providers.discover', { provider: id }),
     onSettled: () => client.invalidateQueries({ queryKey: ['direct', 'providers'] }),
@@ -70,20 +69,33 @@ export function DirectConversation({
   const chat = conversations.find(({ id }) => id === conversationId);
   const thread = turns.filter((turn) => turn.conversationId === conversationId);
   const running = thread.find(({ status }) => status === 'running');
+  const selectedPermission =
+    permission ?? chat?.permission ?? (chat?.files === 'write' ? 'write' : 'read');
   const models = [...new Set((connection?.targets ?? []).map((target) => target.model))];
   const activeModel = chat?.target.model ?? (models.includes(model) ? model : (models[0] ?? ''));
   const choices = connection?.targets.filter(({ model }) => model === activeModel) ?? [];
   const target = chat?.target ?? choices.find((target) => target.effort === effort) ?? choices[0];
   const send = useMutation({
     mutationFn: (request: DirectSend) => coreCall('direct.send', request),
-    onSuccess: async (reply) => {
+    onSuccess: async (reply, request) => {
       if (reply.kind === 'started') {
         setConversationId(reply.conversationId);
+        setPermission(undefined);
         onDraft('');
+        openRunInDock({
+          projectId,
+          id: `direct_${reply.conversationId}`,
+          provider: request.target.provider,
+        });
         await client.invalidateQueries({ queryKey: historyKey });
       }
       void client.invalidateQueries({ queryKey: ['direct', 'providers'] });
     },
+  });
+  const changePermission = useMutation({
+    mutationFn: ({ id, value }: { id: string; value: Exclude<DirectPermission, 'write'> }) =>
+      coreCall('direct.permissions', { projectId, conversationId: id, permission: value }),
+    onSettled: () => client.invalidateQueries({ queryKey: historyKey }),
   });
   const stop = useMutation({
     mutationFn: (turnId: string) => coreCall('direct.stop', { ...scope, turnId }),
@@ -97,13 +109,15 @@ export function DirectConversation({
     send.mutate({
       ...scope,
       target,
-      files: chat?.files ?? files,
+      files: selectedPermission === 'write' ? 'write' : 'none',
+      ...(permission === undefined ? {} : { permission }),
       prompt: draft,
       ...(chat ? { conversationId: chat.id } : {}),
     });
   };
   const selectConversation = (id: string) => {
     send.reset();
+    setPermission(undefined);
     const selected = conversations.find((item) => item.id === id);
     if (selected) setProvider(selected.target.provider);
     setConversationId(id);
@@ -221,15 +235,19 @@ export function DirectConversation({
             <label className="flex items-center gap-1.5" title={t('direct.files.context')}>
               {t('direct.files')}
               <select
-                value={(chat?.files ?? files) === 'write' ? 'write' : 'none'}
+                value={selectedPermission === 'read' ? 'none' : selectedPermission}
                 disabled={send.isPending}
                 className={selectClass}
                 onChange={(event) => {
-                  selectConversation('');
-                  setFiles(DirectFilesSchema.parse(event.target.value));
+                  const value =
+                    event.target.value === 'none'
+                      ? 'read'
+                      : (event.target.value as DirectPermission);
+                  setPermission(value);
+                  if (chat && value !== 'write') changePermission.mutate({ id: chat.id, value });
                 }}
               >
-                {(['none', 'write'] as const).map((access) => (
+                {(['none', 'ask', 'write', 'off'] as const).map((access) => (
                   <option key={access} value={access}>
                     {t(`direct.files.${access}`)}
                   </option>
@@ -237,7 +255,13 @@ export function DirectConversation({
               </select>
             </label>
           )}
+          {projectId && (
+            <button type="button" className={runButton} onClick={() => openTerminal(true)}>
+              {t('terminal.title')}
+            </button>
+          )}
         </div>
+        {projectId && running && <ApprovalCards projectId={projectId} runId={running.id} active />}
         {((!target && state !== 'unchecked') ||
           needsLogin ||
           providers.isError ||
@@ -276,11 +300,11 @@ export function DirectConversation({
             {t(`direct.reason.${issue}`)}
           </p>
         )}
-        {(send.error || stop.error || history.isError) && (
+        {(send.error || stop.error || changePermission.error || history.isError) && (
           <p role="alert" className="px-1 text-xs text-crit">
             {history.isError
               ? t('direct.historyError')
-              : coreErrorInfo(send.error ?? stop.error).message}
+              : coreErrorInfo(send.error ?? stop.error ?? changePermission.error).message}
           </p>
         )}
         <textarea

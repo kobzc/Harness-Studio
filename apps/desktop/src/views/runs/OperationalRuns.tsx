@@ -569,7 +569,7 @@ function AssistedRewind({ run }: { run: OperationalAttempt }) {
   );
 }
 
-function ApprovalCards({
+export function ApprovalCards({
   projectId,
   runId,
   active,
@@ -598,7 +598,13 @@ function ApprovalCards({
       {approvals.data.map((card) => (
         <div key={card.id} className="space-y-2 rounded border border-line bg-ground p-2">
           <p className="font-medium">
-            {t(card.operation === 'read_file' ? 'bridge.readFile' : 'bridge.patch')}
+            {t(
+              card.operation === 'read_file'
+                ? 'bridge.readFile'
+                : card.operation === 'project_patch'
+                  ? 'direct.projectPatch'
+                  : 'bridge.patch',
+            )}
           </p>
           <p className="whitespace-pre-line font-code">{card.paths.join('\n')}</p>
           {card.detail && (

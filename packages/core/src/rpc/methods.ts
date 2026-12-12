@@ -7,6 +7,7 @@ import {
   CatalogPreferenceSchema,
   ContinuationSchema,
   DelegationKeySchema,
+  DirectPermissionKeySchema,
   DirectScopeSchema,
   DirectSendSchema,
   DirectTurnKeySchema,
@@ -342,6 +343,7 @@ const RoutingApplyParamsSchema = z.object({
 const ChatAskParamsSchema = z.object({
   projectId: z.string().min(1),
   text: z.string().trim().min(1),
+  previous: z.string().max(10_000).optional(),
   locale: AppLocaleSchema.optional(),
 });
 
@@ -1910,6 +1912,17 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
         return {};
       },
     });
+    registry.register('direct.permissions', {
+      paramsSchema: DirectPermissionKeySchema,
+      handler: (raw, ctx) => {
+        desktopChat(ctx);
+        const { projectId, conversationId, permission } = raw as z.output<
+          typeof DirectPermissionKeySchema
+        >;
+        direct.setPermission(projectId, conversationId, permission);
+        return {};
+      },
+    });
   }
   const operations = deps.operations;
   if (operations) {
@@ -2868,12 +2881,17 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
   registry.register('chat.ask', {
     paramsSchema: ChatAskParamsSchema,
     handler: async (rawParams, context) => {
-      const { projectId, text, locale } = rawParams as z.infer<typeof ChatAskParamsSchema>;
+      const { projectId, text, locale, previous } = rawParams as z.infer<
+        typeof ChatAskParamsSchema
+      >;
       const project = requireProject(projectId);
       try {
         return await answerChatLayer0({
           projectId: project.id,
           text,
+          previous,
+          direct: deps.direct,
+          operations: deps.operations,
           repos: deps.repos,
           locale,
           allowFileContext:

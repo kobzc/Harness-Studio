@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 
 const supported = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -15,16 +16,24 @@ export interface BridgeTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  readOnly?: boolean;
   call(args: unknown): unknown | Promise<unknown>;
 }
 
 /** A capability that exists only for one admitted run. No static port or desktop credentials. */
-export async function openMcpBridge(tools: BridgeTool[], signal: AbortSignal) {
+export async function openMcpBridge(
+  tools: BridgeTool[],
+  signal: AbortSignal,
+  activity?: (name: string, state: 'started' | 'finished', result?: unknown) => void,
+) {
   signal.throwIfAborted();
   const path = `/${randomBytes(32).toString('hex')}/mcp`;
   let initialized = false;
+  let toolsListed = false;
   const server = createServer(
-    { requestTimeout: 5000, headersTimeout: 4000, maxHeaderSize: 8192 },
+    // Tool calls can legitimately wait for the native approval card. The per-turn abort
+    // signal and ToolApprovals' 60-second expiry bound the request lifetime.
+    { requestTimeout: 0, headersTimeout: 4000, maxHeaderSize: 8192 },
     async (req, res) => {
       const host = `127.0.0.1:${(server.address() as AddressInfo | null)?.port}`;
       if (req.url !== path || req.headers.host !== host || req.headers.origin) {
@@ -78,12 +87,16 @@ export async function openMcpBridge(tools: BridgeTool[], signal: AbortSignal) {
         } else if (frame.method === 'ping') {
           respond({ result: {} });
         } else if (initialized && frame.method === 'tools/list') {
+          toolsListed = true;
           respond({
             result: {
-              tools: tools.map(({ name, description, inputSchema }) => ({
+              tools: tools.map(({ name, description, inputSchema, readOnly }) => ({
                 name,
                 description,
                 inputSchema,
+                ...(readOnly === undefined
+                  ? {}
+                  : { annotations: { readOnlyHint: readOnly, openWorldHint: false } }),
               })),
             },
           });
@@ -93,10 +106,13 @@ export async function openMcpBridge(tools: BridgeTool[], signal: AbortSignal) {
             respond({ error: { code: -32602, message: 'Unknown bridge tool' } });
             return;
           }
+          activity?.(tool.name, 'started');
           try {
             const value = await tool.call(frame.params?.arguments ?? {});
+            activity?.(tool.name, 'finished', value);
             respond({ result: { content: [{ type: 'text', text: JSON.stringify(value) }] } });
           } catch {
+            activity?.(tool.name, 'finished');
             respond({
               result: {
                 isError: true,
@@ -130,5 +146,10 @@ export async function openMcpBridge(tools: BridgeTool[], signal: AbortSignal) {
   };
   signal.addEventListener('abort', close, { once: true });
   if (signal.aborted) close();
-  return { url, close };
+  const waitForTools = async () => {
+    const deadline = Date.now() + 8000;
+    while (!toolsListed && Date.now() < deadline) await delay(50, undefined, { signal });
+    if (!toolsListed) throw new Error('Antigravity ACP did not load the project tools.');
+  };
+  return { url, close, waitForTools };
 }

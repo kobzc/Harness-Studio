@@ -4,15 +4,22 @@ import type { ProviderConnection } from './operational.js';
 
 export const DirectFilesSchema = z.enum(['none', 'read', 'write']);
 export type DirectFiles = z.infer<typeof DirectFilesSchema>;
+export const DirectPermissionSchema = z.enum(['off', 'read', 'ask', 'write']);
+export type DirectPermission = z.infer<typeof DirectPermissionSchema>;
 
 export const DirectScopeSchema = z.strictObject({ projectId: z.string().min(1).nullable() });
 export const DirectSendSchema = DirectScopeSchema.extend({
   conversationId: z.uuid().optional(),
   target: DispatchTargetSchema,
   files: DirectFilesSchema,
+  permission: DirectPermissionSchema.optional(),
   prompt: z.string().trim().min(1).max(10_000),
 });
 export const DirectTurnKeySchema = DirectScopeSchema.extend({ turnId: z.uuid() });
+export const DirectPermissionKeySchema = DirectScopeSchema.extend({
+  conversationId: z.uuid(),
+  permission: DirectPermissionSchema.exclude(['write']),
+});
 export type DirectSend = z.output<typeof DirectSendSchema>;
 
 export interface DirectProvider {
@@ -24,6 +31,7 @@ export interface DirectConversation {
   id: string;
   target: DirectSend['target'];
   files: DirectFiles;
+  permission?: DirectPermission;
   title: string;
 }
 
@@ -35,6 +43,7 @@ export interface DirectTurn {
   status: 'running' | 'done' | 'failed' | 'interrupted' | 'waiting_quota';
   error: DirectBlock | null;
   activity: string | null;
+  tools?: { id: number; name: string; state: 'started' | 'finished' | 'file'; at: string }[];
 }
 
 export type DirectBlock =

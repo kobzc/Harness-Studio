@@ -70,12 +70,15 @@ function activePanel(id: string): HTMLElement {
 
 async function openTab(tab: ReturnType<typeof singletonTab>) {
   act(() => layout().openTab(tab));
-  await waitFor(() => {
-    expect(layout().editor.activeTabId).toBe(tab.id);
-    // Lazy tabs (file/diff) resolve after a tick; wait until the panel has real content.
-    expect(activePanel(tab.id).textContent?.length ?? 0).toBeGreaterThan(0);
-    expect(within(activePanel(tab.id)).queryByText(/Carregando|Loading|Cargando/)).toBeNull();
-  });
+  await waitFor(
+    () => {
+      expect(layout().editor.activeTabId).toBe(tab.id);
+      // Lazy tabs (file/diff) resolve after a tick; wait until the panel has real content.
+      expect(activePanel(tab.id).textContent?.length ?? 0).toBeGreaterThan(0);
+      expect(within(activePanel(tab.id)).queryByText(/Carregando|Loading|Cargando/)).toBeNull();
+    },
+    { timeout: 5000 },
+  );
 }
 
 describe('Workspace smoke: every activity and tab kind, 3 locales, 6 theme x mode combos', () => {

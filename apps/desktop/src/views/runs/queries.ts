@@ -15,7 +15,9 @@ export function useFixtureRuns(projectId: string, taskId?: string, limit = 10, e
   });
 }
 
-export function openRunInDock(run: Pick<FixtureRunSummary, 'id' | 'provider' | 'projectId'>) {
+export function openRunInDock(
+  run: Pick<FixtureRunSummary, 'id' | 'provider'> & { projectId: string | null },
+) {
   if (useUiStore.getState().activeProjectId !== run.projectId) return;
   const layout = useLayoutStore.getState();
   layout.addSessionPane({ id: run.id, provider: run.provider });

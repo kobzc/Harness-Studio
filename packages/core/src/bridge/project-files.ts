@@ -119,6 +119,7 @@ export function projectFileTools(
   signal: AbortSignal,
   active: () => Promise<void>,
   isolated?: IsolatedFiles,
+  approveWrite?: IsolatedFiles['approve'],
 ): BridgeTool[] {
   const check = async () => {
     signal.throwIfAborted();
@@ -165,6 +166,7 @@ export function projectFileTools(
   const tools: BridgeTool[] = [
     {
       name: 'list_project_files',
+      readOnly: true,
       description:
         'List the live project directory, including untracked files. Use an empty path for the root, source isolated to list the run worktree, or offset for the next page.',
       inputSchema: object(
@@ -203,6 +205,7 @@ export function projectFileTools(
     },
     {
       name: 'read_project_text',
+      readOnly: true,
       description:
         'Read UTF-8 text with a revision hash. Uses the live folder unless the run has isolated changes at this path. Use source local for the current user file, or offset for the next page.',
       inputSchema: object(
@@ -237,6 +240,7 @@ export function projectFileTools(
     },
     {
       name: 'read_project_bytes',
+      readOnly: true,
       description:
         'Read a page of bytes from a large or binary project file as base64. Use the next byte offset to continue.',
       inputSchema: object(
@@ -275,6 +279,7 @@ export function projectFileTools(
   if (write)
     tools.push({
       name: 'save_project_text',
+      readOnly: false,
       description:
         'Save UTF-8 text. Supply the current hash from read_project_text for an edit or null to create a new file. For a partial edit, supply start and end offsets from the file (UTF-16). In isolated runs this writes only to the worktree after approval.',
       inputSchema: object(
@@ -331,9 +336,10 @@ export function projectFileTools(
           if (bytes.length > maxFileBytes || bytes.includes(0))
             throw new Error('Invalid project text');
           await inside(destination, args.path);
+          const approve = isolated?.approve ?? approveWrite;
           if (
-            isolated &&
-            !(await isolated.approve(
+            approve &&
+            !(await approve(
               args.path,
               `Texto proposto${start === undefined ? '' : ` (${start}–${end})`}:\n${args.content.slice(0, 6000)}`,
             ))

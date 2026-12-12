@@ -7,7 +7,6 @@ import type {
   SpecItemStatus,
   StorageAudit,
 } from '@hs/protocol';
-import { projectFileTools } from '../bridge/project-files.js';
 import type { Repositories } from '../db/repos/index.js';
 import type { ScriptRunRecord } from '../db/repos/scripts.js';
 import type { VerificationRunRecord } from '../db/repos/verification.js';
@@ -15,9 +14,12 @@ import { getHeadSha } from '../git/git.js';
 import { getGitStatus } from '../git/status.js';
 import { treeStateHash } from '../git/tree-hash.js';
 import { buildCache } from '../insights/metrics.js';
+import type { DirectChatService } from '../runs/direct-chat.js';
+import type { OperationalService } from '../runs/operational.js';
 import { getProjectSpecStatus } from '../spec/status.js';
 import { classifyChatIntent, DEFAULT_QUICK_CHIPS } from './intents.js';
 import { type ChatTranslator, createChatTranslator, resolveChatLocale } from './messages.js';
+import { answerWorkspace } from './workspace.js';
 
 export type ChatBlockTone = 'info' | 'warning' | 'success' | 'error';
 
@@ -68,6 +70,9 @@ export interface AnswerChatLayer0Input {
   /** Answer language (ADR-0022). Intent recognition is language-agnostic; absent means `en`. */
   locale?: AppLocale;
   allowFileContext?: boolean;
+  previous?: string;
+  direct?: DirectChatService;
+  operations?: OperationalService;
   auditStorage?: () => Promise<StorageAudit>;
 }
 
@@ -762,62 +767,9 @@ export async function answerChatLayer0(input: AnswerChatLayer0Input): Promise<Ch
   const locale = resolveChatLocale(input.locale);
   const m = createChatTranslator(locale);
 
-  if (intent === 'unknown' && input.allowFileContext) {
-    const text = input.text.trim();
-    const listing =
-      /^(?:listar arquivos|quais arquivos existem (?:no|nesse|neste) projeto|list (?:project )?files|listar (?:los )?archivos)[?.!]?$/iu.test(
-        text,
-      );
-    const read = /^(?:ler|leia|read|leer) +(.+?)(?:\s+(?:offset|posição)\s+(\d+))?$/iu.exec(text);
-    if (listing || read?.[1]) {
-      const tools = projectFileTools(
-        project.rootPath,
-        false,
-        new AbortController().signal,
-        async () => {},
-      );
-      const title = {
-        'pt-BR': 'Arquivos do projeto',
-        en: 'Project files',
-        es: 'Archivos del proyecto',
-      }[locale];
-      const failed = {
-        'pt-BR': 'Arquivo indisponível na pasta aberta.',
-        en: 'File unavailable in the open folder.',
-        es: 'Archivo no disponible en la carpeta abierta.',
-      }[locale];
-      const blocks: ChatAnswerBlock[] = [];
-      try {
-        if (listing) {
-          const tool = tools.find(({ name }) => name === 'list_project_files');
-          const result = (await tool?.call({ path: '' })) as {
-            entries: { name: string; directory: boolean }[];
-          };
-          blocks.push(
-            listBlock(
-              result.entries.map(({ name, directory }) => ({
-                label: directory ? `${name}/` : name,
-              })),
-            ),
-          );
-        } else if (read?.[1]) {
-          const path = read[1].replace(/^["\x60]|["\x60]$/g, '');
-          const tool = tools.find(({ name }) => name === 'read_project_text');
-          const result = (await tool?.call({ path, offset: Number(read[2] ?? 0) })) as {
-            content: string;
-            nextOffset: number | null;
-          };
-          blocks.push(textBlock(result.content));
-          if (result.nextOffset !== null) {
-            const next = `${{ 'pt-BR': 'Ler', en: 'Read', es: 'Leer' }[locale]} "${path}" offset ${result.nextOffset}`;
-            blocks.push(listBlock([{ label: next, prompt: next }]));
-          }
-        }
-      } catch {
-        blocks.push(textBlock(failed, 'warning'));
-      }
-      return { intent: 'project_files', title, asOf, sources: ['project.local'], blocks };
-    }
+  if (input.allowFileContext) {
+    const local = await answerWorkspace({ ...input, project, locale, asOf });
+    if (local) return local;
   }
 
   switch (intent) {

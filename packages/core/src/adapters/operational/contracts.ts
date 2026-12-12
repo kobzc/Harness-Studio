@@ -40,6 +40,7 @@ export interface TurnRequest {
   directChat?: boolean;
   projectContext?: boolean;
   bridgeUrl?: string;
+  waitForBridge?: () => Promise<void>;
   approveTool?: (
     operation: ToolApproval['operation'],
     paths: string[],

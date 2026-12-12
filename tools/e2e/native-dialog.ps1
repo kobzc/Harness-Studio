@@ -5,7 +5,7 @@ param(
   [Parameter(Mandatory)]
   [string]$AppPath,
   [Parameter(Mandatory)]
-  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage', 'confirm-codex-pilot', 'confirm-claude-pilot', 'confirm-antigravity-pilot', 'confirm-claude-attestation', 'confirm-antigravity-attestation', 'confirm-git-baseline')]
+  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage', 'confirm-codex-pilot', 'confirm-claude-pilot', 'confirm-antigravity-pilot', 'confirm-claude-attestation', 'confirm-antigravity-attestation', 'confirm-git-baseline', 'confirm-direct-claude', 'confirm-direct-antigravity', 'confirm-direct-test-edit')]
   [string]$Action,
   [string]$FixtureRoot,
   [string]$ExpectedPath
@@ -82,6 +82,15 @@ if ($Action.StartsWith('confirm-')) {
   $fixtureText = $dialog.FindAll($scope::Descendants,
     $condition::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))
   $dialogText = @($fixtureText | ForEach-Object { $_.Current.Name }) -join "`n"
+  if ($Action -eq 'confirm-direct-claude' -and $dialogText -notmatch 'uso extra est.*desativado.*Claude Code') {
+    throw 'Unexpected Claude billing attestation'
+  }
+  if ($Action -eq 'confirm-direct-antigravity' -and $dialogText -notmatch 'Google One mostrou exatamente 0') {
+    throw 'Unexpected Antigravity zero-credit declaration'
+  }
+  if ($Action -eq 'confirm-direct-test-edit' -and ($ExpectedPath -notmatch '^SPEC-HS-QA-(codex|claude|antigravity)\.md$' -or -not $dialogText.Contains($ExpectedPath) -or $dialogText -notmatch 'HS_CONTEXT_[a-f0-9]{8}')) {
+    throw 'Unexpected direct edit approval'
+  }
   if ($Action -eq 'confirm-verify' -and $dialogText -notmatch 'HS_QA_VERIFY_LOCAL') {
     throw 'Verify confirmation does not describe the isolated fixture'
   }

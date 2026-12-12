@@ -645,6 +645,10 @@ export const en = {
   'direct.files.context': 'No files means no attachments. The agent can read the open folder.',
   'direct.files.read': 'Read folder',
   'direct.files.write': 'Edit folder',
+  'direct.files.ask': 'Approve each edit',
+  'direct.files.off': 'Revoke access',
+  'direct.projectPatch': 'Edit in the project folder',
+  'direct.changedFile': 'Updated file',
   'direct.reason.provider_unavailable':
     'The CLI is unavailable. Check its installation and connection.',
   'direct.reason.profile_unavailable':

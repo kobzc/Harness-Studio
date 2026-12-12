@@ -1,8 +1,10 @@
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useT } from '../../i18n';
+import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
+import { useDirectHistory } from '../dispatcher/DirectActivity';
 import { ContextResources } from '../runs/ContextResources';
 import { OperationalDetails } from '../runs/OperationalRuns';
 import { openRunInDock } from '../runs/queries';
@@ -22,6 +24,25 @@ export function SessionsView() {
     refetchInterval: coreReady && projectId !== null ? 3000 : false,
     queryFn: projectId === null ? skipToken : () => coreCall('sessions.list', { projectId }),
   });
+  const direct = useDirectHistory(projectId, coreReady);
+  const chats = direct.data?.conversations ?? [];
+  const chatHistory = chats.length > 0 && (
+    <section aria-label={t('direct.history')} className="space-y-1 p-2">
+      <p className="text-xs font-medium text-muted">{t('direct.history')}</p>
+      {chats.map(({ id, target, title }) => (
+        <button
+          type="button"
+          className={`${runButton} block w-full truncate text-left`}
+          key={id}
+          onClick={() =>
+            openRunInDock({ projectId, id: `direct_${id}`, provider: target.provider })
+          }
+        >
+          {formatProviderName(target.provider)} · {title}
+        </button>
+      ))}
+    </section>
+  );
 
   if (sessions.isError) {
     return (
@@ -37,6 +58,7 @@ export function SessionsView() {
         : undefined;
     return (
       <div className="space-y-2 overflow-auto">
+        {chatHistory}
         <SessionsList
           sessions={sessions.data}
           onOpen={(runId) => {
@@ -86,7 +108,7 @@ export function SessionsView() {
       </div>
     );
   }
-  return <p className="p-4 text-xs text-muted">{t('workspace.sessions.empty')}</p>;
+  return chatHistory || <p className="p-4 text-xs text-muted">{t('workspace.sessions.empty')}</p>;
 }
 
 export default SessionsView;

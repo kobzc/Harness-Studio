@@ -651,6 +651,10 @@ export const ptBR: Record<MessageKey, string> = {
   'direct.files.context': 'Sem arquivos significa sem anexos. O agente pode ler a pasta aberta.',
   'direct.files.read': 'Ler a pasta',
   'direct.files.write': 'Editar a pasta',
+  'direct.files.ask': 'Aprovar cada edição',
+  'direct.files.off': 'Revogar acesso',
+  'direct.projectPatch': 'Edição na pasta do projeto',
+  'direct.changedFile': 'Arquivo atualizado',
   'direct.reason.provider_unavailable':
     'A CLI está indisponível. Verifique a instalação e a conexão.',
   'direct.reason.profile_unavailable':

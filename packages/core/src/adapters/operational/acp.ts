@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { z } from 'zod';
 import { sameFilesystemPath } from '../../git/git.js';
 import { JsonlPeer, type JsonlPeerLike, JsonRpcRemoteError } from '../../proc/jsonl-peer.js';
@@ -15,6 +15,7 @@ const initSchema = z.object({
   agentCapabilities: z
     .object({
       loadSession: z.boolean().optional(),
+      mcpCapabilities: z.object({ http: z.boolean().optional() }).optional(),
       sessionCapabilities: z.object({ resume: z.object({}).optional() }).optional(),
     })
     .optional(),
@@ -265,18 +266,10 @@ export async function runAcp(
     if (resume && !canResume && !init.agentCapabilities?.loadSession)
       throw new Error('ACP resume is unavailable.');
     const mode = writes ? 'default' : 'plan';
+    if (request.bridgeUrl && init.agentCapabilities?.mcpCapabilities?.http !== true)
+      throw new Error('Antigravity ACP does not advertise HTTP MCP for the project tools.');
     const mcpServers = request.bridgeUrl
-      ? [
-          {
-            name: 'hs',
-            command: process.execPath,
-            args: [
-              join(dirname(resolve(process.argv[1] ?? '')), 'mcp-stdio.mjs'),
-              request.bridgeUrl,
-            ],
-            env: [],
-          },
-        ]
+      ? [{ type: 'http', name: 'hs', url: request.bridgeUrl, headers: [] }]
       : [];
     const values = { cwd: request.worktree, mcpServers };
     const session = sessionSchema.parse(
@@ -290,6 +283,7 @@ export async function runAcp(
     sessionId = session.sessionId ?? resume;
     if (!sessionId || (resume && resume !== sessionId)) throw new Error('Unexpected ACP session.');
     await configureAcp(peer, sessionId, session, target, mode);
+    await request.waitForBridge?.();
     await request.beforeSend(readAcpProfile(session));
     request.onSession?.(sessionId);
     signal.throwIfAborted();
@@ -319,14 +313,16 @@ export async function runAcp(
     } catch {
       /* Unverified usage. */
     }
+    const endedWithoutAnswer =
+      result.stopReason === 'end_turn' && request.directChat && !resultText.trim();
     return {
       sessionRef: sessionId,
-      failureCode: result.stopReason,
+      failureCode: endedWithoutAnswer ? 'provider_no_response' : result.stopReason,
       text: resultText || null,
       status:
         result.stopReason === 'quota_exhausted' || result.stopReason === 'rate_limit_exceeded'
           ? 'waiting_quota'
-          : result.stopReason === 'end_turn'
+          : result.stopReason === 'end_turn' && !endedWithoutAnswer
             ? 'done'
             : result.stopReason === 'cancelled'
               ? 'interrupted'
@@ -335,7 +331,9 @@ export async function runAcp(
       contextUsedFraction,
       retryAt: z.object({ retryAt: z.iso.datetime({ offset: true }).optional() }).safeParse(raw)
         .data?.retryAt,
-      ...(result.stopReason === 'end_turn' ? { effectiveTarget: target } : {}),
+      ...(result.stopReason === 'end_turn' && !endedWithoutAnswer
+        ? { effectiveTarget: target }
+        : {}),
       usage: normalizer.getDeltas().filter((delta) => delta.verified),
     };
   } finally {
@@ -388,6 +386,7 @@ export async function executeAcp(
   const args = ['acp', '--stdio', '--sandbox'];
   if (request.directChat || request.projectContext)
     args.push('--include-default-customizations=false');
+  if (request.bridgeUrl) args.push('--process-per-session');
   const child = spawnSafe(resolved.command, args, {
     cwd: request.worktree,
     env: resolved.env,

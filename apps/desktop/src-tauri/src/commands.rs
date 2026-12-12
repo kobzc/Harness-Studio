@@ -369,6 +369,13 @@ async fn confirm_tool(
                 "¿Permitir este cambio en el árbol de trabajo aislado?"
             }
             (Some("isolated_patch"), _) => "Permitir esta alteração na worktree isolada?",
+            (Some("project_patch"), Some("en")) => {
+                "Apply this change directly to the project folder?"
+            }
+            (Some("project_patch"), Some("es")) => {
+                "¿Aplicar este cambio directamente en la carpeta del proyecto?"
+            }
+            (Some("project_patch"), _) => "Aplicar esta alteração diretamente na pasta do projeto?",
             _ => return Err(denied()),
         };
         let (send, receive) = oneshot::channel();

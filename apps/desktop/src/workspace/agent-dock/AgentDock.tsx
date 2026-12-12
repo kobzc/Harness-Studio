@@ -3,6 +3,7 @@ import { Fragment, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { selectVisiblePanes, useLayoutStore } from '../../store/layout';
 import { useUiStore } from '../../store/ui';
+import { DirectActivity } from '../../views/dispatcher/DirectActivity';
 import { OperationalDetails } from '../../views/runs/OperationalRuns';
 import { RunDetails } from '../../views/runs/RunDetails';
 import { DispatcherSlot } from '../DispatcherHost';
@@ -77,6 +78,8 @@ export function AgentDock() {
                     <ErrorBoundary>
                       {pane.kind === 'dispatcher' ? (
                         <DispatcherSlot location="dock" />
+                      ) : pane.id.startsWith('direct_') ? (
+                        <DirectActivity projectId={projectId} id={pane.id.slice(7)} />
                       ) : projectId ? (
                         pane.id.startsWith('op_') ? (
                           <OperationalDetails

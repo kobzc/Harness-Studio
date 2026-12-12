@@ -37,3 +37,27 @@ it('declines escaped paths and invalidates one-shot approval when scope changes'
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it('offers a write approval for a new file directly under the project root', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hs-tool-approval-new-'));
+  try {
+    const approvals = new ToolApprovals();
+    const requested = approvals.ask({
+      projectId: 'project',
+      runId: 'run',
+      worktree: root,
+      operation: 'project_patch',
+      paths: ['SPEC.md'],
+      signal: new AbortController().signal,
+      check: () => true,
+      notify: vi.fn(),
+    });
+    await vi.waitFor(() => expect(approvals.list('project', 'run')).toHaveLength(1));
+    const [card] = approvals.list('project', 'run');
+    if (!card) throw new Error('Missing approval');
+    await approvals.resolve('project', 'run', card.id, true);
+    await expect(requested).resolves.toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

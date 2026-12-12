@@ -35,6 +35,7 @@ const pilots = {
 const liveProviders = Object.keys(pilots).filter((id) => flags.includes(`--live-${id}`));
 const liveProvider = liveProviders[0];
 const livePilot = pilots[liveProvider];
+const livePlanPath = process.env.HS_QA_LIVE_PLAN;
 const continueFlag = flags.find((flag) =>
   /^--continue-pilot=hs-release-webdriver-[a-z0-9]{6}$/i.test(flag),
 );
@@ -530,14 +531,23 @@ const directView = '[data-dispatcher-mode="direct"]';
 const permissionSelect = `${directView} form select`;
 async function directProviderFor(provider) {
   await selectValue(permissionSelect, provider);
+  let refreshed = false;
   await eventually(
     'authenticated provider offers the selected profile',
     async () => {
       const profiles = await desktopRpc('direct.providers', {});
-      return (
-        profiles.find((row) => row.connection.provider === provider && row.targets.length > 0) ??
-        false
-      );
+      const selected = profiles.find((row) => row.connection.provider === provider);
+      if (selected?.targets.length) return selected;
+      if (
+        setupUpgrade &&
+        !refreshed &&
+        ['not_installed', 'unavailable'].includes(selected?.connection.state)
+      ) {
+        await button('Verificar conexão');
+        refreshed = true;
+        checks.push(`Refreshed the ${provider} connection from its unavailable state`);
+      }
+      return false;
     },
     30_000,
   );
@@ -619,6 +629,115 @@ async function runLivePilot() {
     'The packaged Direct composer streamed and persisted the approved pilot conversation',
   );
   return livePilotEvidence;
+}
+
+async function runLiveProject(webviewVersion) {
+  const turnReceipt = process.env.HS_QA_LIVE_TURN_RECEIPT;
+  if (!turnReceipt) throw Error('The authorized turn requires a unique receipt path');
+  const declaredAt = Date.parse(process.env.HS_QA_AGY_ZERO_CONFIRMED_AT ?? '');
+  const currentZero = () => declaredAt <= Date.now() && Date.now() - declaredAt < 240_000;
+  if (liveProvider === 'antigravity' && !currentZero())
+    throw Error('Antigravity requires a current zero-credit declaration before preparing a turn');
+  const scope = { projectId: project.id };
+  await eventually('isolated project is active', () =>
+    withCoreRpc(
+      async (rpc) => (await rpc('settings.get', { key: 'active_project_id' })) === project.id,
+    ),
+  );
+  const marker = `HS_CONTEXT_${randomUUID().slice(0, 8)}`;
+  const plan = await readFile(livePlanPath, 'utf8');
+  const copy = `${plan}\n\nQA: ${marker}\n`;
+  const name = 'PLANO_PORTFOLIO.md';
+  const output = `SPEC-HS-QA-${liveProvider}.md`;
+  await writeFile(join(fixture, name), copy, { flag: 'wx' });
+  const zero = await desktopRpc('chat.ask', {
+    ...scope,
+    locale: 'pt-BR',
+    text: 'Me mostra quais planos e documentos de arquitetura existem por aqui?',
+  });
+  assert.ok(zero.blocks.some(({ data }) => data.items?.some(({ label }) => label === name)));
+  checks.push('Zero-Quota found the project plan by a natural question');
+  await button('Harness Studio · abrir o Dispatcher');
+  await clickText('Direto', 'label');
+  await directProviderFor(liveProvider);
+  await selectValue(`${directView} form label:nth-of-type(4) select`, 'ask');
+  const prompt = `Read ${name} in the project folder, including its last page. Find the QA marker on the last line. Create only ${output} with that exact marker and one short acceptance criterion based on the document. Use the Harness Studio project tools, request approval for the one write, and do not change any other file. Answer with the marker and one sentence about the plan.`;
+  const field = await findElement(`${directView} textarea`);
+  await command(`/element/${field}/value`, 'POST', { text: prompt });
+  if (liveProvider === 'antigravity' && !currentZero())
+    throw Error('Antigravity zero-credit declaration expired before the send');
+  await writeFile(
+    turnReceipt,
+    `${JSON.stringify({ provider: liveProvider, requestedAt: new Date().toISOString() })}\n`,
+    { flag: 'wx' },
+  );
+  await button('Enviar');
+  if (liveProvider !== 'codex') {
+    process.stderr.write(`Awaiting authorized billing dialog for ${liveProvider}.\n`);
+    if (liveProvider === 'claude') handleNativeDialog('confirm-direct-claude', fixture);
+    else if (currentZero()) handleNativeDialog('confirm-direct-antigravity', fixture);
+    else throw Error('Antigravity still needs a current zero-credit declaration');
+  }
+  let handled = false;
+  const turn = await eventually(
+    'authorized project turn',
+    async () => {
+      const blocked = await execute(
+        `return document.querySelector(arguments[0] + ' form [role=alert]')?.textContent`,
+        directView,
+      );
+      if (blocked) return { status: 'blocked', response: '', error: blocked };
+      const state = await desktopRpc('direct.history', scope);
+      const item = state.turns.find((entry) => entry.prompt === prompt);
+      if (!item) return false;
+      if (item.status === 'running' && !handled) {
+        const approvals = await desktopRpc('approvals.list', { ...scope, runId: item.id });
+        const approval = approvals.find(
+          ({ operation, paths, detail }) =>
+            operation === 'project_patch' &&
+            paths.length === 1 &&
+            paths[0] === output &&
+            detail?.includes(marker),
+        );
+        if (approval) {
+          await clickText('Permitir uma vez', `${directView} button`);
+          handleNativeDialog('confirm-direct-test-edit', output);
+          handled = true;
+        }
+      }
+      return item.status === 'running' ? false : item;
+    },
+    180_000,
+  );
+  const result = await readFile(join(fixture, output), 'utf8').catch(() => '');
+  const evidenceData = {
+    provider: liveProvider,
+    projectId: project.id,
+    model: livePilot.model,
+    status: turn.status,
+    reason: turn.error,
+    readTool:
+      turn.tools?.some(({ state, name }) => state === 'finished' && name === 'read_project_text') ??
+      false,
+    responseMarker: turn.response.includes(marker),
+    approvedEdit: handled,
+    specContainsMarker: result.includes(marker),
+    originalUnchanged: (await readFile(join(fixture, name), 'utf8')) === copy,
+    webviewVersion,
+    evidence,
+  };
+  await writeFile(
+    join(evidence, 'native-context-report.json'),
+    `${JSON.stringify(evidenceData, null, 2)}\n`,
+  );
+  process.stdout.write(`${JSON.stringify(evidenceData)}\n`);
+  assert.equal(turn.status, 'done');
+  assert.ok(
+    evidenceData.readTool &&
+      evidenceData.responseMarker &&
+      evidenceData.specContainsMarker &&
+      evidenceData.originalUnchanged,
+  );
 }
 
 async function verifySetupUpgrade(webviewVersion) {
@@ -2166,7 +2285,9 @@ async function verifyDesktop(webviewVersion) {
 
 try {
   const webviewVersion = await attachWebview();
-  if (continuedEvidence) {
+  if (livePilot && livePlanPath) {
+    await runLiveProject(webviewVersion);
+  } else if (continuedEvidence) {
     await eventually('isolated QA project is active', () =>
       withCoreRpc(
         async (rpc) => (await rpc('settings.get', { key: 'active_project_id' })) === gitProject.id,
