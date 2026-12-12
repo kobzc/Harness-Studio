@@ -123,6 +123,7 @@ export async function openMcpBridge(
                 'Protected project path',
                 'Use paginated byte reads for large files',
                 'Project operation declined',
+                'Unsupported project task. Use a test, build, check or package script.',
                 'An edit is already pending for this path',
               ].includes(error.message)
                 ? error.message

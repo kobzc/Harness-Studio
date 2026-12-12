@@ -82,20 +82,31 @@ function connectionDetail(row: DirectProvider | undefined, locale: AppLocale) {
       'La CLI no ofrece un perfil homologado. Verifica la versión y la conexión.',
     );
   const now = Date.now();
-  const floor = row.connection.quota.some(
-    (window) =>
-      window.state === 'observed' &&
-      Date.parse(window.readAt ?? '') + 300_000 > now &&
-      window.resetsAt &&
-      Date.parse(window.resetsAt) > now &&
-      (window.remainingFraction ?? 1 - (window.usedPct ?? 0) / 100) < 0.15,
+  const remaining = Math.min(
+    ...row.connection.quota
+      .filter(
+        (window) =>
+          window.state === 'observed' &&
+          Date.parse(window.readAt ?? '') + 300_000 > now &&
+          Date.parse(window.resetsAt ?? '') > now,
+      )
+      .map((window) =>
+        Math.min((window.remainingFraction ?? 1) * 100, 100 - (window.usedPct ?? 0)),
+      ),
   );
-  if (floor)
+  if (remaining <= 0)
     return t(
       locale,
-      'A última leitura válida mostrou menos de 15% de cota. Aguarde a renovação ou escolha outro harness.',
-      'The last current reading was under the 15% quota floor. Wait for renewal or choose another harness.',
-      'La última lectura vigente fue inferior al 15%. Espera la renovación o elige otro harness.',
+      'Cota esgotada. Aguarde a renovação.',
+      'Quota exhausted. Wait for renewal.',
+      'Cuota agotada. Espera la renovación.',
+    );
+  if (remaining < row.quotaFloor)
+    return t(
+      locale,
+      `A cota está abaixo da reserva de ${row.quotaFloor}%. Ajuste a reserva no Direto ou aguarde a renovação.`,
+      `Quota is below your ${row.quotaFloor}% reserve. Adjust it in Direct or wait for renewal.`,
+      `La cuota está por debajo de la reserva del ${row.quotaFloor}%. Ajústala en Directo o espera la renovación.`,
     );
   const recent = row.connection.quota.some(
     ({ state, readAt, resetsAt }) =>

@@ -6,12 +6,14 @@ import {
   type DirectConversation,
   type DirectPermission,
   type DirectProvider,
+  DirectReserveSchema,
   type DirectSend,
   type DirectSendResult,
   type DirectTurn,
   DispatchTargetSchema,
 } from '@hs/protocol';
 import { acpClientFiles } from '../adapters/operational/acp-files.js';
+import { acpTerminals } from '../adapters/operational/acp-terminals.js';
 import type {
   PreparedProfile,
   ProviderTransport,
@@ -22,7 +24,7 @@ import { ATTESTATION_TTL_MS, REQUIRED_ATTESTATIONS } from '../billing/attestatio
 import { isCodexDefaultPriorityModel, normalizeModelId, PLAN_COVERAGE } from '../billing/plans.js';
 import { evaluateReadOnlyAdmission, type ProviderContext } from '../billing/provider-context.js';
 import { openMcpBridge } from '../bridge/mcp.js';
-import { projectCommandTool } from '../bridge/project-command.js';
+import { projectCommands } from '../bridge/project-command.js';
 import { projectFileTools } from '../bridge/project-files.js';
 import { sameFilesystemPath } from '../git/git.js';
 import { ACTIVE_PROJECT_SETTING_KEY } from '../projects/service.js';
@@ -30,7 +32,6 @@ import { redact } from '../raw/redact.js';
 import { antigravityCreditPreview, type OperationalService } from './operational.js';
 
 const billingScope = 'direct-chat';
-const quotaFloor = 15;
 const confirmationTTL = 300_000;
 const idleLimit = 10 * 60_000;
 
@@ -98,7 +99,12 @@ export class DirectChatService {
     return this.operations.store.repos;
   }
 
+  private get quotaFloor() {
+    return DirectReserveSchema.parse(this.repos.settings.get('direct_quota_floor') ?? 0);
+  }
+
   providers(): DirectProvider[] {
+    const quotaFloor = this.quotaFloor;
     return this.operations.connections().map((connection) => {
       const { provider, version } = connection;
       const identity = this.operations.directIdentity(provider);
@@ -110,14 +116,13 @@ export class DirectChatService {
         identity.cliVersion !== version ||
         PLAN_COVERAGE[identity.plan].provider !== provider
       )
-        return { connection, targets };
+        return { connection, targets, quotaFloor };
       const preferred = APPROVED_READ_ONLY[provider];
       for (const { id: model, efforts, tier } of connection.models) {
         if (
           !PLAN_COVERAGE[identity.plan].includedModels.includes(model) ||
           normalizeModelId(provider, model) !== model ||
           (provider === 'antigravity' && !/^gemini-4-(hydrogen|neon|carbon)$/.test(model)) ||
-          (provider === 'claude' && model !== preferred.model) ||
           (provider === 'codex' &&
             (isCodexDefaultPriorityModel(provider, model) ||
               (tier != null && !['standard', 'default'].includes(tier))))
@@ -137,7 +142,7 @@ export class DirectChatService {
           else targets.push(parsed.data);
         }
       }
-      return { connection, targets };
+      return { connection, targets, quotaFloor };
     });
   }
 
@@ -325,7 +330,7 @@ export class DirectChatService {
       { ...context, evidence: { ...context.evidence, attestations } },
       { id: projectId, rootPath: root, allowedProviders: [target.provider] },
       target,
-      quotaFloor,
+      this.quotaFloor,
       Date.now(),
     );
     if (!decision.allowed) {
@@ -565,6 +570,8 @@ export class DirectChatService {
       transport = await this.operations.openDirectTransport(target.provider, workspace);
       const runningTransport = transport;
       let acpFiles: ReturnType<typeof acpClientFiles> | undefined;
+      let terminals: ReturnType<typeof acpTerminals> | undefined;
+      let projectToolNames: string[] | undefined;
       const projectId = request.projectId;
       if (folder && projectId && permission !== 'off') {
         const authorized = () =>
@@ -603,10 +610,15 @@ export class DirectChatService {
         );
         if (target.provider === 'antigravity')
           acpFiles = acpClientFiles(workspace, tools, recordTool);
-        if (request.confirmCommands)
-          tools.push(
-            projectCommandTool(folder, signal, ensureAccess, (detail) => ask(null, detail)),
+        if (request.confirmCommands) {
+          const commands = projectCommands(folder, signal, ensureAccess, (detail) =>
+            ask(null, detail),
           );
+          tools.push(commands.tool);
+          if (target.provider === 'antigravity')
+            terminals = acpTerminals(workspace, signal, commands.start, recordTool);
+        }
+        projectToolNames = tools.map((tool) => tool.name);
         bridge = await openMcpBridge(tools, signal, (name, state, result) => {
           recordTool(name, state);
           if (
@@ -632,6 +644,9 @@ export class DirectChatService {
         access: 'read_only',
         directChat: true,
         acpFiles,
+        acpTerminals: terminals,
+        projectToolNames,
+        commandAccess: !!bridge && request.confirmCommands,
         editableBridge: !!bridge && (permission === 'ask' || permission === 'write'),
         signal,
         prompt: bridge

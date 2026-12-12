@@ -667,7 +667,12 @@ export const ptBR: Record<MessageKey, string> = {
   'direct.reason.quota_unverified':
     'A CLI não retornou uma cota atual. Verifique a conexão e tente novamente.',
   'direct.reason.quota_floor':
-    'A cota disponível está abaixo do piso de segurança. Aguarde a renovação ou escolha outro harness.',
+    'Cota abaixo da reserva. Ajuste a reserva do Direto ou aguarde a renovação.',
+  'direct.reserve': 'Reserva de cota',
+  'direct.noReserve': 'Sem reserva',
+  'direct.reserveHint':
+    'Pausa o Direto abaixo deste percentual em qualquer harness. Cobranças extras continuam bloqueadas.',
+  'direct.reserveError': 'Não foi possível salvar a reserva.',
   'direct.reason.quota_exhausted':
     'A cota desta assinatura acabou. Aguarde a renovação ou escolha outro harness.',
   'direct.reason.folder_unavailable':

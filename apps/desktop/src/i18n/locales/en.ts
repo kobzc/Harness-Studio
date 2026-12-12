@@ -661,7 +661,12 @@ export const en = {
   'direct.reason.quota_unverified':
     'The CLI did not provide a current quota. Check the connection and try again.',
   'direct.reason.quota_floor':
-    'Remaining quota is below the safety floor. Wait for it to reset or choose another harness.',
+    'Quota is below your reserve. Adjust the Direct reserve or wait for renewal.',
+  'direct.reserve': 'Quota reserve',
+  'direct.noReserve': 'No reserve',
+  'direct.reserveHint':
+    'Pause Direct below this percentage for any harness. Extra charges remain blocked.',
+  'direct.reserveError': 'Could not save the reserve.',
   'direct.reason.quota_exhausted':
     'This subscription is out of quota. Wait for it to reset or choose another harness.',
   'direct.reason.folder_unavailable':

@@ -45,6 +45,32 @@ export function readAcpProfile(raw: unknown) {
     option('model')?.options?.map(({ value }) => ({ id: value, efforts, tier: null })) ?? [];
   return { tier: session._meta?.antigravity?.tier?.id, models };
 }
+const bridgeInput = z.object({
+  ServerName: z.literal('hs'),
+  ToolName: id,
+  Arguments: z.record(z.string(), z.unknown()),
+});
+const toolIdentity = {
+  name: id.optional(),
+  rawInput: z.unknown().optional(),
+  args: z.unknown().optional(),
+};
+
+// Antigravity reports MCP reads as "execute". Trust only the structured MCP
+// identity on this call, never a display title, shell command or persistent allow.
+function bridgeName(call: { kind?: string; name?: string; rawInput?: unknown; args?: unknown }) {
+  if ((call.kind && call.kind !== 'execute') || (call.name && call.name !== 'call_mcp_tool'))
+    return;
+  const input = bridgeInput.safeParse(call.rawInput ?? call.args);
+  if (!input.success) return;
+  if (
+    call.args !== undefined &&
+    bridgeInput.safeParse(call.args).data?.ToolName !== input.data.ToolName
+  )
+    return;
+  return input.data.ToolName;
+}
+
 const updateSchema = z.object({
   sessionId: id,
   update: z.object({
@@ -57,6 +83,7 @@ const updateSchema = z.object({
       ])
       .nullish(),
     toolCallId: id.optional(),
+    ...toolIdentity,
     status: id.optional(),
     kind: id.optional(),
     configOptions: configSchema.shape.configOptions.optional(),
@@ -93,13 +120,17 @@ async function initializeAcp(
   peer: JsonlPeerLike,
   cliVersion: string,
   files?: TurnRequest['acpFiles'],
+  terminals?: TurnRequest['acpTerminals'],
 ) {
   const expected = antigravityAcpVersion(cliVersion);
   if (!expected) throw new Error('Antigravity CLI version has not been validated.');
   const result = initSchema.parse(
     await peer.request('initialize', {
       protocolVersion: 1,
-      clientCapabilities: files ? { fs: files.capabilities } : {},
+      clientCapabilities: {
+        ...(files ? { fs: files.capabilities } : {}),
+        ...(terminals ? { terminal: true } : {}),
+      },
       clientInfo: { name: 'harness-studio', version: '0.1.0' },
     }),
   );
@@ -156,11 +187,13 @@ export async function runAcp(
   signal.throwIfAborted();
   const writes = request.access === 'isolated_write';
   const mode =
-    writes || (request.directChat && request.editableBridge && request.bridgeUrl)
+    writes ||
+    (request.directChat && (request.editableBridge || request.commandAccess) && request.bridgeUrl)
       ? 'default'
       : 'plan';
   if (writes && !request.approveTool) throw new Error('ACP write approval is unavailable.');
   const seen = new Set<string>();
+  const bridgeCalls = new Map<string, string>();
   const approvedEdits = new Set<string>();
   const observedEdits = new Set<string>();
   let unexpectedWrite = false;
@@ -169,6 +202,11 @@ export async function runAcp(
   let sessionId: string | undefined;
   let prompted = false;
   const removePermission = peer.onServerRequest(async (method, raw) => {
+    if (method.startsWith('terminal/')) {
+      if (!prompted || !sessionId || !request.acpTerminals || signal.aborted)
+        throw new Error('ACP terminal not granted');
+      return request.acpTerminals.handle(sessionId, method, raw);
+    }
     if (method === 'fs/read_text_file' || method === 'fs/write_text_file') {
       if (!prompted || !sessionId || !request.acpFiles || signal.aborted)
         throw new Error('ACP file access unavailable');
@@ -180,7 +218,7 @@ export async function runAcp(
     const envelope = z
       .object({
         sessionId: id,
-        toolCall: z.object({ toolCallId: id, kind: id.optional() }),
+        toolCall: z.object({ toolCallId: id, kind: id.optional(), ...toolIdentity }),
         options: z.array(z.object({ kind: id, optionId: id })).max(12),
       })
       .safeParse(raw);
@@ -200,6 +238,29 @@ export async function runAcp(
         ? { outcome: { outcome: 'selected', optionId: reject[0].optionId } }
         : cancelled;
     if (request.directChat && !writes) {
+      const call = envelope.data.toolCall;
+      const announced = bridgeCalls.get(call.toolCallId);
+      const hasInput = call.rawInput !== undefined || call.args !== undefined;
+      const name = hasInput ? bridgeName(call) : announced;
+      const allow = envelope.data.options.filter((option) => option.kind === 'allow_once');
+      if (
+        request.bridgeUrl &&
+        name &&
+        request.projectToolNames?.includes(name) &&
+        (!announced || name === announced) &&
+        (announced || call.name === 'call_mcp_tool') &&
+        (!call.kind || call.kind === 'execute') &&
+        (!call.name || call.name === 'call_mcp_tool') &&
+        !seen.has(call.toolCallId) &&
+        seen.size < 128 &&
+        allow.length === 1 &&
+        allow[0] &&
+        new Set(envelope.data.options.map((option) => option.optionId)).size ===
+          envelope.data.options.length
+      ) {
+        seen.add(call.toolCallId);
+        return { outcome: { outcome: 'selected', optionId: allow[0].optionId } };
+      }
       request.onEvent({
         type: 'tool_finished',
         id: envelope.data.toolCall.toolCallId,
@@ -290,6 +351,12 @@ export async function runAcp(
     )
       request.onPolicyViolation?.('target');
     if (!update.toolCallId) return;
+    if (update.sessionUpdate === 'tool_call' && request.directChat) {
+      const name = bridgeName(update);
+      bridgeCalls.delete(update.toolCallId);
+      if (name && update.name === 'call_mcp_tool' && bridgeCalls.size < 128)
+        bridgeCalls.set(update.toolCallId, name);
+    }
     if (update.kind && ['edit', 'delete', 'move'].includes(update.kind)) {
       if (observedEdits.size >= 256) unexpectedWrite = true;
       else observedEdits.add(update.toolCallId);
@@ -302,6 +369,7 @@ export async function runAcp(
       )
         unexpectedWrite = true;
       observedEdits.delete(update.toolCallId);
+      bridgeCalls.delete(update.toolCallId);
       pending.delete(update.toolCallId);
       request.onEvent({ type: 'tool_finished', id: update.toolCallId, tool: update.kind });
     } else if (!pending.has(update.toolCallId)) {
@@ -314,7 +382,7 @@ export async function runAcp(
   };
   signal.addEventListener('abort', interrupt);
   try {
-    const init = await initializeAcp(peer, cliVersion, request.acpFiles);
+    const init = await initializeAcp(peer, cliVersion, request.acpFiles, request.acpTerminals);
     const resume = request.resumeSession;
     const canResume = !!init.agentCapabilities?.sessionCapabilities?.resume;
     if (resume && !canResume && !init.agentCapabilities?.loadSession)

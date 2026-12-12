@@ -1,4 +1,5 @@
 import {
+  DIRECT_RESERVES,
   type DirectPermission,
   type DirectSend,
   PROVIDER_IDS,
@@ -61,6 +62,10 @@ export function DirectConversation({
     queryFn: () => coreCall('direct.providers', {}),
   });
   const historyKey = ['direct', 'history', projectId];
+  const reserve = useMutation({
+    mutationFn: (value: number) => coreCall('settings.set', { key: 'direct_quota_floor', value }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['direct', 'providers'] }),
+  });
   const history = useDirectHistory(projectId);
   const messages = useDirectThread(projectId, conversationId);
   const discovery = useMutation({
@@ -152,6 +157,7 @@ export function DirectConversation({
   const busy = send.isPending || changePermission.isPending || Boolean(running);
   const canSend =
     !busy &&
+    !reserve.isPending &&
     !discovery.isPending &&
     !!target &&
     draft.trim().length > 0 &&
@@ -350,17 +356,37 @@ export function DirectConversation({
             </button>
           )}
         </div>
-        {projectId && selectedPermission !== 'off' && !running && (
-          <label className="flex items-center gap-2 px-1 text-xs text-muted">
-            <input
-              type="checkbox"
-              className="accent-accent"
-              disabled={busy}
-              checked={confirmCommands}
-              onChange={(event) => setConfirmCommands(event.target.checked)}
-            />
-            {t('direct.commands')}
-          </label>
+        {!running && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs text-muted">
+            <label className="flex items-center gap-1.5" title={t('direct.reserveHint')}>
+              {t('direct.reserve')}
+              <select
+                className={selectClass}
+                disabled={busy || reserve.isPending || !connection}
+                value={connection?.quotaFloor ?? 0}
+                onChange={(event) => reserve.mutate(Number(event.target.value))}
+              >
+                {DIRECT_RESERVES.map((value) => (
+                  <option key={value} value={value}>
+                    {value ? `${value}%` : t('direct.noReserve')}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {reserve.isError && <span role="alert">{t('direct.reserveError')}</span>}
+            {projectId && selectedPermission !== 'off' && (
+              <label className="flex items-center gap-2 px-1 text-xs text-muted">
+                <input
+                  type="checkbox"
+                  className="accent-accent"
+                  disabled={busy}
+                  checked={confirmCommands}
+                  onChange={(event) => setConfirmCommands(event.target.checked)}
+                />
+                {t('direct.commands')}
+              </label>
+            )}
+          </div>
         )}
         {projectId && running && <ApprovalCards projectId={projectId} runId={running.id} active />}
         {((!target && !discovery.isPending) ||

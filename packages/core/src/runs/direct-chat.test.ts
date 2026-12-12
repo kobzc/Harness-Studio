@@ -175,8 +175,17 @@ it('sends and resumes without a project, routing policy, task, or native confirm
   expect(repos.projects.list()).toEqual([]);
   expect(db.db.prepare('SELECT COUNT(*) AS count FROM tasks').get()?.count).toBe(0);
   remaining = 10;
+  repos.settings.set('direct_quota_floor', 15);
   expect(await service.send(request)).toEqual({ kind: 'blocked', reason: 'quota_floor' });
   expect(runTurn).toHaveBeenCalledTimes(2);
+  repos.settings.set('direct_quota_floor', 0);
+  expect(await service.send(request)).toMatchObject({ kind: 'started' });
+  await vi.waitFor(() => expect(runTurn).toHaveBeenCalledTimes(3));
+  await vi.waitFor(() =>
+    expect(service.history(null).turns.every((t) => t.status === 'done')).toBe(true),
+  );
+  remaining = 0;
+  expect(await service.send(request)).toEqual({ kind: 'blocked', reason: 'quota_exhausted' });
 });
 
 it('reuses the Claude billing attestation for the same identity and needs a fresh Antigravity zero declaration each turn', async () => {

@@ -76,6 +76,7 @@ const directTarget = {
   serviceTier: 'standard',
 } as const;
 const directProvider: DirectProvider = {
+  quotaFloor: 0,
   targets: [directTarget],
   connection: {
     provider: 'codex',
@@ -276,7 +277,11 @@ describe('Direto mode', () => {
     await user.selectOptions(files, 'write');
     await user.type(composer(), 'Edite um arquivo.');
     await user.click(sendButton(DIRECT_SEND));
-    expect(await screen.findByRole('alert')).toHaveTextContent('abaixo do piso de segurança');
+    expect(await screen.findByRole('alert')).toHaveTextContent('abaixo da reserva');
+    const reserve = screen.getByRole('combobox', { name: 'Reserva de cota' });
+    expect(reserve).toHaveValue('0');
+    await user.selectOptions(reserve, '20');
+    expect(core.calls('settings.set')).toContainEqual({ key: 'direct_quota_floor', value: 20 });
     expect(core.calls('direct.send')).toMatchObject([{ projectId: PROJECT_ID, files: 'write' }]);
     expect(core.calls('dispatch.options')).toEqual([]);
     expect(composer()).toHaveValue('Edite um arquivo.');

@@ -277,6 +277,7 @@ type ThreadRequest = Pick<
   | 'signal'
   | 'resumeSession'
   | 'bridgeUrl'
+  | 'projectToolNames'
   | 'approveTool'
   | 'directChat'
   | 'projectContext'
@@ -304,6 +305,7 @@ async function prepareCodexThread(peer: CodexPeer, request: ThreadRequest, ephem
           'mcp_servers.harness_bridge': {
             url: request.bridgeUrl,
             required: true,
+            ...(request.directChat && { enabled_tools: request.projectToolNames ?? [] }),
             default_tools_approval_mode: 'approve',
           },
         }

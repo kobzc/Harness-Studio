@@ -382,7 +382,7 @@ async fn confirm_tool(
             _ => return Err(denied()),
         };
         let detail = card["detail"].as_str().unwrap_or_default();
-        let preview = if detail.chars().count() > 1200 {
+        let preview = if card["operation"] != "project_command" && detail.chars().count() > 1200 {
             let more = match locale.as_str() {
                 Some("en") => "Review the full proposal in Harness Studio before confirming.",
                 Some("es") => "Revisa la propuesta completa en Harness Studio antes de confirmar.",

@@ -13,6 +13,7 @@ import type {
 import type { JsonlPeerLike } from '../../proc/jsonl-peer.js';
 import type { NormalizedTokenDelta } from '../../telemetry/shared.js';
 import type { acpClientFiles } from './acp-files.js';
+import type { acpTerminals } from './acp-terminals.js';
 
 export type TurnEvent =
   | { type: 'progress'; item: string }
@@ -42,6 +43,9 @@ export interface TurnRequest {
   /** Only the scoped bridge can edit the live folder. No native sandbox escalation. */
   editableBridge?: boolean;
   acpFiles?: ReturnType<typeof acpClientFiles>;
+  acpTerminals?: ReturnType<typeof acpTerminals>;
+  commandAccess?: boolean;
+  projectToolNames?: string[];
   projectContext?: boolean;
   bridgeUrl?: string;
   waitForBridge?: () => Promise<void>;

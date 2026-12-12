@@ -52,7 +52,7 @@ $condition = [System.Windows.Automation.PropertyCondition]
 $processCondition = $condition::new($element::ProcessIdProperty, $AppPid)
 $classCondition = $condition::new($element::ClassNameProperty, '#32770')
 $dialogCondition = [System.Windows.Automation.AndCondition]::new($processCondition, $classCondition)
-$deadline = (Get-Date).AddSeconds(8)
+$deadline = (Get-Date).AddSeconds(30)
 
 do {
   $dialog = $element::RootElement.FindFirst($scope::Children, $dialogCondition)

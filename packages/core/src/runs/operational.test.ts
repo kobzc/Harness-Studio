@@ -23,6 +23,7 @@ import {
 } from '../adapters/operational/contracts.js';
 import {
   claudeAdapter,
+  claudeCatalog,
   claudePlanTargetApproved,
   claudeStreamReceiver,
   claudeToolArgs,
@@ -60,6 +61,31 @@ const target = {
 } as const satisfies DispatchTarget;
 
 const claudeTarget = { ...target, provider: 'claude', model: 'claude-sonnet-5-5' } as const;
+it('uses the Claude SDK resolved models and model-specific efforts only for the verified account', () => {
+  const model = {
+    resolvedModel: 'claude-opus-5-5',
+    supportsEffort: true,
+    supportedEffortLevels: ['low', 'high'],
+  };
+  const profile = {
+    claude_code_version: '2.1.334',
+    stored_login_organization_uuid: 'org',
+    fast_mode_state: 'off',
+    account: { apiProvider: 'firstParty' },
+    models: [
+      model,
+      { ...model, value: 'default' },
+      { ...model, resolvedModel: 'older', overflow: true },
+      { value: 'unknown' },
+    ],
+  };
+  const catalog = (value: unknown) => claudeCatalog(value, 'org', '2.1.334');
+  expect(catalog(profile)).toEqual([
+    { id: model.resolvedModel, efforts: ['low', 'high'], tier: null },
+  ]);
+  expect(catalog({ ...profile, fast_mode_state: 'on' })).toEqual([]);
+  expect(catalog({ ...profile, stored_login_organization_uuid: 'another' })).toEqual([]);
+});
 const agyTarget = { ...target, provider: 'antigravity', model: 'gemini-4-hydrogen' } as const;
 
 function nativeEvidence(
@@ -189,8 +215,23 @@ it('preapproves only the scoped MCP server for a Claude direct conversation with
   const chat = { access: 'read_only', directChat: true } as const;
   const noFiles = claudeToolArgs(chat);
   expect(noFiles).not.toContain('--allowedTools');
-  const withFiles = claudeToolArgs({ ...chat, bridgeUrl: 'http://127.0.0.1:9999/mcp' });
-  expect(withFiles.slice(-2)).toEqual(['--allowedTools', 'mcp__hs__*']);
+  const withFiles = claudeToolArgs({
+    ...chat,
+    bridgeUrl: 'http://127.0.0.1:9999/mcp',
+    projectToolNames: ['read_project_text'],
+  });
+  expect(withFiles.slice(-2)).toEqual(['--allowedTools', 'mcp__hs__read_project_text']);
+  const commands = claudeToolArgs({
+    ...chat,
+    bridgeUrl: 'http://127.0.0.1:9999/mcp',
+    commandAccess: true,
+    projectToolNames: ['read_project_text', 'run_project_command'],
+  });
+  expect(commands[commands.indexOf('--permission-mode') + 1]).toBe('default');
+  expect(commands.slice(-2)).toEqual([
+    'mcp__hs__read_project_text',
+    'mcp__hs__run_project_command',
+  ]);
   expect(withFiles[withFiles.indexOf('--tools') + 1]).toBe('');
   expect(withFiles[withFiles.indexOf('--permission-mode') + 1]).toBe('plan');
   const editing = claudeToolArgs({
@@ -680,6 +721,7 @@ describe('native provider control boundary', () => {
     let incoming: NotificationHandler | undefined;
     let permission: ServerRequestHandler | undefined;
     let testWrite = false;
+    let testDirectMcp = false;
     let emitAnswer = true;
     const transport = vi.fn(async (method: string, raw: unknown) => {
       const params = raw as { configId: string; value: string };
@@ -703,6 +745,75 @@ describe('native provider control boundary', () => {
         return { configOptions: options };
       }
       if (method !== 'session/prompt') throw new Error(method);
+      if (testDirectMcp) {
+        // Shape observed by replaying the failed 1.5.29 session. An MCP read
+        // arrives as "execute"; the permission envelope may omit its input.
+        const sessionId = session.sessionId;
+        const toolCall = {
+          toolCallId: 'read-qa',
+          kind: 'execute',
+          name: 'call_mcp_tool',
+          rawInput: {
+            ServerName: 'hs',
+            ToolName: 'read_project_text',
+            Arguments: { path: 'PLANO_PORTFOLIO.md' },
+          },
+        };
+        incoming?.('session/update', {
+          sessionId,
+          update: { sessionUpdate: 'tool_call', ...toolCall },
+        });
+        const options = [
+          { kind: 'allow_always', optionId: 'forever' },
+          { kind: 'allow_once', optionId: 'once' },
+          { kind: 'reject_once', optionId: 'no' },
+        ];
+        const ask = (call: object, choices = options) =>
+          permission?.(
+            'session/request_permission',
+            { sessionId, toolCall: call, options: choices },
+            5,
+          );
+        const blocked = { outcome: { outcome: 'selected', optionId: 'no' } };
+        const minimal = { toolCallId: toolCall.toolCallId, kind: 'execute' };
+        expect(await ask({ ...minimal, name: 'run_command' })).toEqual(blocked);
+        expect(
+          await ask({ ...toolCall, rawInput: { ...toolCall.rawInput, ServerName: 'external' } }),
+        ).toEqual(blocked);
+        expect(
+          await ask({
+            ...toolCall,
+            rawInput: { ...toolCall.rawInput, ToolName: 'save_project_text' },
+          }),
+        ).toEqual(blocked);
+        expect(
+          await ask(
+            toolCall,
+            options.filter((row) => row.kind !== 'allow_once'),
+          ),
+        ).toEqual(blocked);
+        expect(await ask(minimal)).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+        expect(await ask(minimal)).toEqual(blocked);
+        incoming?.('session/update', {
+          sessionId,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: toolCall.toolCallId,
+            status: 'completed',
+          },
+        });
+        expect(
+          await ask({
+            ...toolCall,
+            toolCallId: 'cmd',
+            rawInput: {
+              ServerName: 'hs',
+              ToolName: 'run_project_command',
+              Arguments: { command: 'node --test' },
+            },
+          }),
+        ).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+      }
       incoming?.('session/update', {
         sessionId: session.sessionId,
         update: { sessionUpdate: 'tool_call', toolCallId: 'mcp-1', kind: 'execute', content: [] },
@@ -851,6 +962,19 @@ describe('native provider control boundary', () => {
       expect.objectContaining({ value: 'default' }),
     );
     testWrite = false;
+    testDirectMcp = true;
+    await expect(
+      runAcp(peer, {
+        ...request,
+        directChat: true,
+        bridgeUrl,
+        commandAccess: true,
+        projectToolNames: ['read_project_text', 'run_project_command'],
+        waitForBridge,
+        beforeSend: async () => {},
+      }),
+    ).resolves.toMatchObject({ status: 'done', effectsUnknown: false });
+    testDirectMcp = false;
     emitAnswer = false;
     await expect(
       runAcp(peer, { ...request, directChat: true, beforeSend: async () => {} }),

@@ -1,6 +1,6 @@
 // Local App Server double for the extracted desktop. No CLI invocation or remote I/O.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 if (process.argv[2] === '--version') {
@@ -9,6 +9,8 @@ if (process.argv[2] === '--version') {
 }
 assert.equal(process.argv[2], 'app-server');
 const limits = JSON.parse(readFileSync(new URL('limits.json', import.meta.url), 'utf8'));
+const acceptance = existsSync(new URL('acceptance', import.meta.url));
+const sessionFile = new URL('qa-reply', import.meta.url);
 const model = 'gpt-6-luna';
 const threadId = 'offline-thread';
 const turnId = 'offline-turn';
@@ -68,6 +70,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'thread/start':
       resumed = method === 'thread/resume';
       url = params.config['mcp_servers.harness_bridge']?.url;
+      if (url) {
+        const allowed = params.config['mcp_servers.harness_bridge'].enabled_tools;
+        assert.ok(allowed.includes('read_project_text'));
+        assert.equal(allowed.includes('run_project_command'), acceptance || resumed);
+        assert.equal(allowed.includes('save_project_text'), acceptance || resumed);
+      }
       reply({
         thread: { id: threadId },
         cwd: process.cwd(),
@@ -83,6 +91,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       const message = (delta) =>
         send({ method: 'item/agentMessage/delta', params: { threadId, turnId, delta } });
       if (resumed) assert.equal(params.threadId, threadId);
+      if (acceptance && resumed) {
+        assert.equal(url, undefined);
+        message(readFileSync(sessionFile, 'utf8'));
+        send({
+          method: 'turn/completed',
+          params: { threadId, turn: { id: turnId, status: 'completed' } },
+        });
+        break;
+      }
       if (resumed && url === undefined) {
         message('Conversa retomada sem acesso à pasta.');
         break;
@@ -92,16 +109,18 @@ for await (const line of createInterface({ input: process.stdin })) {
       const catalog = await tool('tools/list');
       assert.equal(
         catalog.tools.some(({ name }) => name === 'run_project_command'),
-        resumed,
+        acceptance || resumed,
       );
       const path = 'PLANO_PORTFOLIO.md';
       const first = await call('read_project_text', { path });
-      assert.ok(first.nextOffset);
-      const last = await call('read_project_text', { path, offset: first.nextOffset });
+      if (!acceptance) assert.ok(first.nextOffset);
+      const last = acceptance
+        ? first
+        : await call('read_project_text', { path, offset: first.nextOffset });
       const marker = last.content.match(/HS_CONTEXT_[a-f0-9]{8}/)?.[0];
       assert.ok(marker);
       assert.match(last.content, /Somar dois inteiros/);
-      if (!resumed) {
+      if (!resumed && !acceptance) {
         assert.ok(!catalog.tools.some(({ name }) => name === 'save_project_text'));
         message(`O plano pede somar dois inteiros. Referência ${marker}.`);
         send({
@@ -116,6 +135,18 @@ for await (const line of createInterface({ input: process.stdin })) {
         sha256: null,
       });
       message(`Spec gravada com o marcador ${marker}.`);
+      if (acceptance) {
+        const result = await call('run_project_command', { command: 'node --test' });
+        const proof = result.output.match(/HS_TEST_[a-f0-9]{8}/)?.[0];
+        assert.ok(proof && result.code === 0);
+        message(proof);
+        writeFileSync(sessionFile, `${marker} ${proof}`, { flag: 'wx' });
+        send({
+          method: 'turn/completed',
+          params: { threadId, turn: { id: turnId, status: 'completed' } },
+        });
+        break;
+      }
       const source = await call('read_project_text', { path: 'somar.cjs' });
       assert.match(source.content, /a - b/);
       await call('save_project_text', {

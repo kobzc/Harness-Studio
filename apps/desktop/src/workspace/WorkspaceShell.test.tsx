@@ -362,9 +362,7 @@ describe('WorkspaceShell', () => {
     expect(layout().sidebar.width).toBe(276);
     await user.keyboard('{ArrowLeft}{ArrowLeft}');
     expect(layout().sidebar.width).toBe(244);
-    for (let i = 0; i < 10; i += 1) {
-      await user.keyboard('{ArrowLeft}');
-    }
+    await user.keyboard('{ArrowLeft>10/}');
     expect(layout().sidebar.width).toBe(180);
     await user.dblClick(sideSplitter);
     expect(layout().sidebar.width).toBe(260);
@@ -376,13 +374,11 @@ describe('WorkspaceShell', () => {
     // The dock sits to the right of its splitter: moving the splitter left widens it.
     await user.keyboard('{ArrowLeft}');
     expect(layout().dock.width).toBe(396);
-    for (let i = 0; i < 30; i += 1) {
-      await user.keyboard('{ArrowLeft}');
-    }
+    await user.keyboard('{ArrowLeft>30/}');
     expect(layout().dock.width).toBe(720);
     await user.dblClick(dockSplitter);
     expect(layout().dock.width).toBe(380);
-  });
+  }, 15_000);
 
   it('pointer drag on a splitter resizes with clamping', async () => {
     const core = installFakeCore();

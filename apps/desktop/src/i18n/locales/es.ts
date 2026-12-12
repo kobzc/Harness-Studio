@@ -673,7 +673,12 @@ export const es: Record<MessageKey, string> = {
   'direct.reason.quota_unverified':
     'La CLI no informó una cuota actual. Verifica la conexión e inténtalo de nuevo.',
   'direct.reason.quota_floor':
-    'La cuota restante está por debajo del mínimo. Espera a que se renueve o elige otro harness.',
+    'Cuota por debajo de la reserva. Ajusta la reserva en Directo o espera la renovación.',
+  'direct.reserve': 'Reserva de cuota',
+  'direct.noReserve': 'Sin reserva',
+  'direct.reserveHint':
+    'Pausa Directo por debajo de este porcentaje en cualquier harness. Los cargos adicionales siguen bloqueados.',
+  'direct.reserveError': 'No se pudo guardar la reserva.',
   'direct.reason.quota_exhausted':
     'Se agotó la cuota. Espera a que se renueve o elige otro harness.',
   'direct.reason.folder_unavailable': 'La carpeta cambió o no está disponible. Vuelve a abrirla.',

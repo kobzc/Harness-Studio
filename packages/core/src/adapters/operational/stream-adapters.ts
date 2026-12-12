@@ -65,7 +65,13 @@ function sameClaudeIdentity(first: z.infer<typeof AuthStatus>, second: z.infer<t
 export function claudeToolArgs(
   request: Pick<
     TurnRequest,
-    'access' | 'bridgeUrl' | 'directChat' | 'projectContext' | 'editableBridge'
+    | 'access'
+    | 'bridgeUrl'
+    | 'directChat'
+    | 'projectContext'
+    | 'editableBridge'
+    | 'commandAccess'
+    | 'projectToolNames'
   >,
 ): string[] {
   const writes = request.access === 'isolated_write';
@@ -80,7 +86,8 @@ export function claudeToolArgs(
     : ['--mcp-config', '{"mcpServers":{}}'];
   return [
     '--permission-mode',
-    writes || (request.directChat && request.editableBridge && request.bridgeUrl)
+    writes ||
+    (request.directChat && (request.editableBridge || request.commandAccess) && request.bridgeUrl)
       ? 'default'
       : 'plan',
     '--restricted',
@@ -88,7 +95,11 @@ export function claudeToolArgs(
     '--tools',
     scoped ? '' : writes ? 'Read,Grep,Glob,Edit,Write' : 'Read,Grep,Glob',
     ...bridge,
-    ...(scoped && request.bridgeUrl ? ['--allowedTools', 'mcp__hs__*'] : []),
+    ...(request.directChat && request.bridgeUrl && request.projectToolNames?.length
+      ? ['--allowedTools', ...request.projectToolNames.map((name) => `mcp__hs__${name}`)]
+      : request.projectContext && request.bridgeUrl
+        ? ['--allowedTools', 'mcp__hs__*']
+        : []),
     ...(writes && !scoped
       ? [
           '--settings',
@@ -100,10 +111,91 @@ export function claudeToolArgs(
   ];
 }
 
-// C2/C3 confirmed Sonnet in plan mode. M0 recorded a substitution when requesting Haiku.
+// The orchestrator keeps its separately validated plan profile.
 const approvedClaudePlanModel = APPROVED_READ_ONLY.claude.model;
 export function claudePlanTargetApproved(model: string) {
   return model === approvedClaudePlanModel;
+}
+
+// Initialize the SDK transport without sending any user message. Only resolved IDs
+// from the current subscription may become targets. Aliases can point elsewhere.
+export function claudeCatalog(raw: unknown, orgId: string, cliVersion: string) {
+  const parsed = z
+    .object({
+      claude_code_version: z.literal(cliVersion),
+      stored_login_organization_uuid: z.literal(orgId),
+      fast_mode_state: z.literal('off'),
+      account: z.object({ apiProvider: z.literal('firstParty') }),
+      models: z
+        .array(
+          z.object({
+            resolvedModel: z.string().min(1).max(128).optional(),
+            supportsEffort: z.boolean().optional(),
+            supportedEffortLevels: z.array(z.string().min(1).max(40)).max(24).optional(),
+            overflow: z.boolean().optional(),
+          }),
+        )
+        .max(250),
+    })
+    .safeParse(raw);
+  const models = new Map<string, string[]>();
+  for (const item of parsed.data?.models ?? []) {
+    const id = item.resolvedModel;
+    if (!id || !item.supportsEffort || item.overflow || !item.supportedEffortLevels?.length)
+      continue;
+    const efforts = new Set(item.supportedEffortLevels);
+    const previous = models.get(id);
+    models.set(id, previous ? previous.filter((level) => efforts.has(level)) : [...efforts]);
+  }
+  return Array.from(models, ([id, efforts]) => ({ id, efforts, tier: null })).filter(
+    (row) => row.efforts.length,
+  );
+}
+
+async function readClaudeCatalog(
+  resolved: Resolved,
+  cwd: string,
+  orgId: string,
+  cliVersion: string,
+) {
+  const id = randomUUID();
+  let catalog: ReturnType<typeof claudeCatalog> = [];
+  const code = await runStream(
+    resolved,
+    cwd,
+    [
+      '--print',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--no-session-persistence',
+      ...claudeToolArgs({ access: 'read_only', directChat: true }),
+    ],
+    `${JSON.stringify({
+      type: 'control_request',
+      request_id: id,
+      request: { subtype: 'initialize', hooks: {} },
+    })}\n`,
+    AbortSignal.timeout(15_000),
+    (raw) => {
+      const frame = z
+        .object({
+          type: z.literal('control_response'),
+          response: z.object({
+            subtype: z.literal('success'),
+            request_id: z.literal(id),
+            response: z.unknown(),
+          }),
+        })
+        .safeParse(raw);
+      if (!frame.success) return;
+      catalog = claudeCatalog(frame.data.response.response, orgId, cliVersion);
+      return true;
+    },
+  );
+  return code === 0 ? catalog : [];
 }
 
 const ClaudeFrame = z.object({
@@ -186,7 +278,9 @@ export function claudeStreamReceiver(
         frame.model !== target.model ||
         frame.permissionMode !==
           (request.access === 'isolated_write' ||
-          (request.directChat && request.editableBridge && request.bridgeUrl)
+          (request.directChat &&
+            (request.editableBridge || request.commandAccess) &&
+            request.bridgeUrl)
             ? 'default'
             : 'plan') ||
         (request.resumeSession && sessionRef !== request.resumeSession)
@@ -355,16 +449,19 @@ export const claudeAdapter: OperationalAdapter = {
         ).data;
         const active = subscription && cliVersion === APPROVED_READ_ONLY.claude.version;
         const orgId = status.orgId;
-        const usage =
+        const [usage, models] =
           active && orgId && plan
-            ? await readCommand(resolved, cwd, [
-                '-p',
-                '/usage',
-                '--output-format',
-                'json',
-                ...claudeToolArgs({ access: 'read_only' }),
+            ? await Promise.all([
+                readCommand(resolved, cwd, [
+                  '-p',
+                  '/usage',
+                  '--output-format',
+                  'json',
+                  ...claudeToolArgs({ access: 'read_only' }),
+                ]),
+                readClaudeCatalog(resolved, cwd, orgId, cliVersion),
               ])
-            : null;
+            : [null, []];
         const after = usage ? await readClaudeAuth(resolved, cwd) : null;
         const confirmed = after?.subscription === true && sameClaudeIdentity(status, after.status);
         const report =
@@ -396,15 +493,7 @@ export const claudeAdapter: OperationalAdapter = {
           stableWorkspaceObserved: confirmed && !!orgId,
           quota,
           ordinaryUsageAllowed: report ? true : null,
-          models: active
-            ? [
-                {
-                  id: approvedClaudePlanModel,
-                  efforts: [APPROVED_READ_ONLY.claude.effort],
-                  tier: null,
-                },
-              ]
-            : [],
+          models: confirmed && report ? models : [],
         };
         const identity =
           active && confirmed && orgId && plan

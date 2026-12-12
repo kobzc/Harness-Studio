@@ -57,7 +57,7 @@ fn preference<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, CoreCal
     }
     let layout_project = match key {
         "theme" | "theme_name" | "locale" | "gemini_dock" | "capture_shortcut"
-        | "quota_orb_mode" | "layout:_none" => None,
+        | "quota_orb_mode" | "direct_quota_floor" | "layout:_none" => None,
         "allow_additional_billing" | "active_project_id" if !write => None,
         _ => match key.strip_prefix("layout:") {
             Some(id)

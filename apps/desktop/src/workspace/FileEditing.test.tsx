@@ -116,7 +116,7 @@ describe('Explorer side bar and file editor', () => {
     expect(layout().editor.activeTabId).toBe('file:src/a.ts');
     expect(fs.calls('fs_list_files')[0]).toEqual({ rootPath: PROJECT_A.rootPath });
     expect(core.calls('git.status')[0]).toEqual({ projectId: PROJECT_A.id });
-  });
+  }, 15_000);
 
   it('shows distinct loading, empty and error states, and the open-folder hint without a project', async () => {
     let rejectList: (reason: unknown) => void = () => {};

@@ -109,11 +109,12 @@ describe('git RPC methods over named pipe', () => {
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop();
       if (dir) {
-        rmSync(dir, { recursive: true, force: true });
+        rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       }
     }
   });
 
+  // The outer deadline covers Git/worktree setup and the 10 s RPC timeout.
   it('serves git.status, git.fileVersions, and git.worktrees and enforces project/path boundaries', async () => {
     const sandbox = mkdtempSync(join(tmpdir(), 'hs-git-rpc-'));
     tempDirs.push(sandbox);
@@ -233,5 +234,5 @@ describe('git RPC methods over named pipe', () => {
         data: { code: 'PROJECT_NOT_FOUND' },
       });
     }
-  });
+  }, 20_000);
 });

@@ -28,8 +28,12 @@ export const DirectPermissionKeySchema = DirectScopeSchema.extend({
 });
 export type DirectSend = z.output<typeof DirectSendSchema>;
 
+export const DIRECT_RESERVES = [0, 5, 10, 15, 20, 25, 30, 50] as const;
+export const DirectReserveSchema = z.literal(DIRECT_RESERVES);
+
 export interface DirectProvider {
   connection: ProviderConnection;
+  quotaFloor: number;
   targets: DirectSend['target'][];
 }
 

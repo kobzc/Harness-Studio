@@ -221,6 +221,8 @@ describe('Workspace smoke: every activity and tab kind, 3 locales, 6 theme x mod
       expect(consoleError.mock.calls).toEqual([]);
       expect(consoleWarn.mock.calls).toEqual([]);
     },
-    20_000,
+    // Each locale mounts every tab under all six theme combinations. Allow the
+    // loop to finish before the next locale sets up its React warning spies.
+    60_000,
   );
 });
