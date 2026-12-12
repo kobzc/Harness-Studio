@@ -1,6 +1,16 @@
 # Harness Studio
 
-Plano de controle local open source (BYO-CLI / BYO-Subscription) para desenvolvedores que operam múltiplas assinaturas e harnesses oficiais de linha de comando em um único fluxo governado.
+Aplicativo local de código aberto para conversar com Codex, Claude Code e Antigravity usando as CLIs oficiais e as assinaturas existentes.
+
+## Primeira conversa
+
+1. Abra uma pasta ou escolha **Conversar** na tela inicial. No Dispatcher, selecione **Direto** e escolha o harness, o modelo e o esforço. Se necessário, faça login pela CLI oficial e verifique a conexão.
+2. Com **Ler a pasta**, peça para ler um plano salvo no disco e discuta o conteúdo. Git, uma tarefa, uma Spec e uma política de roteamento são opcionais no Direto.
+3. Para criar a Spec ou editar código, escolha **Aprovar cada edição** ou **Editar a pasta**. Confira o destino antes de aprovar. **Revogar acesso** interrompe o turno e impede novas leituras e escritas na pasta.
+4. Para testes ou compilação, marque a opção de comandos no turno desejado. Cada execução pede confirmação. Os scripts do projeto rodam com as permissões do usuário. Autorize apenas projetos de confiança.
+5. Retome a conversa em **Sessões** ou no **Agent Dock**. O **Zero-Cota** consulta as informações locais. O **Orquestrador** usa a política do Routing Studio.
+
+Consulte o [relatório de validação do desktop](docs/qa/Auditoria-Funcional-2026-12-12.md) para distinguir os cenários simulados dos testes com CLIs instaladas.
 
 ## Visão geral
 

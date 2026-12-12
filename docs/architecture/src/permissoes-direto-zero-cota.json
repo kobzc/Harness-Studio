@@ -8,7 +8,7 @@
     "locale": "pt-BR",
     "repository": {
       "url": "https://github.com/kobzc/Harness-Studio.git",
-      "revision": "acbc05f5b12e485e1a3e82083d5c97ad25e63590"
+      "revision": "3e2c2b547427bd837975add53713072c8df18159"
     }
   },
   "layout": {
@@ -19,17 +19,22 @@
       "id": "desktop",
       "type": "frontend",
       "label": "Dispatcher e Agent Dock",
-      "sublabel": "Conversa, atividades e aprovação",
+      "sublabel": "Histórico, retomada e aprovações",
       "sources": [
         {
           "path": "apps/desktop/src/views/dispatcher/DirectConversation.tsx",
-          "line": 77,
-          "end_line": 107
+          "line": 123,
+          "end_line": 163
         },
         {
           "path": "apps/desktop/src/views/dispatcher/DirectActivity.tsx",
-          "line": 16,
-          "end_line": 49
+          "line": 40,
+          "end_line": 83
+        },
+        {
+          "path": "apps/desktop/src-tauri/src/commands.rs",
+          "line": 351,
+          "end_line": 407
         }
       ]
     },
@@ -41,8 +46,13 @@
       "sources": [
         {
           "path": "packages/core/src/runs/direct-chat.ts",
-          "line": 552,
-          "end_line": 568
+          "line": 629,
+          "end_line": 667
+        },
+        {
+          "path": "packages/core/src/runs/direct-chat.ts",
+          "line": 573,
+          "end_line": 611
         }
       ]
     },
@@ -54,8 +64,8 @@
       "sources": [
         {
           "path": "packages/core/src/adapters/operational/acp.ts",
-          "line": 264,
-          "end_line": 298
+          "line": 317,
+          "end_line": 344
         },
         {
           "path": "packages/core/src/adapters/operational/codex.ts",
@@ -65,7 +75,7 @@
         {
           "path": "packages/core/src/adapters/operational/stream-adapters.ts",
           "line": 65,
-          "end_line": 90
+          "end_line": 95
         }
       ]
     },
@@ -73,7 +83,7 @@
       "id": "bridge",
       "type": "security",
       "label": "Ferramentas da pasta",
-      "sublabel": "Ponte MCP local por turno",
+      "sublabel": "Ponte MCP e arquivos via ACP",
       "sources": [
         {
           "path": "packages/core/src/bridge/mcp.ts",
@@ -81,9 +91,14 @@
           "end_line": 50
         },
         {
-          "path": "packages/core/src/runs/direct-chat.ts",
-          "line": 499,
-          "end_line": 539
+          "path": "packages/core/src/bridge/project-command.ts",
+          "line": 31,
+          "end_line": 73
+        },
+        {
+          "path": "packages/core/src/adapters/operational/acp-files.ts",
+          "line": 25,
+          "end_line": 59
         }
       ]
     },
@@ -91,12 +106,12 @@
       "id": "zero",
       "type": "backend",
       "label": "Zero-Cota",
-      "sublabel": "Consultas locais sem provedor",
+      "sublabel": "Documentos, modelos e permissões",
       "sources": [
         {
           "path": "packages/core/src/chat-l0/workspace.ts",
-          "line": 132,
-          "end_line": 156
+          "line": 205,
+          "end_line": 258
         }
       ]
     },
@@ -166,9 +181,9 @@
   "cards": [
     {
       "dot": "emerald",
-      "title": "Sem arquivos",
+      "title": "Ler a pasta",
       "items": [
-        "A pasta aberta permanece disponível para leitura."
+        "Inclui arquivos locais sem Git ou sem commit."
       ]
     },
     {
@@ -180,9 +195,9 @@
     },
     {
       "dot": "rose",
-      "title": "Revogar acesso",
+      "title": "Comandos por turno",
       "items": [
-        "O turno ativo é interrompido e a concessão é retirada."
+        "Cada comando exige aprovação. Revogar interrompe o turno."
       ]
     }
   ]

@@ -1,8 +1,16 @@
 # NEXT SESSION HANDOFF — Harness Studio
 
-**Atualizado:** 2026-12-11, America/Sao_Paulo. **Gate v0.1-R: ABERTO.**
+**Atualizado em 12 de dezembro de 2026**, America/Sao_Paulo. **Gate v0.1-R aberto.**
 
-## Permissões do Direto e assistente local
+## Auditoria de 12 de dezembro
+
+O candidato Windows x64 em `v0.1-r/stabilize` corresponde ao código de `3e2c2b5`, sobre `89ff282`. O [relatório consolidado](../qa/Auditoria-Funcional-2026-12-12.md) inclui os hashes, o resultado dos testes e os limites da validação. A [ADR-0028](../adr/0028-permissoes-nativas-e-zero-cota.md) e o [diagrama de permissões](../architecture/permissoes-direto-zero-cota.html) descrevem o comportamento atual.
+
+O WebView empacotado passou 50 verificações amplas e quatro de migração. Com o App Server simulado, um projeto sem Git passou por leitura, discussão, criação de Spec, edição de código existente, teste aprovado, revogação, retomada e interrupção. O Antigravity 1.5.29 real carregou a ponte e negociou o perfil ACP sem prompt. Foram enviados **zero turnos reais**. Não há saldo de autorização anterior reutilizável.
+
+A resposta e a gravação ponta a ponta com cada provedor real seguem pendentes de autorização específica, com o mesmo identificador e limites persistentes de QA em todas as tentativas. A instalação e a remoção do NSIS dependem de um Windows descartável. As seções abaixo registram os candidatos anteriores.
+
+## Histórico de 11 de dezembro — permissões do Direto e assistente local
 
 A [ADR-0028](../adr/0028-permissoes-nativas-e-zero-cota.md) detalha as permissões do Direto. Com uma pasta aberta, **Sem arquivos** mantém a leitura da pasta e indica que o turno segue sem anexos. **Aprovar cada edição** pede decisão a cada alteração. **Editar a pasta** confirma a concessão para a conversa. **Revogar acesso** retira a permissão e interrompe o turno ativo. Sessões e Agent Dock registram ferramentas, arquivos gravados, resultados e erros. A migração 016 adiciona o registro de atividade.
 

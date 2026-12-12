@@ -1,0 +1,154 @@
+{
+  "webviewVersion": "158.0.4370.61",
+  "sha256": "986a74d224dd142fc0dd1b41f1ab52c5c319264268982dfac5cacb41ec930c03",
+  "coreSha256": "48f87f51cf7535c80de3dab6e059e334b88b50905302c5ec0bfbb389760c65cf",
+  "desktop": {
+    "providerReadsDisabled": true,
+    "checks": [
+      "Three global quota circles rendered",
+      "Release CSP blocked an unsigned inline script and loaded bundled fonts",
+      "The packaged desktop rejected an unlisted method and malformed settings parameters",
+      "Opened the source file from Explorer in the Unicode project without Git",
+      "The packaged watcher refreshed the clean editor after an external change",
+      "A concurrent packaged shell could not replace the endpoint or its current token",
+      "Restart rotated the tool token and rejected the previous credential",
+      "The selected and still registered project resumed watching after a core restart",
+      "The isolated core restarted automatically after an abrupt exit and answered the tool client",
+      "Conflict comparison preserved the disk and cancel preserved the draft before confirmed reload",
+      "The packaged editor recreated an externally deleted file after confirmation",
+      "Cancelling the native folder picker preserved the registry and active project",
+      "The picker registered only the exact Unicode fixture without Git and Explorer opened its file",
+      "The picker reactivated an existing ID without adding a duplicate and the UI switched back",
+      "Project switch preserved separate editor buffers and write destinations for the same path",
+      "Switching dark to light changed the computed ground color",
+      "Packaged settings reconciled local storage and measured process RAM with three official quota circles",
+      "Native confirmation gated archive and restore, with byte-identical evidence recovered",
+      "Applied and simulated a schema v2 routing policy from the packaged shell",
+      "Packaged dispatch options and preview refused the exact target without authenticated coverage",
+      "The same Dispatcher composer, local conversation and draft were preserved through all three placements",
+      "Zero-Cota prompts rendered deterministic local answers",
+      "Saved a structured task plan through the packaged desktop",
+      "Created a task with Spec AC-1 and followed the Antigravity fixture through its persisted events to completion",
+      "Native confirmation ran the deterministic Verify step on the isolated Git fixture",
+      "Recommendations used the active routing policy and kept unauthenticated candidates ineligible",
+      "Project and task context retained revisions and protected decisions with scoped resource measurements",
+      "Reviewed an isolated commit and confirmed its local review ref without touching the original checkout",
+      "Attributed a fixture interactive turn to a task and persisted native Verify and report evidence",
+      "Native login and automatic continuation rejected forged consent and catalog preferences used isolated data",
+      "Prompt Lab assembled an explicitly chosen project file, sanitized the preview and saved the prompt",
+      "The lower panel started an approved manual ConPTY, displayed command output and closed",
+      "Created a task on the Git fixture and rendered its deterministic report",
+      "Verify ran via native consent and its persisted event appeared both in the Agent Dock and in the task report",
+      "Paused after progress, handed off to Codex from the task, restarted the core mid-run, and completed the recovered checkpoint in Claude",
+      "Zero-Cota, Routing Studio and the Radar displayed projections from the same fixture runs",
+      "The local tool credential could not start a fixture via the supervised core",
+      "The distributed CLI authenticated the supervised Windows handle and rejected a different pipe and unprotected registration",
+      "The packaged Direct composer exposed governed send and omitted fixture controls",
+      "The desktop displayed unavailable provider readings, prepared a blocked turn, and rejected forged native approval",
+      "Integrated title bar maximized and restored the native window",
+      "F11 entered and left native fullscreen",
+      "QA-02 covered all six logical viewport and theme combinations on the packaged WebView",
+      "The Radar separated current, absent, unavailable and expired quota, with one synthetic UI startup marker",
+      "Close cancellation preserved the draft, discard preserved the disk and the direct app children exited",
+      "The app relaunched with the prior active Git project after normal shutdown",
+      "The tool token can read the packaged registry and cannot remove a project",
+      "Relaunch restored the structured plan in both formats of the task report",
+      "Relaunch restored persisted Verify evidence and regenerated the report with the recovered checkpoint",
+      "The relaunched workspace hydrated and closed with its direct children"
+    ],
+    "observedUpperBoundsMs": {
+      "chromeVisibleMs": 2767,
+      "registryRespondedMs": 2806,
+      "explorerReadableMs": 3296,
+      "watcherRecoveredMs": 1654,
+      "crashRecoveredMs": 3000
+    },
+    "matrix": [
+      {
+        "viewport": [
+          1280,
+          720
+        ],
+        "theme": "dark",
+        "documentOverflow": false,
+        "captureCount": 5
+      },
+      {
+        "viewport": [
+          1280,
+          720
+        ],
+        "theme": "light",
+        "documentOverflow": false,
+        "captureCount": 5
+      },
+      {
+        "viewport": [
+          1440,
+          900
+        ],
+        "theme": "dark",
+        "documentOverflow": false,
+        "captureCount": 5
+      },
+      {
+        "viewport": [
+          1440,
+          900
+        ],
+        "theme": "light",
+        "documentOverflow": false,
+        "captureCount": 5
+      },
+      {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "theme": "dark",
+        "documentOverflow": false,
+        "captureCount": 5
+      },
+      {
+        "viewport": [
+          1920,
+          1080
+        ],
+        "theme": "light",
+        "documentOverflow": false,
+        "captureCount": 5
+      }
+    ]
+  },
+  "upgrade": {
+    "turnsSent": 0,
+    "checks": [
+      "Zero-Quota read the untracked project plan locally in the migrated workspace",
+      "The prior project can chat directly with its files unchanged and no Git baseline or routing policy",
+      "Welcome opened chat without a project and offered all three signed-in profiles",
+      "The native bridge rejected forged approval"
+    ]
+  },
+  "direct": {
+    "provider": "codex",
+    "fixture": true,
+    "model": "gpt-6-luna",
+    "status": "done",
+    "reason": null,
+    "readTool": true,
+    "responseMarker": true,
+    "approvedEdit": true,
+    "codeApproved": true,
+    "testApproved": true,
+    "checks": [
+      "Zero-Quota found the project plan by a natural question",
+      "Discussed the last page with read-only access and no command tool",
+      "Approved the Spec and a revision-checked source edit separately, then ran node --test",
+      "Approved project test, revoked access, resumed and interrupted the same simulated conversation",
+      "The composer showed the interruption and retained the partial response"
+    ],
+    "specContainsMarker": true,
+    "originalUnchanged": true,
+    "webviewVersion": "158.0.4370.61"
+  }
+}

@@ -82,7 +82,7 @@ Legenda de fase: **R** = correção e reformulação v0.1 (Gate v0.1-R) · **0.2
 | ED-05 | Detecção de alteração externa e conflito: comparar, recarregar ou manter a minha | R | M | Salvar sobre versão alterada no disco nunca sobrescreve em silêncio |
 | ED-06 | A edição manual **não** autoriza escrita por agentes; permissões separadas | R | M | O comando só existe no shell Tauri, sem método RPC equivalente no core |
 | ED-07 | "Abrir no VS Code" funcional via `tauri-plugin-opener` | R | D | E2E confirma a abertura do URI |
-| ED-08 | Contexto de agentes acompanha a pasta local, incluindo arquivos não rastreados e modificações sem commit | R | M | Direto, Orquestrador, delegado e sucessor leem o arquivo salvo no disco quando necessário. **Sem arquivos** significa sem anexos. [ADR-0027](../adr/0027-contexto-local-e-worktrees.md) |
+| ED-08 | Contexto de agentes acompanha a pasta local, incluindo arquivos não rastreados e modificações sem commit | R | M | Direto, Orquestrador, delegado e sucessor leem o arquivo salvo no disco quando necessário. O Direto indica **Ler a pasta** mesmo sem anexos. [ADR-0027](../adr/0027-contexto-local-e-worktrees.md) |
 | ED-09 | Permissões nativas de arquivo, terminal e ferramentas são configuráveis no HS | R | M | Codex, Claude Code e ACP exibem pedidos nativos, aprovações e revogação no Agent Dock. [ADR-0028](../adr/0028-permissoes-nativas-e-zero-cota.md) |
 
 ### 3.4 Dispatcher (DP)
@@ -91,7 +91,7 @@ Legenda de fase: **R** = correção e reformulação v0.1 (Gate v0.1-R) · **0.2
 |---|---|---|---|---|
 | DP-01 | Tela inicial; boas-vindas sem projeto com "Abrir pasta…" e recentes | R | M | Primeira abertura não mostra painéis vazios sem propósito |
 | DP-02 | Modos explícitos: Direto, Orquestrador e Zero-Cota; a troca nunca consome cota | R | M | Teste: trocar de modo não dispara RPC de despacho |
-| DP-03 | Escolha de harness, modelo e esforço na caixa de mensagem | R | M | O Direto apresenta perfis homologados da CLI autenticada. O Orquestrador aplica a política de roteamento. Bloqueios indicam a condição e a ação possível. |
+| DP-03 | Escolha de harness, modelo e esforço na caixa de mensagem | R | M | O Direto cruza as opções observadas na CLI autenticada com a versão aceita, o plano e o tier padrão. A admissão revalida o alvo exato. O Orquestrador aplica a política de roteamento. Bloqueios indicam a condição e a ação possível. |
 | DP-04 | Nenhuma troca silenciosa de modelo ou provedor | R | M | O envio usa exatamente o modelo escolhido ou é recusado com motivo |
 | DP-05 | Prévia local (0 tokens) do guard, permissão, worktree e cota antes de enviar | R (prévia) / 0.2 | M | `dispatch.preview` p95 < 100 ms |
 | DP-06 | O Direto conversa com ou sem projeto e mantém a sessão no Dispatcher | R | M | Uma pasta aberta habilita leitura. **Editar a pasta** pede permissão de escrita real por conversa. |
