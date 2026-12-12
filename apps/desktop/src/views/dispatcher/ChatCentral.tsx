@@ -1,6 +1,16 @@
 import type { ChatAnswer, OperationalAttempt } from '@hs/protocol';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MessageSquare, RotateCcw, ServerOff, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  Activity,
+  BookOpen,
+  FileText,
+  KeyRound,
+  MessageSquare,
+  RotateCcw,
+  ServerOff,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import { coreCall, restartCore } from '../../lib/core';
@@ -98,6 +108,15 @@ export function ChatCentral() {
 
   const [input, setInput] = useState('');
   const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const scroll = useRef<HTMLDivElement>(null);
+  const last = turns.at(-1);
+  useEffect(() => {
+    const box = scroll.current;
+    if (last && box && mode === 'zero') {
+      const item = box.lastElementChild;
+      if (item) box.scrollTop += item.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    }
+  }, [last, mode]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [orchestrator, setOrchestrator] = useState<OrchestratorSelection | null>(null);
   const [conversation, setConversation] = useState<string | null>(null);
@@ -158,7 +177,9 @@ export function ChatCentral() {
         projectId: activeProjectId,
         text,
         locale,
-        ...(/^(?:e|mas|and|y|então|so|entonces|agora|now)\s/i.test(text) && turns.at(-1)?.question
+        ...(/^(?:e|mas|and|y|então|so|entonces|agora|now|continue|continuar|próxim[oa]|next|siguiente|abra|leia|open|read|leer|lee|mostre|show|muestra)\b/iu.test(
+          text,
+        ) && turns.at(-1)?.question
           ? { previous: turns.at(-1)?.question.slice(0, 10_000) }
           : {}),
       });
@@ -207,8 +228,8 @@ export function ChatCentral() {
 
   return (
     <section
-      className={`@container mx-auto flex h-full max-w-5xl flex-col overflow-y-auto ${
-        compact ? 'gap-2.5 px-4 py-2.5' : 'gap-4 p-4'
+      className={`relative @container mx-auto flex h-full max-w-5xl flex-col overflow-y-auto ${
+        compact ? 'gap-1.5 px-3 py-1.5' : 'gap-3 p-4'
       }`}
     >
       <header
@@ -227,7 +248,7 @@ export function ChatCentral() {
               </span>
             )}
           </div>
-          {mode !== 'direct' && (
+          {mode === 'orchestrator' && (
             <p className="text-sm text-muted">{t('view.dispatcher.description')}</p>
           )}
         </div>
@@ -263,16 +284,24 @@ export function ChatCentral() {
         </div>
       ) : (
         <>
-          {mode === 'zero' && <QuickChips disabled={isSubmitting} onSelect={handleChipSelect} />}
-          <DraftInbox
-            key={`draft-inbox:${activeProjectId}`}
-            projectId={activeProjectId}
-            onUse={(body) => {
-              if (useUiStore.getState().activeProjectId === activeProjectId) {
-                setInput((current) => (current ? `${current}\n\n${body}` : body));
-              }
-            }}
-          />
+          <div
+            className={
+              compact
+                ? 'flex min-w-0 shrink-0 items-start gap-2 [&>details]:shrink-0 [&>details[open]]:flex-1'
+                : 'contents'
+            }
+          >
+            {mode === 'zero' && <QuickChips disabled={isSubmitting} onSelect={handleChipSelect} />}
+            <DraftInbox
+              key={`draft-inbox:${activeProjectId}`}
+              projectId={activeProjectId}
+              onUse={(body) => {
+                if (useUiStore.getState().activeProjectId === activeProjectId) {
+                  setInput((current) => (current ? `${current}\n\n${body}` : body));
+                }
+              }}
+            />
+          </div>
           {mode === 'orchestrator' && (
             <OrchestratorPanel
               projectId={activeProjectId}
@@ -282,7 +311,8 @@ export function ChatCentral() {
           )}
 
           <div
-            className={`flex-1 space-y-4 overflow-y-auto pr-1 ${compact ? 'min-h-8' : 'min-h-12'}`}
+            ref={scroll}
+            className={`relative flex-1 space-y-4 overflow-y-auto pr-1 ${compact ? 'min-h-8' : 'min-h-12'}`}
           >
             {mode !== 'zero' ? (
               <>
@@ -349,9 +379,32 @@ export function ChatCentral() {
             ) : null}
             {turns.length === 0
               ? mode === 'zero' && (
-                  <div className="rounded-xl border border-dashed border-line bg-panel/40 p-6 text-center text-sm text-muted">
-                    {t('chat.emptyThread')}
-                  </div>
+                  <section className="mx-auto max-w-3xl py-4">
+                    <h2 className="mb-3 font-head text-lg font-semibold">{t('zero.topic')}</h2>
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(210px,100%),1fr))] gap-2">
+                      {(['specs', 'agents', 'plans', 'permissions'] as const).map((key) => {
+                        const Icon = {
+                          specs: FileText,
+                          agents: Activity,
+                          plans: BookOpen,
+                          permissions: KeyRound,
+                        }[key];
+                        const question = t(`zero.${key}`);
+                        return (
+                          <button
+                            type="button"
+                            className="flex items-center gap-3 rounded-xl border border-line bg-panel p-4 text-left text-sm font-medium hover:border-accent hover:bg-hover"
+                            key={key}
+                            onClick={() => handleChipSelect(question)}
+                          >
+                            <Icon className="shrink-0 text-accent" size={19} />
+                            {question}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="sr-only">{t('chat.emptyThread')}</p>
+                  </section>
                 )
               : turns.map((turn) => (
                   <div key={turn.id} className="space-y-2.5">
@@ -384,6 +437,7 @@ export function ChatCentral() {
           </div>
 
           <Composer
+            compact={compact}
             key={activeProjectId}
             projectId={activeProjectId}
             mode={mode}

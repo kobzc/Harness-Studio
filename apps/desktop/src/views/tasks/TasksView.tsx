@@ -12,6 +12,7 @@ import { useT } from '../../i18n';
 import { coreCall, subscribeCoreNotification } from '../../lib/core';
 import { useUiStore } from '../../store/ui';
 import { ReportView } from './ReportView';
+import { SpecBuilder } from './SpecBuilder';
 import { SpecStatusList } from './SpecStatusList';
 import { TaskDetail, VerifyProgressPanel, type VerifyProgressStep } from './TaskDetail';
 
@@ -177,6 +178,7 @@ function TasksWorkspace({ projectId }: { projectId: string }) {
           </button>
         ) : null}
       </header>
+      <SpecBuilder key={projectId} projectId={projectId} tasks={tasks} select={setSelectedTaskId} />
 
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="space-y-5 lg:col-span-5">

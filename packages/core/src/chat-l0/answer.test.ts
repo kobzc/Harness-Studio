@@ -206,6 +206,16 @@ describe('answerChatLayer0 (zero-quota deterministic chat)', () => {
       text: 'Próxima parte',
     });
     expect(next.blocks[0]?.data).toEqual({ text: 'final' });
+    writeFileSync(join(repoDir, 'SPEC-checkout.md'), '# Checkout');
+    const specs = await answerChatLayer0({ ...input, text: 'Quais Specs existem?' });
+    expect(JSON.stringify(specs.blocks)).not.toContain('PLANO_PORTFOLIO');
+    expect(JSON.stringify(specs.blocks)).toContain('SPEC-checkout.md');
+    const selected = await answerChatLayer0({
+      ...input,
+      text: 'Abra a primeira',
+      previous: 'Quais Specs existem?',
+    });
+    expect(selected.blocks[0]?.data).toEqual({ text: '# Checkout' });
     const permissions = await answerChatLayer0({
       ...input,
       text: 'Como mudar as permissões do Claude?',

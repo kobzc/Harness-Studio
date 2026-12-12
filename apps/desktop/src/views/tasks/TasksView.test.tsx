@@ -72,6 +72,8 @@ describe('TasksView', () => {
           return {};
         }
         switch (args.method) {
+          case 'projects.list':
+            return [];
           case 'tasks.list':
             return [...tasks];
           case 'runs.list':

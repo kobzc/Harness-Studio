@@ -22,6 +22,7 @@
     "allow-fs-list-files",
     "allow-fs-search-files",
     "allow-fs-read-file",
+    "allow-preview-open",
     "allow-terminal-open",
     "allow-terminal-control",
     "allow-fs-write-file",

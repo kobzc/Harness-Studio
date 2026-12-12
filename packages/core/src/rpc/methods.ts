@@ -2,6 +2,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AppLocaleSchema,
+  activeCoordinator,
   CacheAffinitySchema,
   CacheThresholdSchema,
   CatalogPreferenceSchema,
@@ -197,6 +198,7 @@ export class RpcMethodRegistry {
 }
 
 export interface CoreMethodDeps {
+  companion?: import('../companion/service.js').Companion;
   supervised?: boolean;
   storage?: StorageService;
   providerRegistry?: ProviderRegistry;
@@ -522,6 +524,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     handler: (rawParams) => {
       const { id } = rawParams as z.infer<typeof ProjectsSetActiveParamsSchema>;
       try {
+        deps.companion?.stop();
         deps.projects.setActive(id);
         return {};
       } catch (err) {
@@ -535,6 +538,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     handler: (rawParams) => {
       const { id } = rawParams as z.infer<typeof ProjectsIdParamsSchema>;
       try {
+        deps.companion?.stop();
         return deps.projects.open(id);
       } catch (err) {
         throwProjectRpcError(err);
@@ -568,6 +572,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
     handler: (rawParams) => {
       const { id } = rawParams as z.infer<typeof ProjectsIdParamsSchema>;
       try {
+        if (deps.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) === id) deps.companion?.stop();
         const { rootPath } = deps.projects.remove(id);
         deps.broadcast?.('projects.removed', { id, rootPath });
         return {};
@@ -1848,6 +1853,29 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       return deps.repos.drafts.list({ projectId, status: 'new' }, 20);
     },
   });
+  registry.register('companion.start', {
+    paramsSchema: DispatchProjectSchema.extend({ nativeApproved: z.literal(true) }),
+    handler: async (raw, ctx) => {
+      const { projectId } = DispatchProjectSchema.parse({
+        projectId: (raw as { projectId: string }).projectId,
+      });
+      requireActiveDesktop(projectId, ctx);
+      if (!deps.companion) throw new RpcError(RPC_ERROR_CODES.UNAUTHORIZED, 'Unavailable');
+      try {
+        return await deps.companion.start(
+          projectId,
+          deps,
+          () => deps.repos.settings.get(ACTIVE_PROJECT_SETTING_KEY) === projectId,
+        );
+      } catch {
+        throw new RpcError(RPC_DOMAIN_ERROR_CODE, 'TLS_REQUIRED');
+      }
+    },
+  });
+  registry.register('companion.stop', {
+    paramsSchema: EmptyParamsSchema,
+    handler: () => deps.companion?.stop() ?? {},
+  });
   registry.register('drafts.import', {
     paramsSchema: DraftImportSchema,
     handler: (raw, ctx) => {
@@ -1887,6 +1915,14 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       handler: (_raw, ctx) => {
         desktopChat(ctx);
         return direct.providers();
+      },
+    });
+    registry.register('direct.terminal', {
+      paramsSchema: DispatchProjectSchema,
+      handler: (raw, ctx) => {
+        const { projectId } = DispatchProjectSchema.parse(raw);
+        requireActiveDesktop(projectId, ctx);
+        return direct.terminal(projectId);
       },
     });
     registry.register('direct.history', {
@@ -2030,11 +2066,13 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
             'Routing does not admit this exact target.',
           );
         }
+        const coordinator = activeCoordinator(current.policy, target.provider);
         return {
           policyVersion: deps.repos.routingPolicies.getLatest(projectId)?.policyVersion ?? 0,
           quotaFloor: current.policy.budget.quota_floor_pct,
-          coordinator: {
-            ...current.policy.orchestrator,
+          coordinator: coordinator && {
+            ...coordinator,
+            individual: current.policy.coordination === 'individual',
             budget: current.policy.budget.max_delegations_per_task,
             depth: current.policy.budget.max_depth,
           },
@@ -2087,7 +2125,17 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
           return operations.approvals.describe(projectId, runId, id);
         }),
     });
+    registry.register('approvals.claimBrowser', {
+      paramsSchema: ToolApprovalKeySchema,
+      handler: (raw, ctx) =>
+        operationCall(() => {
+          const { projectId, runId, id } = ToolApprovalKeySchema.parse(raw);
+          requireActiveDesktop(projectId, ctx);
+          return operations.approvals.claimBrowser(projectId, runId, id);
+        }),
+    });
     const ResolveToolApprovalSchema = ToolApprovalKeySchema.extend({
+      result: z.string().max(12000).optional(),
       approve: z.boolean(),
       nativeApproved: z.literal(true),
     });
@@ -2095,11 +2143,11 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
       paramsSchema: ResolveToolApprovalSchema,
       handler: (raw, ctx) =>
         operationCall(() => {
-          const { projectId, runId, id, approve } = raw as z.output<
+          const { projectId, runId, id, approve, result } = raw as z.output<
             typeof ResolveToolApprovalSchema
           >;
           requireActiveDesktop(projectId, ctx);
-          return operations.approvals.resolve(projectId, runId, id, approve);
+          return operations.approvals.resolve(projectId, runId, id, approve, result);
         }),
     });
     if (deps.supervised)
@@ -2125,7 +2173,7 @@ export function createCoreMethodRegistry(deps: CoreMethodDeps): RpcMethodRegistr
             try {
               const guard = routeGuard(projectId, ctx, true);
               const route = guard(ticket.taskId, ticket.target, 'read_only', ticket.role);
-              if (route.coordinator.mode === 'semi_autonomous') {
+              if (route.coordinator?.mode === 'semi_autonomous') {
                 const prepared = await operations.prepareDelegation(project, ticket.id, guard);
                 if (prepared.authorization === 'requires_confirmation')
                   await operations.confirm(projectId, prepared.id, guard);

@@ -188,9 +188,10 @@ export interface DelegationRequest extends z.infer<typeof DelegationRequestSchem
 
 export const ToolApprovalKeySchema = OperationalRunSchema.extend({ id: z.uuid() });
 export interface ToolApproval {
+  remoteReview?: boolean;
   id: string;
   runId: string;
-  operation: 'read_file' | 'isolated_patch' | 'project_patch' | 'project_command';
+  operation: 'read_file' | 'isolated_patch' | 'project_patch' | 'project_command' | 'browser';
   paths: string[];
   detail?: string;
   expiresAt: string;

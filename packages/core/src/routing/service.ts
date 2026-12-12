@@ -157,10 +157,14 @@ export function evaluateRoutingPolicyCoverage(
     }
   };
 
-  // 1. Validate orchestrator cell.
-  evaluateTarget('orchestrator', 'primary', policy.orchestrator.provider, {
-    model: policy.orchestrator.model,
-  });
+  if (policy.version === 2 && policy.coordination === 'individual') {
+    for (const provider of PROVIDER_IDS) {
+      const profile = policy.individual?.[provider];
+      if (profile) evaluateTarget('orchestrator', 'primary', provider, profile);
+    }
+  } else if (policy.version !== 2 || policy.coordination !== 'none') {
+    evaluateTarget('orchestrator', 'primary', policy.orchestrator.provider, policy.orchestrator);
+  }
 
   if (policy.version === 2) {
     for (const role of ROUTING_ROLES) {

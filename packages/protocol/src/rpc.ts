@@ -468,7 +468,16 @@ export interface RpcMethods {
   'runs.events': { params: z.input<typeof FixtureEventsSchema>; result: FixtureEventPage };
   'runs.stop': { params: z.input<typeof FixtureStopSchema>; result: FixtureRunSummary };
   'dispatch.options': { params: { projectId: string }; result: DispatchOption[] };
+  'companion.start': {
+    params: { projectId: string };
+    result: { url: string; token: string; expiresAt: string };
+  };
+  'companion.stop': { params: Record<string, never>; result: Record<string, never> };
   'direct.providers': { params: Record<string, never>; result: DirectProvider[] };
+  'direct.terminal': {
+    params: { projectId: string };
+    result: import('./direct-chat.js').AgentTerminalEntry[];
+  };
   'direct.history': {
     params: z.input<typeof DirectHistorySchema>;
     result: { conversations: DirectConversation[]; turns: DirectTurn[]; hasOlder?: boolean };

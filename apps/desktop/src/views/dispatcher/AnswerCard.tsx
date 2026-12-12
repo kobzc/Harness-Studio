@@ -1,16 +1,20 @@
 import type { ChatAnswer, ChatAnswerBlock } from '@hs/protocol';
 import {
+  Activity,
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
   Clock,
   Database,
+  FileText,
   Info,
   XCircle,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type Formatters, useT } from '../../i18n';
+import { useLayoutStore } from '../../store/layout';
 import { isNavigableViewId, navigateToView } from '../../workspace/navigation';
+import { fileTab } from '../explorer/tabs';
 
 type BlockTone = 'info' | 'warning' | 'success' | 'error';
 
@@ -25,6 +29,7 @@ interface TableBlockPayload {
 }
 
 interface ListItemPayload {
+  path?: string;
   label: string;
   detail?: string;
   prompt?: string;
@@ -174,7 +179,7 @@ function nextUniqueKey(base: string, seen: Map<string, number>): string {
   return count === 1 ? base : `${base}#${count}`;
 }
 
-function renderTableBlock(data: unknown, fmt: Formatters) {
+function renderTableBlock(data: unknown, fmt: Formatters, details: string) {
   if (!isPlainRecord(data) || !Array.isArray(data.headers) || !Array.isArray(data.rows)) {
     return null;
   }
@@ -200,29 +205,47 @@ function renderTableBlock(data: unknown, fmt: Formatters) {
   });
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-line bg-ground/50">
-      <table className="min-w-full border-collapse text-left text-xs">
-        <thead className="border-b border-line bg-panel/80 text-muted">
-          <tr>
-            {headerEntries.map((header) => (
-              <th key={header.key} className="px-3 py-2 font-medium">
-                {header.label}
-              </th>
+    <div className="space-y-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-2">
+        {rowEntries.slice(0, 6).map(({ rowKey, cells }) => (
+          <div key={rowKey} className="rounded-xl border border-line bg-surface p-3">
+            <strong className="break-words font-head text-sm">{cells[0]?.value}</strong>
+            {cells.slice(1, 4).map(({ key, value }, i) => (
+              <div key={key} className="mt-1 flex justify-between gap-2 text-xs">
+                <span className="text-muted">{headerEntries[i + 1]?.label}</span>
+                <span className="break-all">{renderCellValue(value, fmt)}</span>
+              </div>
             ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-line/70 text-fg">
-          {rowEntries.map((row) => (
-            <tr key={row.rowKey} className="hover:bg-hover">
-              {row.cells.map((cell) => (
-                <td key={cell.key} className="px-3 py-2 align-top">
-                  {renderCellValue(cell.value, fmt)}
-                </td>
+          </div>
+        ))}
+      </div>
+      <details className="overflow-x-auto rounded-lg border border-line bg-ground/50">
+        <summary className="cursor-pointer p-2 text-xs text-muted">
+          {details} ({rowEntries.length})
+        </summary>
+        <table className="min-w-full border-collapse text-left text-xs">
+          <thead className="border-b border-line bg-panel/80 text-muted">
+            <tr>
+              {headerEntries.map((header) => (
+                <th key={header.key} className="px-3 py-2 font-medium">
+                  {header.label}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-line/70 text-fg">
+            {rowEntries.map((row) => (
+              <tr key={row.rowKey} className="hover:bg-hover">
+                {row.cells.map((cell) => (
+                  <td key={cell.key} className="px-3 py-2 align-top">
+                    {renderCellValue(cell.value, fmt)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
     </div>
   );
 }
@@ -232,6 +255,71 @@ function normalizeListItem(item: string | ListItemPayload): ListItemPayload {
     return { label: item };
   }
   return item;
+}
+
+function LocalEntries({
+  items,
+  disabled,
+  ask,
+}: {
+  items: ListItemPayload[];
+  disabled: boolean;
+  ask?: (prompt: string) => void;
+}) {
+  const { t } = useT();
+  const seen = new Map<string, number>();
+  return (
+    <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-2">
+      {items.map((item) => {
+        const path = item.path;
+        return (
+          <li
+            key={nextUniqueKey(item.label, seen)}
+            className="min-w-0 space-y-2 rounded-xl border border-line bg-surface px-3 py-3"
+          >
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              {path ? (
+                <FileText size={17} className="shrink-0 text-accent" />
+              ) : (
+                <Activity size={16} className="shrink-0 text-ok" />
+              )}
+              <span className="break-all">{item.label}</span>
+              {item.badge && (
+                <span className="ml-auto rounded bg-ok-soft px-2 py-1 text-xs text-ok">
+                  {item.badge}
+                </span>
+              )}
+            </div>
+            {item.detail && (
+              <p className="whitespace-pre-wrap break-words text-xs text-muted">{item.detail}</p>
+            )}
+            <div className="flex flex-wrap gap-3 text-xs text-accent">
+              {path && (
+                <button
+                  type="button"
+                  className="hover:underline"
+                  disabled={disabled}
+                  onClick={() => useLayoutStore.getState().openTab(fileTab(path))}
+                >
+                  {t('zero.open')}
+                </button>
+              )}
+              {item.prompt && (
+                <button
+                  type="button"
+                  className="hover:underline"
+                  disabled={disabled}
+                  onClick={() => ask?.(item.prompt ?? '')}
+                >
+                  {path ? t('zero.read') : item.label}
+                </button>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function renderListBlock(
@@ -245,6 +333,8 @@ function renderListBlock(
   }
   const payload = data as unknown as ListBlockPayload;
   const items = payload.items.map(normalizeListItem);
+  if (intent === 'project_files' && items.length)
+    return <LocalEntries items={items} disabled={disabled} ask={onAskSuggestion} />;
   const isSuggestionList =
     intent === 'unknown' || items.some((item) => typeof item.prompt === 'string');
 
@@ -346,7 +436,7 @@ export function AnswerCard({ answer, disabled = false, onAskSuggestion }: Answer
       case 'text':
         return <div key={key}>{renderTextBlock(block.data)}</div>;
       case 'table':
-        return <div key={key}>{renderTableBlock(block.data, fmt)}</div>;
+        return <div key={key}>{renderTableBlock(block.data, fmt, t('studio.details'))}</div>;
       case 'list':
         return (
           <div key={key}>
@@ -362,17 +452,15 @@ export function AnswerCard({ answer, disabled = false, onAskSuggestion }: Answer
     <article
       data-testid="chat-answer-card"
       data-intent={answer.intent}
-      className="space-y-3 rounded-xl border border-line bg-panel/75 p-4"
+      className="relative space-y-3 rounded-xl border border-line bg-panel/75 p-4"
     >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line/80 pb-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full border border-ok/40 bg-ok-soft px-2.5 py-0.5 text-[11px] font-medium text-fg">
-            {t('chat.cardBadge')}
+          <span className="sr-only">{t('chat.cardBadge')}</span>
+          <span className="grid size-6 place-content-center rounded-md bg-accent-soft text-accent">
+            <Database size={15} aria-hidden="true" />
           </span>
-          <span className="rounded-full border border-line-strong bg-surface-2/80 px-2 py-0.5 text-[11px] font-medium text-fg">
-            {t(`chat.intent.${answer.intent}`)}
-          </span>
-          <h3 className="text-sm font-semibold text-fg">{answer.title}</h3>
+          <h3 className="font-head text-base font-semibold text-fg">{answer.title}</h3>
         </div>
 
         <time
@@ -390,12 +478,14 @@ export function AnswerCard({ answer, disabled = false, onAskSuggestion }: Answer
 
       <div className="space-y-3">{answer.blocks.map(renderBlock)}</div>
 
-      <footer
+      <details
         data-testid="chat-answer-sources"
         className="flex flex-wrap items-center gap-1.5 border-t border-line/80 pt-2.5 text-[11px] text-muted"
       >
-        <Database className="h-3 w-3 shrink-0 text-subtle" aria-hidden="true" />
-        <span className="font-medium text-muted">{t('chat.sourcesLabel')}:</span>
+        <summary className="cursor-pointer">
+          <Database className="mr-1 inline h-3 w-3 text-subtle" aria-hidden="true" />
+          <span className="font-medium text-muted">{t('chat.sourcesLabel')}</span>
+        </summary>
         {answer.sources.map((source) => (
           <span
             key={source}
@@ -404,7 +494,7 @@ export function AnswerCard({ answer, disabled = false, onAskSuggestion }: Answer
             {source}
           </span>
         ))}
-      </footer>
+      </details>
     </article>
   );
 }

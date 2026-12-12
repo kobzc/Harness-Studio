@@ -5,6 +5,7 @@ import { type MessageKey, useT } from '../../i18n';
 import { matchFiles } from '../../lib/fileMatch';
 import { useActiveProject, useProjectActions } from '../../lib/projects';
 import { useLayoutStore } from '../../store/layout';
+import { navigateToView } from '../../workspace/navigation';
 import { ChangesMode } from './ChangesMode';
 import { fsErrorText } from './fsErrorText';
 import { MapMode } from './MapMode';
@@ -220,6 +221,14 @@ export function ExplorerView() {
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="flex w-full items-center gap-2 rounded-md bg-panel px-2 py-1.5 text-xs text-accent hover:bg-hover"
+          onClick={() => navigateToView('tasks')}
+        >
+          <FileText size={14} />
+          {t('sdd.open')}
+        </button>
         <label className="flex items-center gap-1.5 rounded-md border border-line bg-ground px-2 focus-within:border-accent">
           <Search className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
           <input

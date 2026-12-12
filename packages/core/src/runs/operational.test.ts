@@ -1482,9 +1482,13 @@ describe('native provider control boundary', () => {
     expect(service.delegations.get(project.id, next.id).childRunId).toBe(peer.id);
   }, 20_000);
 
-  it.each([claudeTarget, agyTarget])(
-    'admits a mocked $provider coordinator under the same scoped MCP policy',
-    async (destination) => {
+  it.each([
+    [claudeTarget, false],
+    [agyTarget, false],
+    [claudeTarget, true],
+  ] as const)(
+    'enforces MCP delegation scope for %j (individual %s)',
+    async (destination, individual) => {
       const project = store.repos.projects.add({
         rootPath: root,
         allowedProviders: [destination.provider, 'codex'],
@@ -1534,7 +1538,7 @@ describe('native provider control boundary', () => {
                 name: 'hs_delegate_peer',
                 arguments: { target, role: 'review', prompt: 'Review the local change.' },
               });
-              expect(queued.result.isError).toBeUndefined();
+              expect(queued.result.isError).toBe(individual ? true : undefined);
               return {
                 status: 'done',
                 effectsUnknown: false,
@@ -1561,6 +1565,7 @@ describe('native provider control boundary', () => {
       const route = () => ({
         ...guard(),
         coordinator: {
+          individual,
           provider: destination.provider,
           model: destination.model,
           mode: 'copilot' as const,
@@ -1576,9 +1581,11 @@ describe('native provider control boundary', () => {
       await vi.waitFor(() => expect(store.get(project.id, run.id)?.status).toBe('done'), {
         timeout: 5000,
       });
-      expect(service.delegations.list(project.id)).toEqual([
-        expect.objectContaining({ parentRunId: run.id, role: 'review', mode: 'copilot' }),
-      ]);
+      expect(service.delegations.list(project.id)).toEqual(
+        individual
+          ? []
+          : [expect.objectContaining({ parentRunId: run.id, role: 'review', mode: 'copilot' })],
+      );
       expect(service.delegations.findAutomatic(project.id)).toBeUndefined();
     },
     20_000,

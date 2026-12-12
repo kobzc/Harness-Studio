@@ -20,7 +20,7 @@ type Directory = { entries: { name: string; directory: boolean }[]; nextOffset: 
 const doc =
   /(?:^|[\s_./-])(?:specs?|especifica[^\s_./-]*|architecture|arquitetura|arquitectura|plans?|planos?|planejamento|adr|roadmap|requisitos)(?:[\s_./-]|\d|$)/iu;
 const documents =
-  /\b(specs?|especificac\w*|planos?|planning|planejamento|architecture|arquitetura|arquitectura|adr)\b/;
+  /\b(sdd|plans?|specs?|especificac\w*|planos?|planning|planejamento|architecture|arquitetura|arquitectura|adr)\b/;
 const listing = /\b(arquivos?|files?|archivos?|pastas?|folders?)\b/;
 const talks = /\b(conversas?|conversations?|sessions?|sessoes|sesiones|chats?)\b/;
 const agents = /\b(agentes?|agents?|harnesses?)\b/;
@@ -48,7 +48,9 @@ const t = (locale: AppLocale, pt: string, en: string, es: string) =>
 function textBlock(text: string): ChatAnswerBlock {
   return { kind: 'text', data: { text } };
 }
-function listBlock(items: { label: string; detail?: string; prompt?: string }[]): ChatAnswerBlock {
+function listBlock(
+  items: { label: string; detail?: string; prompt?: string; path?: string; badge?: string }[],
+): ChatAnswerBlock {
   return { kind: 'list', data: { items } };
 }
 
@@ -216,6 +218,54 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
 
   const profiles =
     /\b(modelos?|models?|efforts?|esforcos?|esfuerzos?|assinaturas?|subscriptions?|suscripciones?)\b/;
+  if (
+    /\b(sdd|spec driven|spec kit)\b/.test(normalized) &&
+    !listing.test(normalized) &&
+    !documents.test(normalized.replace(/sdd|spec kit|spec driven/g, ''))
+  ) {
+    return answer(
+      'SDD',
+      ['tasks', 'project.local'],
+      [
+        textBlock(
+          t(
+            locale,
+            'Registre os requisitos, defina o aceite e organize as etapas. A aprovação salva a versão local. Enviar ao agente é uma ação separada.',
+            'Record requirements, define acceptance and organize steps. Approval saves the local version. Sending to an agent is a separate action.',
+            'Registra los requisitos, define la aceptación y organiza las etapas. La aprobación guarda la versión local. El envío al agente es una acción separada.',
+          ),
+        ),
+        {
+          kind: 'link',
+          data: {
+            label: t(locale, 'Preparar Spec', 'Prepare Spec', 'Preparar Spec'),
+            view: 'tasks',
+          },
+        },
+      ],
+    );
+  }
+  if (/\b(roteamento|routing|enrutamiento|orcamento|presupuesto|budget)\b/.test(normalized)) {
+    const version = repos.routingPolicies.getLatest(project.id)?.policyVersion;
+    return answer(
+      'Routing Studio',
+      ['routing_policies'],
+      [
+        textBlock(
+          version
+            ? `v${version}`
+            : t(locale, 'Sem política salva', 'No saved policy', 'Sin política guardada'),
+        ),
+        {
+          kind: 'link',
+          data: {
+            label: t(locale, 'Editar perfis', 'Edit profiles', 'Editar perfiles'),
+            view: 'routing',
+          },
+        },
+      ],
+    );
+  }
   if (profiles.test(normalized) || (provider && profiles.test(previous))) {
     const connections =
       direct?.providers().filter((row) => !provider || row.connection.provider === provider) ?? [];
@@ -338,6 +388,7 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
   if (
     talks.test(normalized) ||
     agents.test(normalized) ||
+    /\b(atividades?|activity|activities|actividad|entregas?|deliveries)\b/.test(normalized) ||
     (followup.test(normalized) &&
       (agents.test(previous) || talks.test(previous)) &&
       (doing.test(normalized) || completion.test(normalized)))
@@ -346,7 +397,8 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
     const conversations = directHistory?.conversations ?? [];
     const operationList = operations?.store.list(project.id) ?? [];
     const done = completion.test(normalized);
-    const actionable = doing.test(normalized) || agents.test(normalized) || done;
+    const actionable =
+      !talks.test(normalized) || doing.test(normalized) || agents.test(normalized) || done;
     if (!actionable) {
       const db = direct?.storeSummary(project.id);
       const total = db?.total ?? conversations.length;
@@ -374,17 +426,26 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
       );
     }
     const turns = (directHistory?.turns ?? [])
-      .filter(({ status }) => status === (done ? 'done' : 'running'))
+      .filter(
+        ({ status, conversationId }) =>
+          (!provider ||
+            conversations.some(
+              (chat) => chat.id === conversationId && chat.target.provider === provider,
+            )) &&
+          status === (done ? 'done' : 'running'),
+      )
       .reverse();
     const items = turns.slice(0, 15).map((turn) => {
       const chat = conversations.find((entry) => entry.id === turn.conversationId);
       const files = turn.tools?.filter(({ state }) => state === 'file').map(({ name }) => name);
       return {
         label: `${chat?.target.provider ?? ''} · ${turn.prompt.slice(0, 120)}`,
+        badge: String(turn.status),
         detail: (done ? files?.join(', ') || turn.response.slice(0, 360) : turn.activity) ?? '',
       };
     });
     for (const run of operationList
+      .filter((run) => !provider || run.provider === provider)
       .filter(({ status }) =>
         done ? status === 'done' : status === 'running' || status === 'starting',
       )
@@ -392,6 +453,7 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
       const task = repos.tasks.getById(run.taskId);
       items.push({
         label: `${run.provider} · ${task?.title ?? run.id}`,
+        badge: run.status,
         detail: done ? (run.result?.slice(0, 360) ?? '') : run.status,
       });
     }
@@ -443,7 +505,17 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
       ],
     );
   }
-  const docsOnly = documents.test(normalized) && !pending.test(normalized);
+  const ordinal = normalized.match(
+    /\b(primeir[oa]|first|primer[oa]?|segund[oa]|second|terceir[oa]|third|tercer[oa]?|[1-9]\d?)\b/,
+  )?.[1];
+  const pick =
+    ordinal &&
+    /\b(abr[ae]|leia|ler|open|read|leer|lee|mostre|show|muestra)\b/.test(normalized) &&
+    documents.test(normalizeChatQuery(input.previous ?? ''))
+      ? ordinal
+      : null;
+  const query = pick ? normalizeChatQuery(input.previous ?? '') : normalized;
+  const docsOnly = documents.test(query) && !pending.test(query);
   if (listing.test(normalized) || docsOnly) {
     const list = files().find(({ name }) => name === 'list_project_files');
     const readDir = async (path: string): Promise<Directory> => {
@@ -479,9 +551,36 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
           }
         }
       }
-      const relevant = found.filter(
-        (entry) => !docsOnly || (!entry.directory && doc.test(entry.path)),
-      );
+      const specs = /\b(specs?|especificac\w*|sdd)\b/.test(query);
+      const plans = /\b(planos?|plans?|planejamento|planning)\b/.test(query);
+      const relevant = found.filter((entry) => {
+        if (!docsOnly) return true;
+        if (entry.directory || !doc.test(entry.path)) return false;
+        if (specs === plans) return true;
+        return specs
+          ? /(?:^|[\s_./-])(?:specs?|especifica|sdd)/iu.test(entry.path)
+          : /(?:^|[\s_./-])(?:plan|roadmap)/iu.test(entry.path);
+      });
+      if (pick) {
+        const index = /^\d/.test(pick)
+          ? Number(pick)
+          : /^(seg|sec)/.test(pick)
+            ? 2
+            : /^(ter|thi)/.test(pick)
+              ? 3
+              : 1;
+        const selected =
+          relevant[
+            (Number(query.match(/\b(?:pagina|page)\s+(\d+)/)?.[1] ?? 1) - 1) * 40 + index - 1
+          ];
+        if (!selected || selected.path.includes('"'))
+          return answer(fileTitle, ['project.local'], [textBlock(unavailable)]);
+        return answerWorkspace({
+          ...input,
+          text: `read "${selected.path}"`,
+          previous: undefined,
+        });
+      }
       const start = Math.max(1, Number(normalized.match(/\b(?:pagina|page)\s+(\d+)/)?.[1] ?? 1));
       const offset = (start - 1) * 40;
       return answer(
@@ -494,7 +593,7 @@ export async function answerWorkspace(input: Input): Promise<ChatAnswer | undefi
                   relevant.slice(offset, offset + 40).map(({ path, directory }) => ({
                     label: directory ? `${path}/` : path,
                     ...(!directory
-                      ? { prompt: `${t(locale, 'Ler', 'Read', 'Leer')} "${path}"` }
+                      ? { path, prompt: `${t(locale, 'Ler', 'Read', 'Leer')} "${path}"` }
                       : {}),
                   })),
                 ),

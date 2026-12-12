@@ -119,6 +119,13 @@ export function AgentDock() {
           <div className="space-y-2">
             <Bot className="mx-auto size-6 text-subtle" aria-hidden="true" />
             <p className="text-xs text-muted">{t('workspace.dock.empty')}</p>
+            <button
+              type="button"
+              className="rounded-lg border border-line px-3 py-2 text-xs text-accent hover:bg-hover"
+              onClick={() => useLayoutStore.getState().showSidebar('sessions')}
+            >
+              {t('direct.history')}
+            </button>
           </div>
         </div>
       )}

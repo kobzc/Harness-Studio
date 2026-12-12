@@ -66,7 +66,7 @@ export interface OrchestratorConfig {
   mode: OrchestratorMode;
 }
 
-export const OrchestratorConfigSchema: z.ZodType<OrchestratorConfig> = z
+export const OrchestratorConfigSchema = z
   .object({
     provider: ProviderIdSchema,
     model: z.string().min(1),

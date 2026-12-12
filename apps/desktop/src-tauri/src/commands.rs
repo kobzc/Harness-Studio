@@ -51,6 +51,37 @@ pub async fn core_call(
         Access::ConfirmGitBaseline { project_id } => {
             confirm_git_baseline(&state, &window, project_id).await
         }
+        Access::Companion => {
+            let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
+            let revision = *state.selection.revision.lock().await;
+            let locale = call_core(&state, "settings.get", json!({"key":"locale"})).await?;
+            let text = match locale.as_str() {
+                Some("en") => "Start private HTTPS for 30 minutes? The key grants access to conversations, tasks, reviews and drafts.",
+                Some("es") => "¿Activar HTTPS privado por 30 minutos? La clave da acceso a conversaciones, tareas, revisiones y borradores.",
+                _ => "Ativar HTTPS privado por 30 minutos? A chave dá acesso a conversas, tarefas, revisões e rascunhos.",
+            };
+            let (send, receive) = oneshot::channel();
+            window
+                .dialog()
+                .message(text)
+                .title("Harness Studio")
+                .parent(&window)
+                .kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancel)
+                .show(move |ok| {
+                    let _ = send.send(ok);
+                });
+            if !receive.await.unwrap_or(false) {
+                return Err(denied());
+            }
+            let _selection = state.selection.current(revision).await.ok_or_else(denied)?;
+            call_core(
+                &state,
+                &method,
+                json!({"projectId":params["projectId"],"nativeApproved":true}),
+            )
+            .await
+        }
         Access::DirectSend => direct_send(&state, &window, params).await,
         Access::ConfirmOperation { project_id } => {
             confirm_operation(&state, &window, project_id, &params).await
@@ -357,7 +388,7 @@ async fn confirm_tool(
         let _dialog = state.selection.dialog.try_lock().map_err(|_| denied())?;
         let revision = *state.selection.revision.lock().await;
         let key = json!({ "projectId": params["projectId"], "runId": params["runId"], "id": params["id"] });
-        let card = call_core(state, "approvals.describe", key).await?;
+        let card = call_core(state, "approvals.describe", key.clone()).await?;
         let paths = card["paths"].as_array().ok_or_else(denied)?;
         let locale = call_core(state, "settings.get", json!({"key":"locale"})).await?;
         let operation = match (card["operation"].as_str(), locale.as_str()) {
@@ -376,6 +407,9 @@ async fn confirm_tool(
                 "¿Aplicar este cambio directamente en la carpeta del proyecto?"
             }
             (Some("project_patch"), _) => "Aplicar esta alteração diretamente na pasta do projeto?",
+            (Some("browser"),Some("en"))=>"Allow this preview action once? Read shares page text with the agent. Click can change data.",
+            (Some("browser"),Some("es"))=>"¿Permitir esta acción una vez? Leer comparte texto con el agente. Un clic puede cambiar datos.",
+            (Some("browser"),_)=>"Permitir esta ação uma vez na prévia? Read envia o texto da página ao agente. Click pode alterar dados.",
             (Some("project_command"), Some("en")) => "Run this command once? Project scripts run with your user privileges and can change files outside the project and access the network.",
             (Some("project_command"), Some("es")) => "¿Ejecutar este comando una vez? Los scripts se ejecutan con tus permisos y pueden modificar archivos fuera del proyecto y acceder a la red.",
             (Some("project_command"), _) => "Executar este comando uma vez? Os scripts usam suas permissões e podem alterar arquivos fora do projeto e acessar a rede.",
@@ -417,6 +451,16 @@ async fn confirm_tool(
         let accepted = receive.await.unwrap_or(false);
         let _selection = state.selection.current(revision).await.ok_or_else(denied)?;
         params["approve"] = json!(accepted);
+        if accepted && card["operation"] == "browser" {
+            let claimed = call_core(state, "approvals.claimBrowser", key).await?;
+            if claimed != card {
+                return Err(denied());
+            }
+            match crate::preview::perform(window, &card).await {
+                Ok(output) => params["result"] = json!(output),
+                Err(_) => params["approve"] = json!(false),
+            }
+        }
         params["nativeApproved"] = json!(true);
         return call_core(state, "approvals.resolve", params).await;
     }

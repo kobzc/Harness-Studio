@@ -24,35 +24,15 @@ describe('SettingsView', () => {
     useUiStore.getState().reset();
   });
 
-  it('renders every section, with the future items disabled and labelled', async () => {
+  it('renders current sections without advertising unavailable features', async () => {
     setup();
     renderWithQuery(<SettingsView />);
-    for (const name of [
-      'Aparência',
-      'Idioma',
-      'Indicadores',
-      'Gemini Dock',
-      'Cobrança',
-      'Futuro',
-    ]) {
+    for (const name of ['Aparência', 'Idioma', 'Indicadores', 'Gemini Dock', 'Cobrança']) {
       expect(screen.getByRole('heading', { name })).toBeInTheDocument();
     }
     expect(screen.getByRole('region', { name: 'Atestados' })).toBeInTheDocument();
 
-    const future = screen.getByRole('heading', { name: 'Futuro' }).closest('section');
-    const items = within(future as HTMLElement).getAllByRole('listitem');
-    expect(items).toHaveLength(2);
-    for (const item of items) {
-      expect(item).toHaveAttribute('aria-disabled', 'true');
-    }
-    expect(within(items[0] as HTMLElement).getByText(/Routing Studio v1/)).toBeInTheDocument();
-    expect(
-      within(items[0] as HTMLElement).getByText('Indisponível nesta fase · v0.3'),
-    ).toBeInTheDocument();
-    expect(within(items[1] as HTMLElement).getByText(/Sessões reais/)).toBeInTheDocument();
-    expect(
-      within(items[1] as HTMLElement).getByText('Indisponível nesta fase · v0.2'),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Futuro' })).toBeNull();
   });
 
   it('shows native Gemini controls and the observed quota disclaimer', () => {

@@ -5,7 +5,7 @@ param(
   [Parameter(Mandatory)]
   [string]$AppPath,
   [Parameter(Mandatory)]
-  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-review', 'confirm-terminal', 'confirm-storage', 'confirm-codex-pilot', 'confirm-claude-pilot', 'confirm-antigravity-pilot', 'confirm-claude-attestation', 'confirm-antigravity-attestation', 'confirm-git-baseline', 'confirm-direct-claude', 'confirm-direct-antigravity', 'confirm-direct-test-edit', 'confirm-direct-test-command', 'confirm-fixture-sum')]
+  [ValidateSet('cancel-folder', 'select-folder', 'confirm-verify', 'confirm-mobile-fixture', 'confirm-review', 'confirm-terminal', 'confirm-storage', 'confirm-codex-pilot', 'confirm-claude-pilot', 'confirm-antigravity-pilot', 'confirm-claude-attestation', 'confirm-antigravity-attestation', 'confirm-git-baseline', 'confirm-direct-claude', 'confirm-direct-antigravity', 'confirm-direct-test-edit', 'confirm-direct-test-command', 'confirm-fixture-sum')]
   [string]$Action,
   [string]$FixtureRoot,
   [string]$ExpectedPath
@@ -82,6 +82,12 @@ if ($Action.StartsWith('confirm-')) {
   $fixtureText = $dialog.FindAll($scope::Descendants,
     $condition::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text))
   $dialogText = @($fixtureText | ForEach-Object { $_.Current.Name }) -join "`n"
+  if ($Action -eq 'confirm-mobile-fixture' -and (
+    $dialogText -notmatch 'Ativar HTTPS privado por 30 minutos' -or
+    $FixtureRoot -notmatch 'hs-release-webdriver-[A-Za-z0-9]{6}$' -or
+    $ExpectedPath -ne (Join-Path $FixtureRoot 'data\mobile-cert.pem') -or
+    -not (Test-Path -LiteralPath $ExpectedPath)
+  )) { throw 'Unexpected companion approval outside the offline fixture' }
   if ($Action -eq 'confirm-direct-claude' -and $dialogText -notmatch 'uso extra est.*desativado.*Claude Code') {
     throw 'Unexpected Claude billing attestation'
   }

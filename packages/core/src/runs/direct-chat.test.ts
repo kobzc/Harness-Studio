@@ -458,8 +458,13 @@ it('runs a real project test only with one explicit command approval and no Git'
   const [card] = ops.approvals.list(project.id, start.turnId);
   if (!card) throw new Error('No command approval');
   expect(output).toBe('');
+  expect(service.terminal(project.id)).toEqual([]);
   await ops.approvals.resolve(project.id, start.turnId, card.id, true);
   await vi.waitFor(() => expect(output).toContain('test-project-ok'), { timeout: 8000 });
+  expect(service.terminal(project.id)).toMatchObject([
+    { command: 'node --test', exit: 0, output: expect.stringContaining('test-project-ok') },
+  ]);
+  expect(() => service.terminal('another-project')).toThrow();
   await vi.waitFor(() => expect(service.history(project.id).turns[0]?.status).toBe('done'));
   expect(ops.approvals.list(project.id, start.turnId)).toHaveLength(0);
 }, 15000);

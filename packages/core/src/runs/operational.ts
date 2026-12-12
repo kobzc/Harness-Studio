@@ -71,6 +71,8 @@ type Guard = (
   policyVersion: number;
   quotaFloor: number;
   coordinator?: {
+    individual?: boolean;
+    effort?: string | null;
     provider: ProviderId;
     model: string;
     mode: 'copilot' | 'semi_autonomous';
@@ -573,6 +575,7 @@ export class OperationalService {
         request.checkpointId ||
         request.target.provider !== route.coordinator?.provider ||
         request.target.model !== route.coordinator.model ||
+        (route.coordinator.effort != null && request.target.effort !== route.coordinator.effort) ||
         request.coordinator !== route.coordinator.mode ||
         route.coordinator.depth <= 1)
     )
@@ -876,6 +879,7 @@ export class OperationalService {
       (proposal.coordinator !== coordinator?.mode ||
         coordinator.provider !== proposal.target.provider ||
         coordinator.model !== proposal.target.model ||
+        (coordinator.effort != null && proposal.target.effort !== coordinator.effort) ||
         coordinator.depth <= 1)
     )
       throw new OperationError('COORDINATOR_UNAVAILABLE', 'The coordinator policy changed.');
@@ -1206,9 +1210,13 @@ export class OperationalService {
             mode: proposal.coordinator,
             policyVersion,
             budget: coordinator.budget,
-            providers: project.allowedProviders,
+            providers: coordinator.individual ? [attempt.provider] : project.allowedProviders,
             isCurrent,
             check: (target, role, access) => {
+              if (coordinator.individual && target.provider !== attempt.provider)
+                throw new Error(
+                  'The individual coordinator can only delegate within its provider.',
+                );
               if (role === 'review' && target.provider === attempt.provider)
                 throw new Error('Peer review requires a different provider.');
               if (guard(proposal.taskId, target, access, role).policyVersion !== policyVersion)

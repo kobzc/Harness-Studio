@@ -10,6 +10,7 @@ import {
 } from '../store/layout';
 import { useUiStore } from '../store/ui';
 import { useTheme } from '../theme/theme';
+import { Scheduler } from '../views/settings/Schedule';
 import { ActivityBar } from './ActivityBar';
 import { AgentDockRegion } from './AgentDockRegion';
 import { CloseAppDialog } from './CloseAppDialog';
@@ -43,6 +44,7 @@ export function WorkspaceShell() {
   useGeminiDock();
   useTheme();
 
+  const activeProjectId = useUiStore((s) => s.activeProjectId);
   const sidebar = useLayoutStore((s) => s.sidebar);
   const compact = useUiStore((s) => s.geminiDocked);
   const dock = useLayoutStore((s) => s.dock);
@@ -56,6 +58,7 @@ export function WorkspaceShell() {
       data-gemini-dock={compact || undefined}
     >
       <TopBar />
+      <Scheduler key={activeProjectId} />
       {compact && (
         <div className="flex items-center justify-end border-b border-line bg-surface px-3 py-1">
           <button

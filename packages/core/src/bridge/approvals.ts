@@ -7,7 +7,8 @@ import { OperationError } from '../runs/errors.js';
 interface Pending {
   projectId: string;
   card: ToolApproval;
-  finish: (approved: boolean) => void;
+  claimed?: boolean;
+  finish: (approved: boolean, result?: string) => void;
   revalidate: () => Promise<boolean>;
 }
 
@@ -65,6 +66,15 @@ export class ToolApprovals {
       .map((item) => item.card);
   }
 
+  forProject(projectId: string) {
+    return [...this.pending.values()]
+      .filter((item) => item.projectId === projectId)
+      .map((item) => item.card);
+  }
+  recommend(projectId: string, runId: string, id: string) {
+    const card = this.describe(projectId, runId, id);
+    card.remoteReview = true;
+  }
   describe(projectId: string, runId: string, id: string) {
     const item = this.pending.get(id);
     if (!item || item.projectId !== projectId || item.card.runId !== runId)
@@ -72,12 +82,28 @@ export class ToolApprovals {
     return item.card;
   }
 
-  async resolve(projectId: string, runId: string, id: string, approve: boolean) {
+  async claimBrowser(projectId: string, runId: string, id: string) {
+    const card = this.describe(projectId, runId, id);
+    const item = this.pending.get(id);
+    if (
+      !item ||
+      item.claimed ||
+      card.operation !== 'browser' ||
+      !(await item.revalidate()) ||
+      item.claimed ||
+      !this.pending.has(id)
+    )
+      throw new OperationError('APPROVAL_EXPIRED', 'Browser action expired.');
+    item.claimed = true;
+    return card;
+  }
+
+  async resolve(projectId: string, runId: string, id: string, approve: boolean, result?: string) {
     this.describe(projectId, runId, id);
     const item = this.pending.get(id);
     if (!item) return {};
     const allowed = approve && (await item.revalidate().catch(() => false));
-    item.finish(allowed);
+    item.finish(allowed && (item.card.operation !== 'browser' || item.claimed === true), result);
     return {};
   }
 
@@ -88,6 +114,7 @@ export class ToolApprovals {
     operation,
     paths,
     detail,
+    onResult,
     signal,
     check,
     notify,
@@ -98,13 +125,15 @@ export class ToolApprovals {
     operation: ToolApproval['operation'];
     paths: string[];
     detail?: string;
+    onResult?: (value: string) => void;
     signal: AbortSignal;
     check(): boolean;
     notify(card: ToolApproval, state: 'pending' | 'approved' | 'declined'): void;
   }): Promise<boolean> {
     const write = operation !== 'read_file';
     const validate = async () => {
-      if (operation !== 'project_command') return confinedPaths(worktree, paths, write);
+      if (operation !== 'project_command' && operation !== 'browser')
+        return confinedPaths(worktree, paths, write);
       if (paths.length || !detail || (await realpath(worktree)) !== worktree) return null;
       return [worktree];
     };
@@ -123,12 +152,13 @@ export class ToolApprovals {
       function abort() {
         finish(false);
       }
-      const finish = (approved: boolean) => {
+      const finish = (approved: boolean, result?: string) => {
         if (!this.pending.delete(id)) return;
         clearTimeout(timer);
         signal.removeEventListener('abort', abort);
         try {
           notify(card, approved ? 'approved' : 'declined');
+          if (approved && result !== undefined) onResult?.(result);
           resolve(approved);
         } catch {
           resolve(false);

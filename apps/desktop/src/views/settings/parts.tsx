@@ -22,10 +22,7 @@ export function Section({
       className="space-y-3 rounded-xl border border-line bg-panel p-5 text-fg"
     >
       <div>
-        <h3
-          id={`hs-settings-${id}`}
-          className="font-head text-xs font-semibold tracking-wide text-muted uppercase"
-        >
+        <h3 id={`hs-settings-${id}`} className="font-head text-base font-semibold text-fg">
           {title}
         </h3>
         {hint && <p className="mt-0.5 text-xs text-muted">{hint}</p>}

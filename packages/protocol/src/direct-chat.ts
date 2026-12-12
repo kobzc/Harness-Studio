@@ -18,6 +18,7 @@ export const DirectSendSchema = DirectScopeSchema.extend({
   target: DispatchTargetSchema,
   files: DirectFilesSchema,
   permission: DirectPermissionSchema.optional(),
+  browser: z.enum(['read', 'interact']).optional(),
   confirmCommands: z.literal(true).optional(),
   prompt: z.string().trim().min(1).max(10_000),
 });
@@ -43,6 +44,15 @@ export interface DirectConversation {
   files: DirectFiles;
   permission?: DirectPermission;
   title: string;
+}
+
+export interface AgentTerminalEntry {
+  id: string;
+  provider: string;
+  command: string;
+  output: string;
+  exit?: number | null;
+  truncated?: boolean;
 }
 
 export interface DirectTurn {

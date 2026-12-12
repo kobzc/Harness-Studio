@@ -1,5 +1,4 @@
 import type { GeminiDockSettings } from '@hs/protocol';
-import { Hourglass } from 'lucide-react';
 import { isLocale, type Locale, type MessageKey, useT } from '../../i18n';
 import { useQuotaOrbMode } from '../../indicators/useQuotaOrbMode';
 import { persistSetting } from '../../lib/settings';
@@ -10,6 +9,7 @@ import { ProviderConnections } from '../runs/ProviderConnections';
 import { AttestationsSection } from './AttestationsSection';
 import { BillingGuard } from './BillingSection';
 import { GeminiDockFields } from './GeminiDockSection';
+import { LocalTools } from './LocalTools';
 import { Choice, Section } from './parts';
 import { StorageMemoryView } from './StorageMemoryView';
 import { ThemeCatalog } from './ThemeCatalog';
@@ -19,11 +19,6 @@ const LOCALE_OPTIONS: ReadonlyArray<{ id: Locale; label: MessageKey }> = [
   { id: 'pt-BR', label: 'settings.locale.ptBR' },
   { id: 'en', label: 'settings.locale.en' },
   { id: 'es', label: 'settings.locale.es' },
-];
-
-const FUTURE_ITEMS: ReadonlyArray<{ label: MessageKey; version: '0.2' | '0.3' }> = [
-  { label: 'settings.future.routingStudio', version: '0.3' },
-  { label: 'settings.future.sessions', version: '0.2' },
 ];
 
 /**
@@ -80,6 +75,9 @@ export function SettingsView() {
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 p-6">
       <h2 className="font-head text-base font-semibold text-fg">{t('settings.title')}</h2>
 
+      {activeProjectId && (
+        <LocalTools key={`local-${activeProjectId}`} projectId={activeProjectId} />
+      )}
       <Section
         id="appearance"
         title={t('settings.section.appearance')}
@@ -185,24 +183,6 @@ export function SettingsView() {
       <section aria-label={t('settings.section.attestations')}>
         <AttestationsSection />
       </section>
-
-      <Section id="future" title={t('settings.section.future')} hint={t('settings.future.hint')}>
-        <ul className="space-y-1.5">
-          {FUTURE_ITEMS.map((item) => (
-            <li
-              key={item.label}
-              aria-disabled="true"
-              className="flex items-center justify-between gap-2 rounded-md border border-dashed border-line bg-surface-2 px-3 py-2 text-xs text-muted opacity-80"
-            >
-              <span>{t(item.label)}</span>
-              <span className="inline-flex items-center gap-1 text-[11px] text-subtle">
-                <Hourglass className="size-3" aria-hidden="true" />
-                {t('workspace.unavailable', { version: item.version })}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </Section>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
   type RpcNotificationName,
   type RpcNotifications,
 } from '@hs/protocol';
+import { Companion } from '../companion/service.js';
 import { ensureHarnessDirs, resolveHarnessPaths } from '../config/paths.js';
 import { getSchemaVersion } from '../db/migrate.js';
 import { createRepositories, type Repositories } from '../db/repos/index.js';
@@ -315,10 +316,12 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
         storage ? () => storage.pressure.assertWritable() : undefined,
       )
     : undefined;
+  const companion = options.supervision ? new Companion(paths.dataDir) : undefined;
   const registry =
     options.registry ??
     createCoreMethodRegistry({
       supervised: options.supervision !== undefined,
+      companion,
       repos,
       projects,
       tasks,
@@ -690,6 +693,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Rpc
       runs?.close();
       operations?.close();
       direct?.close();
+      companion?.stop();
       clearInterval(retentionTimer);
       await sweep;
       unsubscribeQuota?.();

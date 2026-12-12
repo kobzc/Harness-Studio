@@ -117,7 +117,7 @@ describe('ChatCentral (Camada 0 zero-quota UI)', () => {
 
     expect(await screen.findByText('Estado de verificação (SHA-bound)')).toBeInTheDocument();
     expect(screen.getByText(/Aviso \(stale\): HEAD atual/i)).toBeInTheDocument();
-    expect(screen.getByText('typecheck')).toBeInTheDocument();
+    expect(screen.getAllByText('typecheck')).toHaveLength(2);
     expect(screen.getByText('verification_runs')).toBeInTheDocument();
     expect(screen.getByText('git.head')).toBeInTheDocument();
     expect(screen.getByTestId('chat-answer-asof')).toHaveAttribute(

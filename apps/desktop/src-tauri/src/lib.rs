@@ -10,6 +10,7 @@ pub mod job_object;
 #[cfg(windows)]
 mod memory;
 pub mod pipe_client;
+mod preview;
 mod terminal;
 
 use commands::AppState;
@@ -81,6 +82,7 @@ pub fn run() {
             commands::core_call,
             commands::core_status,
             commands::core_restart,
+            preview::preview_open,
             commands::terminal_open,
             commands::terminal_control,
             commands::project_pick_and_register,
@@ -95,6 +97,9 @@ pub fn run() {
         .expect("error while building Harness Studio");
 
     app.run(|app_handle, event| {
+        if matches!(&event, RunEvent::WindowEvent{label,event:tauri::WindowEvent::Destroyed,..} if label=="main"){
+           for (label,child) in app_handle.webview_windows(){if label.starts_with("preview-"){let _=child.destroy();}}
+        }
         if matches!(event, RunEvent::Exit) {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 state.supervisor.shutdown();

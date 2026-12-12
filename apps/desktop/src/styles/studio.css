@@ -1,0 +1,271 @@
+@layer components {
+  .studio-routes {
+    container-type: inline-size;
+  }
+  .studio-switch {
+    display: inline-flex;
+    gap: 3px;
+    background: var(--ground);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 3px;
+  }
+  .studio-switch button {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    color: var(--muted);
+    border-radius: 7px;
+    font-weight: 500;
+  }
+  .studio-switch [aria-pressed="true"] {
+    color: var(--accent);
+    background: var(--active);
+  }
+  .studio-coordinator {
+    width: fit-content;
+    max-width: 100%;
+    margin: auto auto 16px;
+    padding: 8px 16px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .studio-harnesses,
+  .studio-levels {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .studio-harnesses button,
+  .studio-levels button {
+    position: relative;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 15px;
+    text-align: left;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    border-radius: 12px;
+  }
+  .studio-harnesses strong,
+  .studio-levels strong {
+    display: block;
+    overflow-wrap: anywhere;
+    font: 600 14px / 1.35 var(--font-head-stack);
+  }
+  .studio-routes small {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .studio-harnesses button[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .studio-levels button {
+    display: grid;
+    gap: 3px;
+  }
+  .studio-levels button strong {
+    margin-top: 5px;
+  }
+  .studio-levels button:last-child {
+    grid-column: 2;
+  }
+  .studio-levels button[aria-pressed="true"] {
+    border-color: var(--accent);
+  }
+  .studio-routes button:hover {
+    background: var(--hover);
+    border-color: var(--accent);
+  }
+  .studio-map {
+    background: radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 16px 16px;
+    padding: 16px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+  }
+  .studio-map .studio-levels {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    padding-left: 36px;
+    max-width: 640px;
+    margin: auto;
+  }
+  .studio-map .studio-levels button {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    padding: 9px 14px;
+  }
+  .studio-map .studio-levels strong {
+    margin: 0 0 0 auto;
+  }
+  .studio-map .studio-levels button::before,
+  .studio-map .studio-levels::before {
+    position: absolute;
+    content: "";
+    background: var(--accent);
+  }
+  .studio-map .studio-levels::before {
+    left: 12px;
+    width: 1px;
+    top: -10px;
+    bottom: 20px;
+  }
+  .studio-map .studio-levels button::before {
+    height: 1px;
+    width: 24px;
+    left: -25px;
+    top: 50%;
+  }
+  .studio-map .studio-harnesses {
+    position: relative;
+    margin-top: 32px;
+  }
+  .studio-map .studio-harnesses::before {
+    position: absolute;
+    content: "";
+    inset: -16px 16.66% 80%;
+    border: 1px solid var(--line-strong);
+    border-bottom: 0;
+    border-radius: 8px;
+  }
+  .studio-map .studio-harnesses button:nth-child(2)::before {
+    position: absolute;
+    content: "";
+    width: 1px;
+    height: 32px;
+    background: var(--line-strong);
+    top: -33px;
+    left: 50%;
+  }
+  .studio-levels small {
+    text-transform: capitalize;
+  }
+  .studio-levels button > span > svg:last-child {
+    margin-left: auto;
+  }
+  .studio-levels button > span > svg + svg:last-child {
+    margin-left: 0;
+  }
+  .studio-levels button > span {
+    gap: 5px;
+  }
+  @container (width >= 455px) {
+    .studio-map {
+      display: grid;
+      grid-template-columns: minmax(125px, 28%) minmax(0, 1fr);
+      align-items: center;
+    }
+    .studio-map .studio-coordinator,
+    .studio-map .studio-help,
+    .studio-map .studio-role {
+      grid-column: 1 / -1;
+    }
+    .studio-map .studio-harnesses {
+      grid-column: 1;
+      grid-row: 4;
+      display: flex;
+      flex-direction: column;
+      margin: 0;
+      gap: 14px;
+    }
+    .studio-map .studio-harnesses::before,
+    .studio-map .studio-harnesses button:nth-child(2)::before {
+      display: none;
+    }
+    .studio-map .studio-harnesses button[aria-pressed="true"]::after {
+      content: "";
+      position: absolute;
+      height: 1px;
+      top: 50%;
+      right: -14px;
+      width: 13px;
+      background: var(--accent);
+    }
+    .studio-map .studio-levels {
+      grid-column: 2;
+      grid-row: 4;
+      width: 100%;
+      padding-left: 32px;
+      gap: 10px;
+    }
+    .studio-map .studio-levels button {
+      padding: 9px 12px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 2px;
+      min-height: 60px;
+    }
+    .studio-map .studio-levels button > span {
+      grid-column: 1 / -1;
+    }
+    .studio-map .studio-levels strong {
+      margin: 0;
+    }
+    .studio-map .studio-levels::before {
+      top: 30px;
+      bottom: 30px;
+    }
+    .studio-routes .studio-map .studio-levels button::before {
+      width: 20px;
+      left: -21px;
+    }
+    .studio-map .studio-levels button:first-child::before {
+      top: 29px;
+    }
+    .studio-map .studio-levels button:last-child::before {
+      top: auto;
+      bottom: 29px;
+    }
+  }
+  @container (width < 600px) {
+    .studio-levels button {
+      padding: 10px;
+    }
+    .studio-levels button > span {
+      flex-wrap: wrap;
+    }
+    .studio-levels button > span > svg:last-child {
+      display: none;
+    }
+
+    .studio-harnesses button {
+      flex-direction: column;
+      gap: 4px;
+      text-align: center;
+      padding: 9px 3px;
+    }
+    .studio-routes .studio-harnesses button svg:last-child {
+      display: none;
+    }
+  }
+  @container (width < 455px) {
+    .studio-levels {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .studio-levels button:last-child {
+      grid-column: 1 / -1;
+    }
+    .studio-routes strong {
+      font-size: 12px;
+    }
+  }
+  @container (width < 355px) {
+    .studio-levels {
+      grid-template-columns: 1fr;
+    }
+    .studio-map {
+      padding: 6px;
+    }
+    .studio-harnesses small {
+      overflow-wrap: anywhere;
+    }
+  }
+}

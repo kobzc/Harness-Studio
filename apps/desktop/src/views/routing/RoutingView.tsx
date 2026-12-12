@@ -431,6 +431,7 @@ function ProjectRouting({ projectId }: { projectId: string }) {
       await qc.cancelQueries({ queryKey: key });
       qc.setQueryData(key, { ...result, policy });
       setEditing(null);
+      void qc.invalidateQueries({ queryKey: ['routing', 'bridge', projectId] });
       void qc.invalidateQueries({ queryKey: ['dispatch', projectId] });
     },
   });
@@ -461,7 +462,7 @@ function ProjectRouting({ projectId }: { projectId: string }) {
     if (applied.isError) applied.reset();
   };
   return (
-    <div className="space-y-5 p-6">
+    <div className="mx-auto max-w-[1050px] space-y-4 p-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2.5">
@@ -473,7 +474,6 @@ function ProjectRouting({ projectId }: { projectId: string }) {
               v{version}
             </span>
           </div>
-          <p className="mt-1 text-sm text-muted">{t('view.routing.description')}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -558,9 +558,12 @@ function ProjectRouting({ projectId }: { projectId: string }) {
               setTaskClass={setTaskClass}
             />
           </fieldset>
-          <Simulator projectId={projectId} policy={policy} role={role} taskClass={taskClass} />
-          <ModelRecommendations projectId={projectId} role={role} taskClass={taskClass} />
-          <CacheCalibrationControl projectId={projectId} />
+          <details className="space-y-3 rounded-xl border border-line p-4">
+            <summary className="cursor-pointer text-sm font-semibold">{t('studio.tools')}</summary>
+            <Simulator projectId={projectId} policy={policy} role={role} taskClass={taskClass} />
+            <ModelRecommendations projectId={projectId} role={role} taskClass={taskClass} />
+            <CacheCalibrationControl projectId={projectId} />
+          </details>
           <PolicyHistory projectId={projectId} version={version} />
           <RecentRuns routing />
         </>

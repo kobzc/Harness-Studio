@@ -11,6 +11,7 @@ pub enum Access<'a> {
     ConfirmVerify { project_id: &'a str },
     ConfirmGitBaseline { project_id: &'a str },
     DirectSend,
+    Companion,
     ConfirmOperation { project_id: &'a str },
     ConfirmWorkspace { project_id: &'a str },
     ConfirmContinuation { project_id: &'a str },
@@ -94,7 +95,10 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
         // Loading Studio may persist a migration within the already registered project.
         "routing.studio.get" => (Access::Workspace, &["projectId"]),
         "dispatch.setup" => (Access::Read, &["projectId"]),
+        "companion.start" => (Access::Companion, &["projectId"]),
+        "companion.stop" => (Access::Workspace, &[]),
         "direct.providers" => (Access::Read, &[]),
+        "direct.terminal" => (Access::Read, &["projectId"]),
         "direct.history" => (
             Access::Read,
             &["projectId", "conversationId", "before", "indexOnly"],
@@ -113,6 +117,7 @@ pub fn authorize<'a>(method: &str, params: &'a Value) -> Result<Access<'a>, Core
                 "files",
                 "permission",
                 "confirmCommands",
+                "browser",
                 "prompt",
             ],
         ),

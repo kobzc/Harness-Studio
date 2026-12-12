@@ -32,14 +32,17 @@ export function SessionsView() {
       {chats.map(({ id, target, title }) => (
         <button
           type="button"
-          className={`${runButton} block w-full truncate text-left`}
+          className={`${runButton} block w-full truncate rounded-lg py-2 text-left`}
           key={id}
           onClick={() => {
             openRunInDock({ projectId, id: `direct_${id}`, provider: target.provider });
             resumeDirectChat({ projectId, id, provider: target.provider });
           }}
         >
-          {formatProviderName(target.provider)} · {title}
+          <span className="mb-1 block text-[11px] text-accent">
+            {formatProviderName(target.provider)} · {target.model}
+          </span>
+          <span>{title}</span>
         </button>
       ))}
     </section>

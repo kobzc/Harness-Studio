@@ -19,6 +19,7 @@ const supportedFlags = new Set([
   '--matrix',
   '--radar',
   '--fixture-runs',
+  '--private-tools',
   '--operations',
   '--intelligence',
   '--planned',
@@ -63,6 +64,7 @@ const continuedEvidence = (continueFlag ?? verifyHistory)?.split('=')[1];
 const operationsEnabled = flags.includes('--operations');
 const intelligenceEnabled = flags.includes('--intelligence');
 const plannedEnabled = flags.includes('--planned');
+const privateTools = flags.includes('--private-tools');
 const setupUpgrade = flags.includes('--setup-upgrade');
 const directFixture = flags.includes('--direct-fixture');
 const upgradeFromApp = process.env.HARNESS_STUDIO_UPGRADE_FROM_EXECUTABLE;
@@ -80,6 +82,7 @@ if (
     (flag) => flag !== continueFlag && flag !== verifyHistory && !supportedFlags.has(flag),
   ) ||
   (verifyHistory && flags.length !== 1) ||
+  (privateTools && flags.length !== 1) ||
   liveProviders.length > 1 ||
   (directFixture && (livePilot || flags.length !== 1 + Number(acceptance))) ||
   (acceptance &&
@@ -390,6 +393,7 @@ const startShell = () =>
     env: {
       ...isolatedEnv,
       HARNESS_STUDIO_DISABLE_PROVIDER_READS: livePilot || setupUpgrade || directFixture ? '0' : '1',
+      HS_MOBILE_ADDRESS: '127.0.0.1',
       HARNESS_STUDIO_DATA_DIR: dataDir,
       HARNESS_STUDIO_PIPE: pipe,
       HARNESS_STUDIO_TOKEN_FILE: tokenPath,
@@ -411,8 +415,8 @@ driver.on('error', (error) => {
 });
 
 let session;
-async function request(path, method = 'GET', body) {
-  const response = await fetch(`http://127.0.0.1:${driverPort}${path}`, {
+async function request(path, method = 'GET', body, port = driverPort) {
+  const response = await fetch(`http://127.0.0.1:${port}${path}`, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),
     headers: { 'Content-Type': 'application/json' },
@@ -1623,6 +1627,13 @@ async function verifyDesktop(webviewVersion) {
   assert.notEqual(await ground(), darkGround);
   checks.push('Switching dark to light changed the computed ground color');
   await screenshot('settings-light');
+  await clickText('Marketplace local', 'summary');
+  await clickText('Agenda do projeto', 'summary');
+  await execute(
+    "Array.from(document.querySelectorAll('summary')).find(s=>s.textContent.includes('Marketplace local')).scrollIntoView({block:'start'})",
+  );
+  await screenshot('tools');
+  await clickText('Escuro', 'label');
   if (plannedEnabled) {
     await clickText('Armazenamento e memória', 'summary');
     await eventually('four resource dimensions and a reconciled disk total', () =>
@@ -1693,8 +1704,8 @@ async function verifyDesktop(webviewVersion) {
   }
 
   await button('Routing');
-  await eventually('Routing v2 matrix', () =>
-    execute('return document.body.innerText.includes("Matriz de roteamento")'),
+  await eventually('Routing profiles', () =>
+    execute('return document.body.innerText.includes("Perfis de complexidade")'),
   );
   await button('Aplicar (0 tokens)');
   await eventually('Routing v2 policy applied', () =>
@@ -1705,6 +1716,12 @@ async function verifyDesktop(webviewVersion) {
   assert.match(
     await readFile(join(fixture, '.harness-studio', 'routing.yaml'), 'utf8'),
     /^version: 2/m,
+  );
+  await screenshot('routing-cards');
+  await button('Canvas');
+  await screenshot('routing-canvas');
+  await execute(
+    'document.querySelector(".studio-routes").closest("fieldset").nextElementSibling.open=true;',
   );
   await button('Simular (0 tokens)');
   await eventually('Routing preview result', () =>
@@ -1738,6 +1755,18 @@ async function verifyDesktop(webviewVersion) {
 
   await selectProject(gitFixtureName);
   await button('Harness Studio · abrir o Dispatcher');
+  if (fixtureRunsEnabled) {
+    await eventually('Zero-Cota welcome', () =>
+      execute('return document.body.innerText.includes("Quais Specs existem?")'),
+    );
+    await screenshot('zero-start');
+    await button('Quais Specs existem?');
+    await eventually('Local Spec cards', () =>
+      execute('return document.body.innerText.includes("Abrir no editor")'),
+    );
+    await screenshot('zero-docs');
+    checks.push('Zero-Cota returned a local SPEC.md card with an editor action.');
+  }
   await button('O que mudou?');
   await eventually('Dispatcher shows a local answer in the central slot', () =>
     execute(
@@ -1817,6 +1846,12 @@ async function verifyDesktop(webviewVersion) {
   }
   await press('\uE009', 'k');
   await clickText('Abrir Tarefas e relatórios', '[role=option]');
+  await button('Preparar SpecSPEC-HS.md');
+  await eventually('Local SDD opens', () =>
+    execute('return !!document.querySelector("button[aria-current=step]")'),
+  );
+  await screenshot('sdd');
+  await button('Preparar SpecSPEC-HS.md');
   const taskTitle = 'Verificar fixture local';
   await command(`/element/${await findElement('#task-title-input')}/value`, 'POST', {
     text: taskTitle,
@@ -2718,6 +2753,25 @@ try {
       `${JSON.stringify(report, null, 2)}\n`,
     );
     process.stdout.write(`${JSON.stringify(report)}\n`);
+  } else if (privateTools) {
+    const { verifyPrivateTools } = await import('./private-tools.mjs');
+    await verifyPrivateTools({
+      app,
+      driverArg,
+      project,
+      checks,
+      dataDir,
+      evidence,
+      eventually,
+      execute,
+      handleNativeDialog,
+      desktopRpc,
+      reserveLocalPort,
+      request,
+    });
+    const report = { webviewVersion, checks, evidence, providerReadsDisabled: true };
+    await writeFile(join(evidence, 'private-report.json'), JSON.stringify(report, null, 2));
+    process.stdout.write(JSON.stringify(report));
   } else if (setupUpgrade) {
     await verifySetupUpgrade(webviewVersion);
   } else {

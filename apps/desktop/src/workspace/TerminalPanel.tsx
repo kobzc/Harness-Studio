@@ -1,12 +1,13 @@
 import '@xterm/xterm/css/xterm.css';
 import { PROVIDER_IDS, type ProviderId } from '@hs/protocol';
+import { useQuery } from '@tanstack/react-query';
 import { invoke } from '@tauri-apps/api/core';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
 import { useT } from '../i18n';
 import { formatProviderName } from '../indicators/formatQuota';
-import { isTauriRuntime } from '../lib/core';
+import { coreCall, isTauriRuntime } from '../lib/core';
 import { useActiveProject } from '../lib/projects';
 import { runButton } from '../views/runs/RunDetails';
 
@@ -24,6 +25,7 @@ export default function TerminalPanel({ projectId }: { projectId: string }) {
   const { t } = useT();
   const project = useActiveProject();
   const host = useRef<HTMLElement>(null);
+  const [showAgents, toggleAgents] = useState(false);
   const [opening, setOpening] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +133,13 @@ export default function TerminalPanel({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <details
+        className="max-h-[70%] overflow-auto border-b border-line px-3 py-2 text-xs"
+        onToggle={(event) => toggleAgents(event.currentTarget.open)}
+      >
+        <summary className="cursor-pointer font-semibold">{t('terminal.agents')}</summary>
+        {showAgents && <AgentCommands projectId={projectId} />}
+      </details>
       {token ? (
         <section
           ref={host}
@@ -180,6 +189,41 @@ export default function TerminalPanel({ projectId }: { projectId: string }) {
           {error}
         </p>
       )}
+    </div>
+  );
+}
+
+function AgentCommands({ projectId }: { projectId: string }) {
+  const { t } = useT();
+  const logs = useQuery({
+    queryKey: ['agent-terminal', projectId],
+    queryFn: () => coreCall('direct.terminal', { projectId }),
+    refetchInterval: 2000,
+    gcTime: 0,
+    retry: false,
+  });
+  if (logs.error)
+    return (
+      <p role="alert" className="text-crit">
+        {logs.error.message}
+      </p>
+    );
+  if (!logs.data) return <progress />;
+  return (
+    <div className="space-y-2 py-2">
+      <p className="text-muted">{t('terminal.agentsHint')}</p>
+      {logs.data.map((row) => (
+        <article key={row.id} className="rounded-lg border border-line bg-ground p-2">
+          <strong className="break-words font-code">
+            {row.provider} · $ {row.command}
+          </strong>
+          <span className="ml-2 text-muted">
+            {row.exit === undefined ? '…' : `exit ${row.exit ?? '—'}`}
+          </span>
+          {row.truncated && <p>{t('terminal.truncated')}</p>}
+          <pre className="whitespace-pre-wrap break-all">{row.output}</pre>
+        </article>
+      ))}
     </div>
   );
 }

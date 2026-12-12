@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { buildChildEnv } from '../proc/env.js';
 import { resolveCommand } from '../proc/resolve-command.js';
-import { spawnSafe } from '../proc/run.js';
+import { type SafeChild, spawnSafe } from '../proc/run.js';
 import { redact } from '../raw/redact.js';
 import type { BridgeTool } from './mcp.js';
 
@@ -72,6 +72,7 @@ export function projectCommands(
   signal: AbortSignal,
   active: () => Promise<void>,
   approve: (detail: string) => Promise<boolean>,
+  observe?: (command: string, child: SafeChild) => void,
 ) {
   async function start(raw: unknown) {
     const [name, ...args] = projectArgv(raw);
@@ -91,6 +92,7 @@ export function projectCommands(
       timeoutMs: 180_000,
       maxStdoutBytes: 256 * 1024,
     });
+    observe?.([name, ...args].join(' '), child);
     const stop = () => void child.kill().catch(() => undefined);
     signal.addEventListener('abort', stop, { once: true });
     const cleanup = () => signal.removeEventListener('abort', stop);

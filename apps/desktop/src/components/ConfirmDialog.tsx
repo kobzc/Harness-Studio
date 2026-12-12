@@ -1,3 +1,4 @@
+import { ShieldAlert } from 'lucide-react';
 import { useEffect, useId, useRef } from 'react';
 
 export interface ConfirmAction {
@@ -50,12 +51,19 @@ export function ConfirmDialog({ title, body, actions, onCancel }: ConfirmDialogP
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={bodyId}
-        className="w-full max-w-md rounded-xl border border-line-strong bg-panel p-4 shadow-2xl"
+        className="w-full max-w-md rounded-2xl border border-line-strong bg-panel p-5 shadow-2xl"
       >
-        <h2 id={titleId} className="font-head text-sm font-semibold text-fg">
+        <h2
+          id={titleId}
+          className="flex items-center gap-3 font-head text-base font-semibold text-fg"
+        >
+          <span aria-hidden="true" className="hs-brand-mark">
+            {'HS'}
+          </span>
+          <ShieldAlert size={16} className="text-warn" aria-hidden="true" />
           {title}
         </h2>
-        <p id={bodyId} className="mt-1.5 text-xs text-muted">
+        <p id={bodyId} className="mt-3 whitespace-pre-wrap break-words text-sm text-muted">
           {body}
         </p>
         <div className="mt-4 flex flex-wrap justify-end gap-2">

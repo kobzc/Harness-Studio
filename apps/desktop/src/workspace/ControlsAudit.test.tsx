@@ -33,6 +33,16 @@ async function renderShell(handlers: Parameters<typeof installFakeCore>[0] = {})
     settings: { active_project_id: PROJECT_A.id },
     ...handlers,
     handlers: {
+      'direct.providers': () => [
+        {
+          connection: { provider: 'codex' },
+          targets: ['gpt-6-luna', 'gpt-6.2-sol'].map((model) => ({
+            provider: 'codex',
+            model,
+            effort: 'low',
+          })),
+        },
+      ],
       'routing.studio.get': () => ({
         policyVersion: 1,
         policy: migrateRoutingPolicy(DEFAULT_ROUTING_POLICY),
@@ -87,14 +97,20 @@ describe('Controls audit: controls without a dedicated suite have an effect', ()
     expect(layout().editor.tabs.map((tab) => tab.id)).not.toContain('insights');
   });
 
-  it('Routing "Restaurar padrão" resets the draft and Aplicar sends the default policy', async () => {
+  it('Routing "Restaurar padrão" resets the draft and Aplicar sends the default policy', {
+    timeout: 15000,
+  }, async () => {
     const { core, user } = await renderShell();
     act(() => layout().openTab(singletonTab('routing')));
+    await user.click(await screen.findByRole('button', { name: /N1 Simples/ }, { timeout: 5000 }));
     const matrix = await screen.findByRole('group', { name: 'Preferido' });
     await user.selectOptions(
       within(matrix).getByRole('combobox', { name: 'Modelo' }),
       'gpt-6.2-sol',
     );
+    await user.click(within(screen.getByRole('dialog')).getByText('Fechar'));
+    await user.click(screen.getByRole('button', { name: 'Canvas' }));
+    expect(screen.getByRole('button', { name: /N1 Simples/ })).toHaveTextContent('gpt-6.2-sol');
     await user.click(screen.getByRole('button', { name: 'Restaurar padrão' }));
     await user.click(screen.getByRole('button', { name: /Aplicar \(0 tokens\)/ }));
     await waitFor(() => expect(core.calls('routing.studio.apply')).toHaveLength(1));

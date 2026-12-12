@@ -1,4 +1,4 @@
-import { type DispatchTarget, PROVIDER_IDS } from '@hs/protocol';
+import { activeCoordinator, type DispatchTarget, PROVIDER_IDS } from '@hs/protocol';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleDashed, Workflow } from 'lucide-react';
 import { useState } from 'react';
@@ -69,11 +69,14 @@ export function OrchestratorPanel({
     enabled: ready && role === 'coordinator',
     queryFn: () => coreCall('routing.studio.get', { projectId }),
   });
-  const coordinator = config.data?.policy.orchestrator;
+  const resolve = (provider: DispatchTarget['provider']) =>
+    config.data && activeCoordinator(config.data.policy, provider);
+  const coordinator = target && resolve(target.provider);
   const bridgeTarget =
     role === 'coordinator' &&
     target?.provider === coordinator?.provider &&
-    target?.model === coordinator?.model
+    target?.model === coordinator?.model &&
+    (!coordinator?.effort || target?.effort === coordinator.effort)
       ? target
       : null;
   const delegatedRole = role === 'coordinator' ? 'implementation' : role;
@@ -113,10 +116,12 @@ export function OrchestratorPanel({
           onSelect={(selection) => {
             setTarget(selection);
             if (role === 'coordinator') {
+              const coordinator = resolve(selection.provider);
               onSelection?.(
                 coordinator?.mode === 'copilot' &&
                   selection.provider === coordinator.provider &&
-                  selection.model === coordinator.model
+                  selection.model === coordinator.model &&
+                  (!coordinator.effort || selection.effort === coordinator.effort)
                   ? { target: selection, coordinator: 'copilot' }
                   : null,
               );

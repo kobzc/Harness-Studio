@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PlanIdSchema, ProviderIdSchema, TASK_CLASSES } from './ids.js';
+import { PlanIdSchema, type ProviderId, ProviderIdSchema, TASK_CLASSES } from './ids.js';
 import {
   OrchestratorConfigSchema,
   RouteTargetSchema,
@@ -49,6 +49,10 @@ export const RoutingPolicyV2Schema = z.strictObject({
   allowed: z.partialRecord(ProviderIdSchema, z.array(z.string().min(1))),
   plans: z.partialRecord(ProviderIdSchema, PlanIdSchema),
   orchestrator: OrchestratorConfigSchema,
+  coordination: z.enum(['none', 'individual', 'global']).optional(),
+  individual: z
+    .partialRecord(ProviderIdSchema, OrchestratorConfigSchema.omit({ provider: true }))
+    .optional(),
   roles: z.record(RoutingRoleSchema, z.partialRecord(RoutingClassSchema, RoutingCellSchema)),
   budget: RoutingBudgetSchema,
   review: z.strictObject({
@@ -62,6 +66,13 @@ export const RoutingPolicyV2Schema = z.strictObject({
   }),
 });
 export type RoutingPolicyV2 = z.infer<typeof RoutingPolicyV2Schema>;
+
+export function activeCoordinator(policy: RoutingPolicyV2, provider: ProviderId) {
+  if (policy.coordination === 'none') return undefined;
+  if (policy.coordination !== 'individual') return policy.orchestrator;
+  const profile = policy.individual?.[provider];
+  return profile ? { provider, ...profile } : undefined;
+}
 
 /** Keeps scoped N2+ targets, justification and confirmation from the old policy. */
 export function migrateRoutingPolicy(policy: RoutingPolicy | RoutingPolicyV2): RoutingPolicyV2 {

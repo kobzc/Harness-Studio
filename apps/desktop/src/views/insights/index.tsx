@@ -44,10 +44,7 @@ export function InsightsView() {
       </header>
 
       <section aria-labelledby="hs-insights-quota" className="space-y-3">
-        <h3
-          id="hs-insights-quota"
-          className="font-head text-xs font-semibold tracking-wide text-muted uppercase"
-        >
+        <h3 id="hs-insights-quota" className="font-head text-base font-semibold text-fg">
           {t('insights.section.quota')}
         </h3>
         <div className="grid gap-3 @2xl:grid-cols-2 @4xl:grid-cols-3">
@@ -70,10 +67,7 @@ export function InsightsView() {
       <RecentRuns />
 
       <section aria-labelledby="hs-insights-indicators" className="space-y-3">
-        <h3
-          id="hs-insights-indicators"
-          className="font-head text-xs font-semibold tracking-wide text-muted uppercase"
-        >
+        <h3 id="hs-insights-indicators" className="font-head text-base font-semibold text-fg">
           {t('insights.section.indicators')}
         </h3>
         <div className="grid gap-3 md:grid-cols-3">
@@ -140,10 +134,7 @@ export function InsightsView() {
       </div>
 
       <section aria-labelledby="hs-insights-cache" className="space-y-3">
-        <h3
-          id="hs-insights-cache"
-          className="font-head text-xs font-semibold tracking-wide text-muted uppercase"
-        >
+        <h3 id="hs-insights-cache" className="font-head text-base font-semibold text-fg">
           {t('insights.section.cache')}
         </h3>
         <div className="grid gap-3 md:grid-cols-4">
@@ -175,10 +166,7 @@ export function InsightsView() {
       </section>
 
       <section aria-labelledby="hs-insights-ops" className="space-y-3">
-        <h3
-          id="hs-insights-ops"
-          className="font-head text-xs font-semibold tracking-wide text-muted uppercase"
-        >
+        <h3 id="hs-insights-ops" className="font-head text-base font-semibold text-fg">
           {t('insights.section.operations')}
         </h3>
         <div className="grid gap-3 md:grid-cols-4">

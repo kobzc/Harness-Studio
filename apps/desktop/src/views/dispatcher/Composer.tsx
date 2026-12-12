@@ -16,6 +16,7 @@ export interface OrchestratorSelection {
 }
 
 export interface ComposerProps {
+  compact?: boolean;
   projectId: string;
   mode: Exclude<DispatcherMode, 'direct'>;
   onModeChange: (mode: DispatcherMode) => void;
@@ -36,6 +37,7 @@ const PLACEHOLDER: Record<ComposerProps['mode'], MessageKey> = {
 };
 
 export function Composer({
+  compact,
   projectId,
   mode,
   onModeChange,
@@ -147,20 +149,20 @@ export function Composer({
         </span>
       </div>
 
-      <form onSubmit={handleSubmit}>
+      <form className={compact ? 'flex items-center' : undefined} onSubmit={handleSubmit}>
         <textarea
           value={draft}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={handleKeyDown}
-          rows={2}
+          rows={compact ? 1 : 2}
           placeholder={t(PLACEHOLDER[mode])}
           aria-label={t('dispatcher.composer.label')}
-          className="block max-h-64 min-h-14 w-full resize-y bg-transparent px-3 py-2 text-sm text-fg placeholder:text-subtle focus:outline-none"
+          className={`block max-h-64 min-w-0 w-full resize-y bg-transparent px-3 py-2 text-sm text-fg placeholder:text-subtle focus:outline-none ${compact ? 'min-h-9' : 'min-h-14'}`}
         />
 
-        <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
+        <div className={compact ? 'shrink-0 p-1' : 'flex flex-wrap items-center gap-2 px-2 pb-2'}>
           <span className="flex-1" />
-          {sends && (
+          {sends && !compact && (
             <span className="hidden text-[11px] text-subtle @xl:inline">
               {t('dispatcher.composer.shortcut')}
             </span>

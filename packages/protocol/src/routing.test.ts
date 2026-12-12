@@ -6,6 +6,8 @@ import {
   RoutingPolicySchema as DirectRoutingPolicySchema,
   DEFAULT_POLICY_YAML as ROUTING_DEFAULT_POLICY_YAML,
 } from './routing.js';
+import { DEFAULT_POLICY_YAML as defaults } from './routing-default.js';
+import { activeCoordinator as coordinator, migrateRoutingPolicy as migrate } from './routing-v2.js';
 
 test('DEFAULT_POLICY_YAML matches routing.default.yaml verbatim', () => {
   expect(ROUTING_DEFAULT_POLICY_YAML).toBe(DEFAULT_POLICY_YAML);
@@ -63,4 +65,18 @@ test('routing: supports optional N1+ and single-route N2+ codex', () => {
   expect(updated.orchestrator.mode).toBe('semi_autonomous');
   expect(updated.classes['N1+']?.codex?.model).toBe('gpt-6.1-terra');
   expect(updated.classes['N2+'].codex).toEqual({ model: 'gpt-6.2-sol', effort: 'medium' });
+});
+
+test('coordination activates only the requested scope and retains inactive profiles', () => {
+  const policy = migrate(RoutingPolicySchema.parse(yaml.parse(defaults)));
+  const global = policy.orchestrator;
+  policy.individual = { claude: { model: 'claude-sonnet-5-5', effort: 'low', mode: 'copilot' } };
+  policy.coordination = 'none';
+  expect(coordinator(policy, 'claude')).toBeUndefined();
+  policy.coordination = 'individual';
+  expect(coordinator(policy, 'claude')?.provider).toBe('claude');
+  expect(coordinator(policy, 'codex')).toBeUndefined();
+  policy.coordination = 'global';
+  expect(coordinator(policy, 'claude')).toEqual(global);
+  expect(policy.individual.claude?.model).toBe('claude-sonnet-5-5');
 });

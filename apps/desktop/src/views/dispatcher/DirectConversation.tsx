@@ -6,8 +6,10 @@ import {
   type ProviderId,
 } from '@hs/protocol';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { invoke } from '@tauri-apps/api/core';
 import { Send } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { StudioDialog } from '../../components/StudioDialog';
 import { useT } from '../../i18n';
 import { formatProviderName } from '../../indicators/formatQuota';
 import { coreCall, coreErrorInfo } from '../../lib/core';
@@ -52,6 +54,13 @@ export function DirectConversation({
   const [effort, setEffort] = useState('');
   const [permission, setPermission] = useState<DirectPermission | undefined>();
   const openTerminal = useUiStore((state) => state.setTerminalOpen);
+  const [browser, setBrowser] = useState<DirectSend['browser']>();
+  const [preview, setPreview] = useState(false);
+  const [url, setUrl] = useState('http://127.0.0.1:3000/');
+  const openPage = useMutation({
+    mutationFn: () => invoke('preview_open', { url }),
+    onSuccess: () => setPreview(false),
+  });
   const [confirmCommands, setConfirmCommands] = useState(false);
   const scroll = useRef<HTMLElement>(null);
   const follow = useRef(true);
@@ -112,6 +121,7 @@ export function DirectConversation({
       follow.current = true;
       setPermission(undefined);
       setConfirmCommands(false);
+      setBrowser(undefined);
     }
     const box = scroll.current;
     if (box && follow.current && last) box.scrollTop = box.scrollHeight;
@@ -132,6 +142,7 @@ export function DirectConversation({
         choose(reply.conversationId, request.target.provider);
         follow.current = true;
         setConfirmCommands(false);
+        setBrowser(undefined);
         setPermission(undefined);
         onDraft('');
         openRunInDock({
@@ -169,6 +180,7 @@ export function DirectConversation({
       ...scope,
       target,
       files: selectedPermission === 'write' ? 'write' : 'none',
+      ...(browser && projectId && selectedPermission !== 'off' ? { browser } : {}),
       ...(confirmCommands && projectId && selectedPermission !== 'off'
         ? { confirmCommands: true as const }
         : {}),
@@ -184,6 +196,7 @@ export function DirectConversation({
     setModel('');
     setEffort('');
     setConfirmCommands(false);
+    setBrowser(undefined);
     choose(id, selected?.target.provider ?? provider);
   };
   const state = connection?.connection.state ?? 'unchecked';
@@ -338,7 +351,10 @@ export function DirectConversation({
                       ? 'read'
                       : (event.target.value as DirectPermission);
                   setPermission(value);
-                  if (value === 'off') setConfirmCommands(false);
+                  if (value === 'off') {
+                    setConfirmCommands(false);
+                    setBrowser(undefined);
+                  }
                   if (chat && value !== 'write') changePermission.mutate({ id: chat.id, value });
                 }}
               >
@@ -349,6 +365,52 @@ export function DirectConversation({
                 ))}
               </select>
             </label>
+          )}
+          {projectId && (
+            <button type="button" className={runButton} onClick={() => setPreview(true)}>
+              {t('browser.name')}
+              {browser ? ` · ${t('studio.enabled')}` : ''}
+            </button>
+          )}
+          {preview && (
+            <StudioDialog title={t('browser.name')} onClose={() => setPreview(false)}>
+              <div className="grid gap-3 text-xs">
+                <input
+                  aria-label={t('browser.name')}
+                  className="rounded border border-line bg-ground p-2"
+                  value={url}
+                  onChange={(e) => setUrl(e.currentTarget.value)}
+                />
+                <button
+                  type="button"
+                  className={runButton}
+                  disabled={openPage.isPending}
+                  onClick={() => openPage.mutate()}
+                >
+                  {t('browser.open')}
+                </button>
+                {openPage.error && (
+                  <p role="alert" className="text-crit">
+                    {t('browser.error')}
+                  </p>
+                )}
+                <label className="grid gap-2">
+                  {t('browser.control')}
+                  <select
+                    disabled={busy || selectedPermission === 'off'}
+                    className="rounded border border-line bg-ground p-2"
+                    value={browser ?? ''}
+                    onChange={(e) =>
+                      setBrowser((e.currentTarget.value || undefined) as DirectSend['browser'])
+                    }
+                  >
+                    <option value="">{t('studio.inactive')}</option>
+                    <option value="read">{t('browser.read')}</option>
+                    <option value="interact">{t('browser.interact')}</option>
+                  </select>
+                </label>
+              </div>
+            </StudioDialog>
           )}
           {projectId && (
             <button type="button" className={runButton} onClick={() => openTerminal(true)}>

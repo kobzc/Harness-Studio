@@ -40,6 +40,17 @@ describe('Routing Studio (MatrixEditor + RoutingView)', () => {
         if (command !== 'core_call' || !args) {
           return {};
         }
+        if (args.method === 'direct.providers')
+          return [
+            {
+              connection: { provider: 'codex' },
+              targets: ['gpt-6-luna', 'gpt-6.2-sol'].map((model) => ({
+                model,
+                provider: 'codex',
+                effort: 'low',
+              })),
+            },
+          ];
         if (args.method === 'routing.studio.get') {
           return {
             policyVersion: 1,
@@ -119,12 +130,14 @@ describe('Routing Studio (MatrixEditor + RoutingView)', () => {
   it('edits a role separately and applies a versioned v2 policy', async () => {
     const user = userEvent.setup();
     renderWithQueryClient(<RoutingView />);
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Papel' }), 'review');
+    await user.click(await screen.findByRole('button', { name: /N1 Simples/ }));
     const group = await screen.findByRole('group', { name: 'Preferido' });
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Papel' }), 'review');
     await user.selectOptions(
       within(group).getByRole('combobox', { name: 'Modelo' }),
       'gpt-6.2-sol',
     );
+    await user.click(within(screen.getByRole('dialog')).getByText('Fechar'));
     await user.click(screen.getByRole('button', { name: /Aplicar/ }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith('core_call', {
@@ -181,6 +194,7 @@ describe('Routing Studio (MatrixEditor + RoutingView)', () => {
     expect(screen.getByText('Um escritor por worktree')).toBeInTheDocument();
     expect(screen.getByText('Aprovação humana para escrita')).toBeInTheDocument();
     expect(screen.getByText('Worktree isolada para escrita')).toBeInTheDocument();
+    await user.click(screen.getByText('Simulação e recomendações'));
     await user.click(screen.getByRole('button', { name: 'Simular (0 tokens)' }));
     expect(await screen.findByText('A política do projeto não oferece alvos.')).toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledWith('core_call', {
@@ -201,6 +215,7 @@ describe('Routing Studio (MatrixEditor + RoutingView)', () => {
   it('holds an edited draft when another policy version arrives and prevents a stale apply', async () => {
     const user = userEvent.setup();
     renderWithQueryClient(<RoutingView />);
+    await user.click(await screen.findByRole('button', { name: /N1 Simples/ }));
     const group = await screen.findByRole('group', { name: 'Preferido' });
     const model = within(group).getByRole('combobox', { name: 'Modelo' });
     await user.selectOptions(model, 'gpt-6.2-sol');
@@ -223,8 +238,9 @@ describe('Routing Studio (MatrixEditor + RoutingView)', () => {
     );
     expect(await screen.findByRole('alert')).toHaveTextContent('O rascunho continua aberto.');
     expect(model).toHaveValue('gpt-6.2-sol');
+    await user.click(within(screen.getByRole('dialog')).getByText('Fechar'));
     expect(screen.getByRole('button', { name: /Aplicar/ })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Carregar versão atual' }));
-    expect(model).toHaveValue('gpt-6-luna');
+    expect(screen.getByRole('button', { name: /N1 Simples/ })).toHaveTextContent('gpt-6-luna');
   });
 });

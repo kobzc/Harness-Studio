@@ -597,18 +597,27 @@ export function ApprovalCards({
   return (
     <section aria-label={t('bridge.approvals')} className="space-y-2" aria-live="polite">
       {approvals.data.map((card) => (
-        <div key={card.id} className="space-y-2 rounded border border-line bg-ground p-2">
+        <div key={card.id} className="space-y-3 rounded-xl border border-warn/50 bg-panel p-4">
+          <div className="flex items-center gap-2 text-warn">
+            <span className="hs-brand-mark" aria-hidden="true">
+              {'HS'}
+            </span>
+            {t('bridge.approvals')}
+          </div>
           <p className="font-medium">
             {t(
-              card.operation === 'project_command'
-                ? 'direct.command'
-                : card.operation === 'read_file'
-                  ? 'bridge.readFile'
-                  : card.operation === 'project_patch'
-                    ? 'direct.projectPatch'
-                    : 'bridge.patch',
+              card.operation === 'browser'
+                ? 'browser.name'
+                : card.operation === 'project_command'
+                  ? 'direct.command'
+                  : card.operation === 'read_file'
+                    ? 'bridge.readFile'
+                    : card.operation === 'project_patch'
+                      ? 'direct.projectPatch'
+                      : 'bridge.patch',
             )}
           </p>
+          {card.remoteReview && <p className="text-accent">{t('tools.remote')}</p>}
           <p className="break-all whitespace-pre-line font-code">{card.paths.join('\n')}</p>
           {resolve.isError && resolve.variables?.id === card.id && (
             <p role="alert">{t('direct.approvalExpired')}</p>

@@ -1,5 +1,5 @@
 import type { Project } from '@hs/protocol';
-import { X } from 'lucide-react';
+import { Folder, X } from 'lucide-react';
 import { useT } from '../i18n';
 import { relativeTime } from '../lib/projects';
 
@@ -22,7 +22,7 @@ export function RecentProjectsList({
 }) {
   const { t, fmt } = useT();
   return (
-    <ul aria-label={t('project.recent')} className="m-0 list-none space-y-0.5 p-0">
+    <ul aria-label={t('project.recent')} className="m-0 list-none space-y-1.5 p-0">
       {projects.map((project) => {
         const opened = relativeTime(project.lastOpenedAt, fmt);
         return (
@@ -31,8 +31,9 @@ export function RecentProjectsList({
               type="button"
               onClick={() => onOpen(project)}
               aria-current={project.id === activeProjectId ? 'true' : undefined}
-              className={`flex min-w-0 flex-1 items-center gap-3 rounded-md text-left transition-colors hover:bg-hover aria-[current=true]:bg-accent-soft ${roomy ? 'px-3 py-2' : 'px-2 py-1.5'}`}
+              className={`flex min-w-0 flex-1 items-center gap-3 rounded-lg border border-line bg-panel text-left transition-colors hover:bg-hover aria-[current=true]:bg-accent-soft ${roomy ? 'px-3 py-2' : 'px-2 py-1.5'}`}
             >
+              <Folder size={16} aria-hidden="true" className="shrink-0 text-accent" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium text-fg">{project.name}</span>
                 <span className="block truncate font-code text-[11px] text-subtle">
